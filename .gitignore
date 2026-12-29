@@ -1,0 +1,14 @@
+# 本地工具与依赖（Godot 引擎 / Python 运行环境），不提交
+.tools/
+# Godot 导入缓存（首次打开项目时自动重建）
+**/.godot/
+# Python 缓存
+**/__pycache__/
+*.pyc
+# 打包产物
+*.zip
+# 备份文件
+*.bak
+# 系统杂项
+Thumbs.db
+.DS_Store

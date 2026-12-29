@@ -1,0 +1,10 @@
+Sakurada Fumiriya 3D character model
+Author: VRoid Project (pixiv)
+Source: OpenGameArt "VRoid Studio CC0 models"
+https://opengameart.org/content/vroid-studio-cc0-models
+License: CC0 1.0 Universal (public domain)
+https://creativecommons.org/publicdomain/zero/1.0/
+
+pixiv states this sample model is released under CC0 and can be edited
+and used freely. The embedded VRM metadata also allows everyone to use,
+modify, redistribute, and use it commercially, with credit unnecessary.

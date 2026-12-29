@@ -1,0 +1,8 @@
+Yeti model from Quaternius "Ultimate Monsters" pack, CC0 1.0.
+Pack page: https://quaternius.com/packs/ultimatemonsters.html
+(pack page license link points to https://creativecommons.org/publicdomain/zero/1.0/ ;
+checked 2026-12-29. Note: Quaternius newer general license page differs;
+this pack page still presents CC0.)
+File obtained via a public GitHub mirror of the pack's Yeti.gltf because the
+official Google Drive download was quota-limited at the time.
+CC0: https://creativecommons.org/publicdomain/zero/1.0/

@@ -1,0 +1,69 @@
+# 感知层协议 v1
+
+感知层（Python，摄像头/MediaPipe 或模拟器）→ 游戏层（Godot）单向数据流。
+游戏只消费本协议，不关心数据来源；换游戏、换模型都不改协议。
+
+## 传输
+
+- UDP，`127.0.0.1:9527`（本机回环；感知与游戏同机运行）
+- 回退传输：TCP 同端口、换行分隔 JSON（帧格式不变），用于 UDP 受限环境；模拟器 `--transport tcp`，Godot 客户端 `transport="tcp"`
+- 一帧一个 UDP 包，UTF-8 JSON，无分片（单帧 < 2KB）
+- 目标 30 fps；丢帧不重传，游戏用最新一帧（骨骼流天然容忍丢包）
+- 事件随帧携带：事件所在帧丢失则事件丢失，感知层应在连续 3 帧重复同一事件，游戏按 `t`+`action` 去重
+
+## 帧格式
+
+```json
+{
+  "v": 1,
+  "t": 12345.678,
+  "pose": {
+    "hips_y": -0.21,
+    "bones": {
+      "leftUpperArm": [72.0, 0.0, 0.0],
+      "rightUpperArm": [-95.0, 0.0, 0.0],
+      "spine": [14.0, 0.0, 0.0]
+    }
+  },
+  "events": [
+    {"action": "SQUAT", "amplitude": 0.85}
+  ]
+}
+```
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `v` | int | 协议版本，当前 1 |
+| `t` | float | 感知层单调时钟秒（time.monotonic），用于去重与延迟统计 |
+| `pose.hips_y` | float | 髋部高度偏移，米；站立 0，下蹲为负，跳跃为正 |
+| `pose.bones` | object | 标准骨骼名 → 欧拉角 `[x,y,z]`，度，相对 T-pose；未出现的骨骼视为 0 |
+| `events` | array | 本帧触发的动作事件，可为空 |
+| `events[].action` | string | 见动作表 |
+| `events[].amplitude` | float | 动作幅度 0~1（蹲深/跳高/拳速归一化），影响动画强度与得分 |
+
+## 标准骨骼名
+
+与 Godot `avatar.gd` 的 `set_pose` 字典一致（17 根）：
+`hips, spine, chest, neck, head, leftUpperArm, rightUpperArm, leftLowerArm,
+rightLowerArm, leftHand, rightHand, leftUpperLeg, rightUpperLeg,
+leftLowerLeg, rightLowerLeg, leftFoot, rightFoot`
+
+角度约定（2026-12-29 实测标定，旧版符号反了已修正）：手臂下垂 ≈ upperArm.x=+72°，
+举手过头 ≈ -95°；大腿前抬 upperLeg.x 为正（水平 +90°），膝盖弯曲 lowerLeg.x 为正；
+躯干前倾 spine.x 为正，扭腰 spine.y。
+
+`pose.dirs`（可选）：标准骨骼名 → 方向向量 `[x,y,z]`（模型空间 +X 人物左侧、
++Y 上、+Z 人物前方，肢体指向）。手臂优先用 dirs（欧拉角组合会互相抵消），
+客户端在 set_pose 后逐骨骼 set_bone_direction。MediaPipe 感知端手臂走 dirs，
+腿/躯干走 bones 欧拉角。
+
+## 动作表
+
+`SQUAT` 下蹲 · `JUMP` 跳跃 · `RAISE_LEFT` 左手举 · `RAISE_RIGHT` 右手举 · `PUNCH` 出拳 ·
+`BALANCE` 单脚平衡 · `HIGH_KNEE` 高抬腿 · `TWIST` 扭腰 ·
+`DODGE_LEFT` / `DODGE_RIGHT` 左右躲 · `DRIBBLE` 拍球（data 带 hand/height，M2 扩展）
+
+## 实现
+
+- 发送端参考：`perception/simulator.py`（模拟器）；真实感知端替换骨骼来源即可
+- 接收端参考：Godot `perception_client.gd`（UDP 监听 → avatar.set_pose + 事件信号）

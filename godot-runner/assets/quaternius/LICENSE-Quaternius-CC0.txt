@@ -1,0 +1,4 @@
+Quaternius Stylized Nature MegaKit models (tree/pine/bush/rock/grass/flower/mushroom)
+Source: https://quaternius.com/packs/stylizednaturemegakit.html via Poly Pizza bundle
+License: CC0 1.0 Universal (public domain) - free for personal/commercial use, no attribution required.
+Textures downscaled to 512px and normal maps removed for web/N100 performance.

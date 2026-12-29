@@ -1,0 +1,6 @@
+Sound effects: Kenney (kenney.nl) Interface Sounds / Impact Sounds / Casino Audio /
+Digital Audio / Music Jingles packs, CC0 1.0 Universal (public domain, no attribution required).
+Files renamed: success=confirmation_001, fail=error_001, hit=impactSoft_heavy_000,
+punch=impactPunch_medium_000, coin=chips-collide-1, jump=phaseJump1, squat=lowDown,
+star=highUp, combo=jingles_PIZZI07, milestone=jingles_STEEL07.
+BGM bgm_loop.wav: procedurally generated for this project (no third-party rights).
