@@ -7,7 +7,6 @@ extends Control
 ## 与 user://settings.json（同一份现有设置，进游戏即生效）。
 ## 用法: --shot=/path/out.png [--shot-focus=N] [--record-v31]
 
-const RunnerScript := preload("res://runner3d.gd")
 
 var font: Font
 var profile := {}
@@ -64,61 +63,30 @@ func _ready() -> void:
 		get_tree().quit()
 
 func _load_profile() -> void:
-	profile = PROFILE_DEFAULT.duplicate()
-	if FileAccess.file_exists("user://profile.json"):
-		var d = JSON.parse_string(FileAccess.get_file_as_string("user://profile.json"))
-		if d is Dictionary:
-			for k in profile:
-				if d.has(k):
-					profile[k] = d[k]
-			return
-	var f := FileAccess.open("user://profile.json", FileAccess.WRITE)
-	if f:
-		f.store_string(JSON.stringify(profile))
+	profile = SaveStore.load_data("user://profile.json", PROFILE_DEFAULT)
+	if not FileAccess.file_exists("user://profile.json"):
+		SaveStore.save_data("user://profile.json", profile)
 
 func _load_bests() -> void:
-	if FileAccess.file_exists("user://best.json"):
-		var d = JSON.parse_string(FileAccess.get_file_as_string("user://best.json"))
-		if d is Dictionary:
-			best_runner = int(d.get("score", 0))
-	if FileAccess.file_exists("user://rhythm_best.json"):
-		var d = JSON.parse_string(FileAccess.get_file_as_string("user://rhythm_best.json"))
-		if d is Dictionary:
-			if d.has("score"):
-				best_rhythm = int(d.get("score", 0))
-			else:
-				for sid in d:
-					var by_diff = d[sid]
-					if by_diff is Dictionary:
-						for did in by_diff:
-							var e = by_diff[did]
-							if e is Dictionary:
-								best_rhythm = maxi(best_rhythm, int(e.get("score", 0)))
+	best_runner = int(SaveStore.load_data("user://best.json", {}).get("score", 0))
+	var d := SaveStore.load_data("user://rhythm_best.json", {})
+	if d.has("score"):
+		best_rhythm = int(d.get("score", 0))
+	else:
+		for sid in d:
+			var by_diff = d[sid]
+			if by_diff is Dictionary:
+				for did in by_diff:
+					var e = by_diff[did]
+					if e is Dictionary:
+						best_rhythm = maxi(best_rhythm, int(e.get("score", 0)))
 
-# 设置与 runner 共用同一份静态状态 + settings.json，避免两份数据漂移
+# 设置与游戏共用 GameSettings 服务（阶段4），避免两份数据漂移
 func _load_settings() -> void:
-	if RunnerScript.settings_loaded:
-		return
-	RunnerScript.settings_loaded = true
-	if FileAccess.file_exists("user://settings.json"):
-		var d = JSON.parse_string(FileAccess.get_file_as_string("user://settings.json"))
-		if d is Dictionary:
-			RunnerScript.music_volume = clampi(int(d.get("music_volume", RunnerScript.music_volume)), 0, 100)
-			RunnerScript.sfx_volume = clampi(int(d.get("sfx_volume", RunnerScript.sfx_volume)), 0, 100)
-			RunnerScript.quality = clampi(int(d.get("quality", RunnerScript.quality)), 0, 2)
-			RunnerScript.theme_choice = str(d.get("theme", RunnerScript.theme_choice))
-			RunnerScript.dev_slow = bool(d.get("dev_slow", RunnerScript.dev_slow))
-			RunnerScript.tutorial_done = bool(d.get("tutorial_done", false))
+	GameSettings.load_all()
 
 func _save_settings() -> void:
-	var f := FileAccess.open("user://settings.json", FileAccess.WRITE)
-	if f:
-		f.store_string(JSON.stringify({
-			"music_volume": RunnerScript.music_volume,
-			"sfx_volume": RunnerScript.sfx_volume,
-			"quality": RunnerScript.quality, "theme": RunnerScript.theme_choice,
-			"dev_slow": RunnerScript.dev_slow,
-			"tutorial_done": RunnerScript.tutorial_done}))
+	GameSettings.save_all()
 
 func _process(delta: float) -> void:
 	if toast_t > 0.0:
@@ -210,15 +178,15 @@ func _activate() -> void:
 func _settings_adjust(dir: int) -> void:
 	match settings_idx:
 		0:
-			RunnerScript.music_volume = clampi(RunnerScript.music_volume + dir * 10, 0, 100)
+			GameSettings.music_volume = clampi(GameSettings.music_volume + dir * 10, 0, 100)
 		1:
-			RunnerScript.sfx_volume = clampi(RunnerScript.sfx_volume + dir * 10, 0, 100)
+			GameSettings.sfx_volume = clampi(GameSettings.sfx_volume + dir * 10, 0, 100)
 		2:
-			RunnerScript.quality = clampi(RunnerScript.quality + dir, 0, 2)
+			GameSettings.quality = clampi(GameSettings.quality + dir, 0, 2)
 		3:
-			RunnerScript.theme_choice = "pastoral" if RunnerScript.theme_choice == "future" else "future"
+			GameSettings.theme_choice = "pastoral" if GameSettings.theme_choice == "future" else "future"
 		4:
-			RunnerScript.dev_slow = not RunnerScript.dev_slow
+			GameSettings.dev_slow = not GameSettings.dev_slow
 	_save_settings()
 
 # ---------- 绘制（沿用 home_demo C 版语言） ----------
@@ -350,11 +318,11 @@ func _draw_page() -> void:
 	if page == "settings":
 		_txt_c("设置", 640, 190, 40)
 		var rows := [
-			"音乐音量　◀ %d ▶" % RunnerScript.music_volume,
-			"音效音量　◀ %d ▶" % RunnerScript.sfx_volume,
-			"画质档位　◀ %s ▶" % ["低", "中", "高"][RunnerScript.quality],
-			"关卡主题　◀ %s ▶" % ("未来赛道" if RunnerScript.theme_choice == "future" else "田园"),
-			"开发半速　◀ %s ▶" % ("开" if RunnerScript.dev_slow else "关"),
+			"音乐音量　◀ %d ▶" % GameSettings.music_volume,
+			"音效音量　◀ %d ▶" % GameSettings.sfx_volume,
+			"画质档位　◀ %s ▶" % ["低", "中", "高"][GameSettings.quality],
+			"关卡主题　◀ %s ▶" % ("未来赛道" if GameSettings.theme_choice == "future" else "田园"),
+			"开发半速　◀ %s ▶" % ("开" if GameSettings.dev_slow else "关"),
 			"关闭",
 		]
 		for i in rows.size():

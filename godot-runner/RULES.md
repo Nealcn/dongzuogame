@@ -228,3 +228,9 @@
 ## 22. 架构阶段3（2026-12-30）
 - 双人协调抽到 `core/match_controller.gd`（MatchController 持有两份 RunnerView+分屏+计时+结算），`embedded` 更名 `split_view`，runner3d 脚本类名 RunnerView；单人=1份视图。
 - 输入路由 `core/input_router.gd`：player_id 键位表 + 感知事件->kind 单一来源；双人感知按 player_id 路由（协议 v2 前默认 P1）。
+
+## 23. 架构阶段4（2026-12-30）
+- 数据资源化：`data/runner_data.gd`（角色/障碍/道具/教学）、`data/rhythm_data.gd`（动作/曲目/难度）单一来源，游戏脚本只留别名；新增角色/障碍/曲目改数据不改主循环。
+- 枚举状态机 `core/state_machine.gd`：跑酷/律动状态枚举+允许转换表，非法转换拒绝警告，同状态重入合法；对外字符串名不变。
+- `core/save_store.gd` 版本化存档（{version,data}，旧格式迁移，损坏回退默认）；`core/game_settings.gd` 设置单一来源，首页/跑酷/律动共用。
+- 自检 `tools/arch_selftest.gd` 15 项。

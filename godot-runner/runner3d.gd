@@ -42,7 +42,10 @@ var sfx_idx := 0
 var milestone_m: int:
 	get: return session.milestone_m
 	set(v): session.milestone_m = v
-var state := "lobby"  # lobby/select/countdown/play/result
+var _sm := StateMachine.runner()  # 枚举状态机+转换表（阶段4）
+var state: String:
+	get: return _sm.name()
+	set(v): _sm.go(v)
 var state_t := 0.0
 var lives: int:
 	get: return session.lives
@@ -59,46 +62,17 @@ var ui_body: Label
 var ui_hint: Label
 var ui_count: Label
 var sel_idx := 0
-# 角色组（2026-12-29 v21）：KayKit 为默认主角组（与低多边形背景同风格），
-# Quaternius 现代装补充，VRM/机器人/雪人保留可选
-const MODELS := ["游侠", "骑士", "休闲女孩", "休闲男孩", "活力少女", "Fumiriya", "机器人", "雪人", "Q版少女"]
-const MODEL_PATHS := ["res://assets/characters/KayKit_Rogue.glb",
-	"res://assets/characters/KayKit_Knight.glb",
-	"res://assets/characters/Casual_Female.gltf",
-	"res://assets/characters/Casual_Male.gltf",
-	"res://assets/AvatarSample_A.vrm", "res://assets/Fumiriya.vrm",
-	"res://assets/Robot.glb", "res://assets/Yeti.gltf", "res://assets/AvatarSample_A.vrm"]
-const MODEL_NOTES := ["CC0 · KayKit", "CC0 · KayKit", "CC0 · Quaternius", "CC0 · Quaternius",
-	"", "CC0 · VRoid Project", "CC0 · Quaternius", "CC0 · Quaternius", "比例演示"]
-# 模型原生身高不一（KayKit/Quaternius 约3.3m/机器人约3m/雪人约2.1m），缩放至约1.6m占屏
-const MODEL_SCALES := [Vector3.ONE * 0.62, Vector3.ONE * 0.62,
-	Vector3.ONE * 0.505, Vector3.ONE * 0.487,
-	Vector3.ONE, Vector3.ONE, Vector3.ONE * 0.42,
-	Vector3.ONE * 0.68, Vector3(1.15, 0.95, 1.15)]
-# 非 VRM 描边宽度（本地单位；机器人网格厘米级）
-const MODEL_OUTLINE := [0.018, 0.018, 0.022, 0.022, 0.0, 0.0, 0.00012, 0.012, 0.0]
-const MODEL_HIPS_SCALE := [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.01, 1.0, 1.0]
-# 非 VRM 骨骼与动捕片段约定不同，改用模型自带动画 + 程序叠加
-const MODEL_NATIVE := [true, true, true, true, false, false, true, true, false]
-# native 模型脚底偏移（缩放后米）：KayKit 原点在脚下约0.16m
-const MODEL_Y_OFFSET := [0.16, 0.16, 0.01, 0.01, 0.0, 0.0, 0.0, 0.0, 0.0]
-const Q_IDX := 8  # Q版少女下标
-# native 动作映射：跑/跳/出拳/摘星用自带 clip，蹲无 clip 的程序叠加（squat=""）
-const MODEL_ANIMS := [
-	{"idle": "Idle", "run": "Running_A", "jump": "Jump_Full_Short",
-		"punch": "Unarmed_Melee_Attack_Punch_A", "star": "Cheer", "squat": ""},
-	{"idle": "Idle", "run": "Running_A", "jump": "Jump_Full_Short",
-		"punch": "Unarmed_Melee_Attack_Punch_A", "star": "Cheer", "squat": ""},
-	{"idle": "Idle", "run": "Run", "jump": "Jump", "punch": "Punch",
-		"star": "Victory", "squat": ""},
-	{"idle": "Idle", "run": "Run", "jump": "Jump", "punch": "Punch",
-		"star": "Victory", "squat": ""},
-	{}, {},
-	{"idle": "Idle", "run": "Running", "jump": "Jump", "punch": "Punch",
-		"star": "Wave", "squat": ""},
-	{"idle": "Idle", "run": "Run", "jump": "Jump", "punch": "Punch",
-		"star": "Wave", "squat": "Duck"},
-	{}]
+# 角色数据见 data/runner_data.gd（阶段4）
+const MODELS := RunnerData.MODELS
+const MODEL_PATHS := RunnerData.MODEL_PATHS
+const MODEL_NOTES := RunnerData.MODEL_NOTES
+const MODEL_SCALES := RunnerData.MODEL_SCALES
+const MODEL_OUTLINE := RunnerData.MODEL_OUTLINE
+const MODEL_HIPS_SCALE := RunnerData.MODEL_HIPS_SCALE
+const MODEL_NATIVE := RunnerData.MODEL_NATIVE
+const MODEL_Y_OFFSET := RunnerData.MODEL_Y_OFFSET
+const Q_IDX := RunnerData.Q_IDX
+const MODEL_ANIMS := RunnerData.MODEL_ANIMS
 var sel2_idx := -1  # 双人 P2 角色，-1=自动取下一人物
 const SFX := {"success": "res://assets/audio/success.ogg",
 	"fail": "res://assets/audio/fail.ogg", "hit": "res://assets/audio/hit.ogg",
@@ -113,30 +87,12 @@ var debug_elbow := 999.0
 var debug_axis := 0
 var debug_side := false
 var debug_vec := Vector3(999,0,0)
-const SPEED := 8.5
-const KINDS := ["mudpit", "bar", "star_left", "brick", "beam", "puddle", "star_right", "mudpit"]
-const LABELS := {"mudpit": "跳过泥坑！", "bar": "下蹲！",
-	"star_left": "左手摘星！", "star_right": "右手摘星！",
-	"brick": "出拳！", "beam": "单脚平衡！", "puddle": "高抬腿过水洼！"}
-# 单字徽章（v29 引入，v30 起仅教学模式显示）：正式跑酷去掉跳/蹲/拳等
-# 徽章与文字标签提示，靠地面动作色垫 + 障碍形状/颜色区分；教学保留提示
-const BADGES := {"mudpit": "跳", "bar": "蹲", "star_left": "左",
-	"star_right": "右", "brick": "拳", "beam": "衡", "puddle": "抬"}
-# 判定事件名（与 perception 协议对齐）
-const EVENTS := {"mudpit": "JUMP", "bar": "SQUAT", "star_left": "RAISE_LEFT",
-	"star_right": "RAISE_RIGHT", "brick": "PUNCH", "beam": "BALANCE",
-	"puddle": "HIGH_KNEE"}
-# 感知事件 -> 判定 kind。感知端斜上伸手只发 HAND_LEFT_UP/HAND_RIGHT_UP
-# （不再同时发 RAISE_*，避免律动双触发），跑酷里等同 RAISE_LEFT/RIGHT 抓星。
-# 感知事件->kind 映射在 core/input_router.gd（阶段3 单一来源）
-# 障碍颜色编码（标签/HUD 同色）：跳=橙 蹲=红 拳=紫 星=金 单脚=青 高抬腿=蓝
-# v28 六技调色：拳由橙改紫，与跳的橙拉开（RULES §3/§11 同步）；
-# 泥坑必须与浅水洼拉开（RULES §3 硬规则）：田园=暖棕，未来=品红能量坑（见 _kind_color）
-const KIND_COLORS := {"mudpit": Color(0.95, 0.55, 0.18), "bar": Color(0.96, 0.30, 0.32),
-	"star_left": Color(1.0, 0.78, 0.16), "star_right": Color(1.0, 0.78, 0.16),
-	"brick": Color(0.62, 0.36, 0.96), "beam": Color(0.16, 0.85, 0.80),
-	"puddle": Color(0.22, 0.62, 1.0)}
-# 全局色板（16 色内，v28）：场景/障碍/UI 取色以此为准，新增颜色先入板再用
+const SPEED := RunnerData.SPEED
+const KINDS := RunnerData.KINDS
+const LABELS := RunnerData.LABELS
+const BADGES := RunnerData.BADGES
+const EVENTS := RunnerData.EVENTS
+const KIND_COLORS := RunnerData.KIND_COLORS
 const PALETTE := {
 	"sky": Color(0.30, 0.60, 0.92), "horizon": Color(0.78, 0.92, 0.98),
 	"grass": Color(0.25, 0.59, 0.32), "grass_dark": Color(0.20, 0.53, 0.30),
@@ -201,7 +157,7 @@ var two_p_players: Array:
 var two_p_done: bool:
 	get: return match_ctrl.done if match_ctrl else false
 # 道具系统
-const ITEM_NAMES := {"glide": "滑行路", "attack": "加砖墙", "shield": "护盾", "double": "双倍分"}
+const ITEM_NAMES := RunnerData.ITEM_NAMES
 var item: String:
 	get: return session.item
 	set(v): session.item = v
@@ -233,21 +189,34 @@ var shadow_alpha_scale := 1.0  # 接触阴影强度系数（未来夜景 0.35）
 var _strike_phase := 0
 # 关卡主题：pastoral 田园 / future 未来赛道（科幻霓虹）。static 跨场景重载保留，
 # 大厅按 T 切换后 reload_current_scene 重建；双人 split_view 实例共用同一选择。
-static var theme_choice := "pastoral"
+var theme_choice: String:
+	get: return GameSettings.theme_choice
+	set(v): GameSettings.theme_choice = v
 var theme := "pastoral"
 # 开发慢速开关：默认关；大厅 F9 或命令行 --slow 开启，static 跨主题重载保留。
 # 用 Engine.time_scale 统一缩放 delta，障碍/动画/粒子/UI 同步 0.5x，不改判定数值。
-static var dev_slow := false
+var dev_slow: bool:
+	get: return GameSettings.dev_slow
+	set(v): GameSettings.dev_slow = v
 # 画质档（毛边修复）：高=MSAA4+FXAA+1.25x超采样 / 中=MSAA2+FXAA / 低=关AA+0.85x
 # 默认中档（N100 核显 1080p 建议中档）；F10 切换，static 跨主题重载保留
-static var quality := 1
+var quality: int:
+	get: return GameSettings.quality
+	set(v): GameSettings.quality = v
 const QUALITY_NAMES := ["低", "中", "高"]
 # 设置/暂停/新手引导（v20）：设置跨主题重载与双人实例共享，存 user://settings.json
-static var music_volume := 80  # 0-100
-static var sfx_volume := 90
-static var tutorial_done := false
-static var settings_loaded := false
-static var settings_reopen := false  # 主题切换重载后自动重开设置
+var music_volume: int:
+	get: return GameSettings.music_volume
+	set(v): GameSettings.music_volume = v
+var sfx_volume: int:
+	get: return GameSettings.sfx_volume
+	set(v): GameSettings.sfx_volume = v
+var tutorial_done: bool:
+	get: return GameSettings.tutorial_done
+	set(v): GameSettings.tutorial_done = v
+var settings_reopen: bool:
+	get: return GameSettings.settings_reopen
+	set(v): GameSettings.settings_reopen = v
 var bgm_player: AudioStreamPlayer
 var settings_open := false
 var settings_idx := 0
@@ -258,13 +227,9 @@ var paused_game := false
 var pause_idx := 0
 var pause_panel: CanvasLayer
 var pause_body: Label
-const TUTORIAL_KINDS := ["mudpit", "bar", "star_left", "star_right", "brick", "beam", "puddle"]
-const TUTORIAL_KEYS := {"mudpit": "W", "bar": "S", "star_left": "Q", "star_right": "E",
-	"brick": "F", "beam": "R", "puddle": "T"}
-const TUTORIAL_TIPS := {"mudpit": "跳起来，越过泥坑", "bar": "蹲下，躲过横杆",
-	"star_left": "举起左手，摘下金星", "star_right": "举起右手，摘下金星",
-	"brick": "向前出拳，打碎砖墙", "beam": "单脚站稳，保持平衡",
-	"puddle": "快速高抬腿，踏过水洼"}
+const TUTORIAL_KINDS := RunnerData.TUTORIAL_KINDS
+const TUTORIAL_KEYS := RunnerData.TUTORIAL_KEYS
+const TUTORIAL_TIPS := RunnerData.TUTORIAL_TIPS
 var tutorial_idx := 0
 var tutorial_wait := 0.0
 var tutorial_msg := ""
@@ -273,7 +238,9 @@ var tutorial_body: Label
 var record_v20 := false
 var v20_stage := 0
 # 游戏选择（v22）：大厅 G 切换跑酷/律动跟练，static 跨场景保留选择
-static var game_choice := "runner"  # runner / rhythm
+var game_choice: String:
+	get: return GameSettings.game_choice
+	set(v): GameSettings.game_choice = v
 var record_v22 := false
 var v22_stage := 0
 var v20_t := 0.0
@@ -328,26 +295,10 @@ func _kind_color(kind: String) -> Color:
 	return KIND_COLORS[kind]
 
 func _load_settings() -> void:
-	if settings_loaded:
-		return
-	settings_loaded = true
-	if FileAccess.file_exists("user://settings.json"):
-		var d = JSON.parse_string(FileAccess.get_file_as_string("user://settings.json"))
-		if d is Dictionary:
-			music_volume = clampi(int(d.get("music_volume", music_volume)), 0, 100)
-			sfx_volume = clampi(int(d.get("sfx_volume", sfx_volume)), 0, 100)
-			quality = clampi(int(d.get("quality", quality)), 0, 2)
-			theme_choice = str(d.get("theme", theme_choice))
-			dev_slow = bool(d.get("dev_slow", dev_slow))
-			tutorial_done = bool(d.get("tutorial_done", false))
+	GameSettings.load_all()
 
 func _save_settings() -> void:
-	var f := FileAccess.open("user://settings.json", FileAccess.WRITE)
-	if f:
-		f.store_string(JSON.stringify({
-			"music_volume": music_volume, "sfx_volume": sfx_volume,
-			"quality": quality, "theme": theme_choice,
-			"dev_slow": dev_slow, "tutorial_done": tutorial_done}))
+	GameSettings.save_all()
 
 func _vol_db(pct: int) -> float:
 	return -80.0 if pct <= 0 else linear_to_db(float(pct) / 100.0)
@@ -2676,17 +2627,12 @@ func _ui_font() -> Font:
 	return _cached_font
 
 func _load_best() -> void:
-	if FileAccess.file_exists("user://best.json"):
-		var d = JSON.parse_string(FileAccess.get_file_as_string("user://best.json"))
-		if d is Dictionary:
-			best = d
+	best = SaveStore.load_data("user://best.json", {"score": 0, "dist": 0})
 
 func _save_best() -> void:
 	if score > int(best.get("score", 0)):
 		best = {"score": score, "dist": int(dist)}
-	var f := FileAccess.open("user://best.json", FileAccess.WRITE)
-	if f:
-		f.store_string(JSON.stringify(best))
+	SaveStore.save_data("user://best.json", best)
 
 func _build_flow_ui() -> void:
 	ui_layer = CanvasLayer.new()
@@ -2775,7 +2721,8 @@ func _layout_ui_panel(left_side: bool) -> void:
 		ui_panel.offset_top = -280.0; ui_panel.offset_bottom = 280.0
 
 func _enter_state(st: String) -> void:
-	state = st
+	if not _sm.go(st):
+		return  # 非法转换拒绝（阶段4）
 	state_t = 0.0
 	ui_panel.visible = not split_view and st in ["lobby", "select", "result"]
 	if ui_panel.visible:
