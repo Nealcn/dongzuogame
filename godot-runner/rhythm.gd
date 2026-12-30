@@ -149,6 +149,11 @@ var shot_path := ""
 var shot_frame := 210
 var shot_frames := 0
 var demo_fired := {}
+var _layout_key := ""
+var _section_idx := 0
+var _beat_idx := -1
+var _hud_bpm_text := ""
+var _sfx_cache := {}
 
 func _ui_font() -> Font:
 	if _font != null:
@@ -307,8 +312,11 @@ func _load_best() -> void:
 	best_all = ProfileStore.best_rhythm()  # 当前档案最佳（多档案）
 
 func _best_for(si: int, di: int) -> Dictionary:
-	var by_diff: Dictionary = best_all.get(SONGS[si]["id"], {})
-	return by_diff.get(DIFFICULTIES[di]["id"], {"score": 0, "stars": 0})
+	var by_diff_v: Variant = best_all.get(SONGS[si]["id"], {})
+	if not (by_diff_v is Dictionary):
+		return {"score": 0, "stars": 0}
+	var entry: Variant = by_diff_v.get(DIFFICULTIES[di]["id"], {"score": 0, "stars": 0})
+	return entry if entry is Dictionary else {"score": 0, "stars": 0}
 
 func _save_best(stars: int) -> void:
 	var sid: String = SONGS[song_idx]["id"]
@@ -1018,8 +1026,13 @@ func _build_fp_hud() -> void:
 
 var ui_scale := 0.0
 func _layout_ui() -> void:
-	# UI 按 720p 设计，窗口/录制分辨率变化时整体缩放，避免小窗下提示面板占满屏
+	# UI 按 720p 设计，窗口/录制分辨率变化时整体缩放，避免小窗下提示面板占满屏。
+	# 仅视口尺寸/模式变化时重排：旧实现每帧写几十个 Control 位置尺寸。
 	var vp := get_viewport().get_visible_rect().size
+	var layout_key := "%dx%d|%s" % [int(vp.x), int(vp.y), view_mode]
+	if layout_key == _layout_key:
+		return
+	_layout_key = layout_key
 	var s := clampf(vp.y / 720.0, 0.6, 1.6)
 	var lane_x := vp.x - 150.0 * s
 	lane.position = Vector2(lane_x - 72 * s, 84 * s)
@@ -1107,9 +1120,13 @@ func play_sfx_layered(layers: Array) -> void:
 		play_sfx(layer[0], float(layer[1]), float(layer[2]))
 
 func play_sfx(name: String, pitch := 1.0, vol_db := -6.0) -> void:
+	if sfx_pool.is_empty() or not SFX.has(name):
+		return
 	var pl: AudioStreamPlayer = sfx_pool[sfx_idx % sfx_pool.size()]
 	sfx_idx += 1
-	pl.stream = load(SFX[name])
+	if not _sfx_cache.has(name):
+		_sfx_cache[name] = load(SFX[name])
+	pl.stream = _sfx_cache[name]
 	pl.pitch_scale = pitch
 	pl.volume_db = vol_db + _vol_db(sfx_volume)
 	pl.play()
@@ -1171,7 +1188,7 @@ func _enter_state(st: String) -> void:
 			DIFFICULTIES[diff_idx]["label"]], Color(0.20, 0.24, 0.30))
 		session.reset()
 		_profile_recorded = false
-		song_t = 0.0; last_beat = -1; last_section = -1; last_count = -1
+		song_t = 0.0; last_beat = -1; last_section = -1; last_count = -1; _section_idx = 0; _beat_idx = -1; _hud_bpm_text = ""
 		countin_t = 0.0
 		leader_note_idx = -1
 		demo_fired.clear()
@@ -1233,11 +1250,15 @@ func _show_popup(text: String, color: Color) -> void:
 	popup_t = 0.95
 
 func _section_at(time: float) -> Dictionary:
-	var cur: Dictionary = sections[0]
-	for sec in sections:
-		if time >= float(sec["start"]):
-			cur = sec
-	return cur
+	if sections.is_empty():
+		return {"name": "", "bpm": 90, "spb": 60.0 / 90.0, "start": 0.0}
+	_section_idx = clampi(_section_idx, 0, sections.size() - 1)
+	while _section_idx + 1 < sections.size() \
+			and time >= float(sections[_section_idx + 1]["start"]):
+		_section_idx += 1
+	while _section_idx > 0 and time < float(sections[_section_idx]["start"]):
+		_section_idx -= 1
+	return sections[_section_idx]
 
 func _current_bpm() -> int:
 	return int(_section_at(song_t)["bpm"])
@@ -1498,19 +1519,19 @@ func _song_clock(delta: float) -> float:
 func _update_play(delta: float) -> void:
 	var sec_now := _section_at(song_t)
 	var bpm := int(sec_now["bpm"])
-	hud_bpm.text = "%s ♪%d BPM  %d:%02d/%d:%02d" % [sec_now["name"], bpm,
+	var bpm_text := "%s ♪%d BPM  %d:%02d/%d:%02d" % [sec_now["name"], bpm,
 		int(song_t) / 60, int(song_t) % 60, int(song_dur) / 60, int(song_dur) % 60]
-	# 拍点脉冲：按节拍网格（与音符解耦，稀疏谱面也每拍脉冲）
-	var beat_idx := -1
-	for i in range(beat_times.size()):
-		if song_t >= float(beat_times[i]):
-			beat_idx = i
-		else:
-			break
+	if bpm_text != _hud_bpm_text:
+		_hud_bpm_text = bpm_text
+		hud_bpm.text = bpm_text
+	# 拍点脉冲：指针只向前推进（歌曲时间单调），不再每帧从头扫 240 拍
+	while _beat_idx + 1 < beat_times.size() and song_t >= float(beat_times[_beat_idx + 1]):
+		_beat_idx += 1
+	var beat_idx := _beat_idx
 	if beat_idx != last_beat and beat_idx >= 0:
 		last_beat = beat_idx
 		_beat_pulse(beat_idx)
-	var sec_idx := sections.find(sec_now)
+	var sec_idx := _section_idx
 	if sec_idx != last_section:
 		_show_popup("%s！" % sec_now["name"], Color(1.0, 0.55, 0.80))
 		flash_rect.color = Color(1, 1, 1, 0.30)
@@ -1520,7 +1541,7 @@ func _update_play(delta: float) -> void:
 	# 领舞示范：提前 0.12s 起势做下一个音符动作
 	var nn := _next_note()
 	if not nn.is_empty():
-		var idx := notes.find(nn)
+		var idx := session.next_index()
 		if idx != leader_note_idx and song_t >= float(nn["time"]) - 0.12:
 			leader_note_idx = idx
 			leader_action = nn["action"]
@@ -1606,8 +1627,11 @@ func _update_notes_ui() -> void:
 			used[action] = 0
 			for node in fp_pools[action]:
 				(node as Node3D).visible = false
-		for n in notes:
+		for ni in range(session.next_index(), notes.size()):
+			var n: Dictionary = notes[ni]
 			var dt: float = float(n["time"]) - song_t
+			if dt > 2.0:
+				break  # 最慢 90BPM 两拍=1.33s，2s 外的音符不必逐个算
 			var lead := 60.0 / float(n["bpm"]) * 2.0  # 提前 2 拍从隧道深处飞来
 			if state != "play" or dt > lead or dt < -0.35 or n["judged"] != "":
 				continue
@@ -1647,8 +1671,11 @@ func _update_notes_ui() -> void:
 	var lane_used := 0
 	for node in lane_pool:
 		(node as PanelContainer).visible = false
-	for n in notes:
+	for ni in range(session.next_index(), notes.size()):
+		var n: Dictionary = notes[ni]
 		var dt: float = float(n["time"]) - song_t
+		if dt > 2.0:
+			break
 		var spb := 60.0 / float(n["bpm"])
 		var lead := spb * 2.0  # 提前 2 拍出现
 		if state != "play" or dt > lead or dt < -0.35 or n["judged"] != "":

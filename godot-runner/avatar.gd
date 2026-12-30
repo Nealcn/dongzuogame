@@ -43,6 +43,7 @@ func load_model(path: String) -> bool:
 		remove_child(c)
 		c.queue_free()
 	skeleton = null
+	native_player = null  # 旧模型已释放，绝不能留悬空引用
 	_toon_cache.clear()
 	bone_idx.clear()
 	rest_pose.clear()
@@ -59,6 +60,9 @@ func load_model(path: String) -> bool:
 			push_error("Avatar: glTF load failed %s" % err)
 			return false
 		inst = doc.generate_scene(state)
+	if inst == null:
+		push_error("Avatar: scene instantiate failed " + path)
+		return false
 	add_child(inst)
 	_hide_weapons(inst)
 	native_player = _find_anim_player(inst)
@@ -72,6 +76,9 @@ func load_model(path: String) -> bool:
 	skeleton = _find_skeleton(inst)
 	if skeleton == null:
 		push_error("Avatar: no Skeleton3D")
+		remove_child(inst)
+		inst.queue_free()
+		native_player = null
 		return false
 	for std_name in ALIASES:
 		for cand in ALIASES[std_name]:
@@ -130,24 +137,32 @@ func _find_skeleton(n: Node) -> Skeleton3D:
 			return r
 	return null
 
-func set_pose(pose: Dictionary) -> void:
+func set_pose(pose: Dictionary, hips_y_override := NAN) -> void:
 	if skeleton == null:
 		return
+	var hips_y := hips_y_override
+	if not is_finite(hips_y):
+		var hy: Variant = pose.get("hips_y", 0.0)
+		hips_y = float(hy) if (hy is int or hy is float) and is_finite(float(hy)) else 0.0
 	for std_name in bone_idx:
 		var i: int = bone_idx[std_name]
 		var rest: Transform3D = rest_pose[std_name]
-		var e: Vector3 = pose.get(std_name, Vector3.ZERO)
+		var e_v: Variant = pose.get(std_name, Vector3.ZERO)
+		var e: Vector3 = e_v if e_v is Vector3 and e_v.is_finite() else Vector3.ZERO
 		var rot := Basis.from_euler(Vector3(
-			deg_to_rad(e.x), deg_to_rad(e.y), deg_to_rad(e.z)))
+			deg_to_rad(clampf(e.x, -720.0, 720.0)),
+			deg_to_rad(clampf(e.y, -720.0, 720.0)),
+			deg_to_rad(clampf(e.z, -720.0, 720.0))))
 		var origin := rest.origin
 		if std_name == "hips":
-			origin.y += pose.get("hips_y", 0.0) * hips_scale
+			origin.y += clampf(hips_y, -1.5, 1.5) * hips_scale
 		skeleton.set_bone_pose(i, Transform3D(rest.basis * rot, origin))
 
 ## 按目标方向摆骨骼（模型空间，+Z 为人物前方，+Y 上，左手边 +X）。
 ## dir 为肢体指向（骨骼 Y 轴方向）。在 set_pose 之后调用，父骨骼姿态会被考虑。
 func set_bone_direction(std_name: String, dir: Vector3, child_std := "") -> void:
-	if skeleton == null or not bone_idx.has(std_name):
+	if skeleton == null or not bone_idx.has(std_name) \
+			or not dir.is_finite() or dir.length_squared() < 0.0001:
 		return
 	var i: int = bone_idx[std_name]
 	var parent := skeleton.get_bone_parent(i)
@@ -190,55 +205,110 @@ func load_clips(path: String) -> bool:
 	if f == null:
 		push_error("Avatar: clips not found " + path)
 		return false
-	clips = JSON.parse_string(f.get_as_text())
+	if f.get_length() > 16 * 1024 * 1024:
+		push_error("Avatar: clips file too large " + path)
+		return false
+	var parsed = JSON.parse_string(f.get_as_text())
+	if not (parsed is Dictionary):
+		push_error("Avatar: clips JSON invalid " + path)
+		clips = {}
+		return false
+	# 预解析为 Quaternion/Vector3 数组：每帧 clip_pose 不再做 JSON 字典/数组索引与构造校验。
+	var out := {}
+	for clip_name in parsed:
+		var clip: Variant = parsed[clip_name]
+		if not (clip_name is String) or not (clip is Dictionary):
+			continue
+		var frames_in: Variant = clip.get("frames", [])
+		var dur_v: Variant = clip.get("duration", 0.0)
+		if not (frames_in is Array) or frames_in.size() < 2 \
+				or not (dur_v is int or dur_v is float) or not is_finite(float(dur_v)) \
+				or float(dur_v) <= 0.0:
+			continue
+		var frames: Array = []
+		var valid := true
+		for fr in frames_in:
+			if not (fr is Dictionary) or not (fr.get("bones", {}) is Dictionary) \
+					or not (fr.get("hips", []) is Array) or fr["hips"].size() != 3:
+				valid = false
+				break
+			var bones := {}
+			for std in fr["bones"]:
+				var a: Variant = fr["bones"][std]
+				if std is String and a is Array and a.size() == 4 \
+						and a.all(func(v): return (v is int or v is float) and is_finite(float(v))):
+					var q := Quaternion(float(a[0]), float(a[1]), float(a[2]), float(a[3]))
+					if q.length_squared() > 0.0001:
+						bones[std] = q.normalized()
+			var ha: Array = fr["hips"]
+			if not ha.all(func(v): return (v is int or v is float) and is_finite(float(v))):
+				valid = false
+				break
+			var t_v: Variant = fr.get("t", 0.0)
+			frames.append({"t": float(t_v) if (t_v is int or t_v is float) and is_finite(float(t_v)) else 0.0,
+				"bones": bones,
+				"hips": Vector3(float(ha[0]), float(ha[1]), float(ha[2]))})
+		if valid and frames.size() >= 2:
+			out[clip_name] = {"duration": float(dur_v),
+				"loop": clip.get("loop", false) == true, "frames": frames}
+	clips = out
 	print("Avatar clips loaded: ", clips.keys())
-	return true
+	return not clips.is_empty()
 
 ## 采样片段姿态: {bones: {std: Quaternion}, hips: Vector3 偏移}
 func clip_pose(clip_name: String, time: float) -> Dictionary:
-	var clip: Dictionary = clips[clip_name]
+	var clip: Variant = clips.get(clip_name)
+	if not (clip is Dictionary):
+		return {"bones": {}, "hips": Vector3.ZERO}  # 缺片段不崩，调用方得到静止姿态
 	var dur: float = clip["duration"]
-	var tt: float = fmod(time, dur) if clip["loop"] else clamp(time, 0.0, dur)
+	var safe_time := time if is_finite(time) else 0.0
+	var tt: float = fmod(safe_time, dur) if clip["loop"] else clampf(safe_time, 0.0, dur)
+	if tt < 0.0:
+		tt += dur
 	var frames: Array = clip["frames"]
-	var i: int = clamp(int(tt * 30.0), 0, frames.size() - 2)
+	var i: int = clampi(int(tt * 30.0), 0, frames.size() - 2)
 	var f0: Dictionary = frames[i]
 	var f1: Dictionary = frames[i + 1]
-	var span: float = max(0.001, f1["t"] - f0["t"])
-	var k: float = clamp((tt - f0["t"]) / span, 0.0, 1.0)
+	var span: float = maxf(0.001, float(f1["t"]) - float(f0["t"]))
+	var k: float = clampf((tt - float(f0["t"])) / span, 0.0, 1.0)
 	var bones := {}
+	var bones1: Dictionary = f1["bones"]
 	for std in f0["bones"]:
-		var a: Array = f0["bones"][std]
-		var b: Array = f1["bones"][std]
-		bones[std] = Quaternion(a[0], a[1], a[2], a[3]).slerp(
-			Quaternion(b[0], b[1], b[2], b[3]), k)
-	var ha: Array = f0["hips"]
-	var hb: Array = f1["hips"]
-	var hips := Vector3(ha[0], ha[1], ha[2]).lerp(Vector3(hb[0], hb[1], hb[2]), k)
+		var a: Quaternion = f0["bones"][std]
+		var b: Quaternion = bones1.get(std, a)
+		bones[std] = a.slerp(b, k)
+	var hips: Vector3 = (f0["hips"] as Vector3).lerp(f1["hips"], k)
 	return {"bones": bones, "hips": hips}
 
 static func blend_poses(a: Dictionary, b: Dictionary, k: float) -> Dictionary:
 	# 下肢/髋部用更高权重：跑步相位腿与蹲/跳姿态四元数差过大，
 	# 等权重 slerp 会让腿翻转竖起/消失（用户反馈滑行丢腿真因）
 	var bones := {}
-	for std in a["bones"]:
+	var a_bones: Dictionary = a.get("bones", {}) if a.get("bones", {}) is Dictionary else {}
+	var b_bones: Dictionary = b.get("bones", {}) if b.get("bones", {}) is Dictionary else {}
+	k = clampf(k, 0.0, 1.0) if is_finite(k) else 0.0
+	for std in a_bones:
 		var w: float = k
 		if "Leg" in std or "Foot" in std or "Toes" in std or std == "hips":
 			w = clampf(k * 1.9, 0.0, 1.0)
-		bones[std] = (a["bones"][std] as Quaternion).slerp(b["bones"][std], w)
+		bones[std] = (a_bones[std] as Quaternion).slerp(b_bones.get(std, a_bones[std]), w)
 	var hips_w: float = clampf(k * 1.9, 0.0, 1.0)
-	return {"bones": bones, "hips": (a["hips"] as Vector3).lerp(b["hips"], hips_w)}
+	var ah: Vector3 = a.get("hips", Vector3.ZERO) if a.get("hips", Vector3.ZERO) is Vector3 else Vector3.ZERO
+	var bh: Vector3 = b.get("hips", ah) if b.get("hips", ah) is Vector3 else ah
+	return {"bones": bones, "hips": ah.lerp(bh, hips_w)}
 
 func apply_clip_pose(pose: Dictionary) -> void:
 	if skeleton == null:
 		return
-	for std in pose["bones"]:
+	var pose_bones: Dictionary = pose.get("bones", {}) if pose.get("bones", {}) is Dictionary else {}
+	for std in pose_bones:
 		if not bone_idx.has(std):
 			continue
 		var i: int = bone_idx[std]
 		var origin: Vector3 = rest_pose[std].origin
 		if std == "hips":
-			origin += (pose["hips"] as Vector3) * hips_scale
-		skeleton.set_bone_pose(i, Transform3D(rest_pose[std].basis * Basis(pose["bones"][std]), origin))
+			origin += (pose.get("hips", Vector3.ZERO) as Vector3) * hips_scale if pose.get("hips", Vector3.ZERO) is Vector3 else Vector3.ZERO
+		skeleton.set_bone_pose(i, Transform3D(rest_pose[std].basis * Basis(pose_bones[std]), origin))
 
 ## 分层混合：在当前姿态（通常是动捕片段）上叠加欧拉角姿态，weight 0..1。
 ## 举手/单脚/高抬腿/蹲不再整身切程序姿态（跳变/纸片感来源），
@@ -253,7 +323,10 @@ func overlay_euler(pose: Dictionary, weight: float) -> void:
 		var rest: Transform3D = rest_pose[std_name]
 		var cur := skeleton.get_bone_pose(i)
 		var cur_q := Quaternion(rest.basis.inverse() * cur.basis)
-		var e: Vector3 = pose[std_name]
+		var e_v: Variant = pose[std_name]
+		if not (e_v is Vector3) or not (e_v as Vector3).is_finite():
+			continue
+		var e: Vector3 = e_v
 		var tgt_q := Quaternion(Basis.from_euler(Vector3(
 			deg_to_rad(e.x), deg_to_rad(e.y), deg_to_rad(e.z))))
 		var q := cur_q.slerp(tgt_q, clampf(weight, 0.0, 1.0))
@@ -349,7 +422,7 @@ func sharpen_materials() -> void:
 		var n: Node = stack.pop_back()
 		for c in n.get_children():
 			stack.append(c)
-		if n is MeshInstance3D:
+		if n is MeshInstance3D and (n as MeshInstance3D).mesh != null:
 			var mi := n as MeshInstance3D
 			mi.layers = 3  # layer1 正常渲染 + layer2 人物专用补光
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON

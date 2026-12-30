@@ -120,5 +120,20 @@ func _init() -> void:
 		calib_script.compute_offset_ms([0.10, 0.12, 0.11, 0.13, 0.50]) == 120)
 	_check("compute_offset_ms empty", calib_script.compute_offset_ms([]) == 0)
 
+	# 10. 坏包洪泛不崩：坏 id/类型/NaN/超量玩家事件全部安全丢弃
+	_events.clear()
+	var frames_before := pc.frames_received
+	pc._handle({"v": 2, "t": "bad", "players": "bad", "events": [{"action": 1}]})
+	pc._handle({"v": 2, "t": NAN, "players": [
+		{"id": 1000000000, "status": "tracking", "pose": {"bones": {"x": [NAN, 0, 0]}},
+		 "events": [{"action": "SQUAT", "event_id": "bad"}]},
+		{"id": -1, "events": []},
+		{"id": 0, "status": "tracking", "calib": "x",
+		 "pose": {"hips_y": "x", "bones": {"rightUpperArm": [0, 0, 0], "bad": "x"}},
+		 "events": [{"action": "JUMP", "amplitude": NAN, "event_id": 999,
+			"t_event": -999999.0}]}]})
+	_check("malformed frames dropped safely", pc.frames_received == frames_before + 2
+		and _events.size() == 1 and _events[0][0] == "JUMP")
+	_check("player_status bounded", pc.player_status.size() == 2)
 	print("SELFTEST ", "ALL PASS" if _fails == 0 else "%d FAIL" % _fails)
 	quit(1 if _fails > 0 else 0)

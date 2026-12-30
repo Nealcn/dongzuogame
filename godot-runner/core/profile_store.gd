@@ -20,20 +20,49 @@ const ACHIEVEMENTS := [
 ]
 
 
+static func _finite(v: Variant, fallback := 0.0) -> float:
+	if v is int or v is float:
+		var f := float(v)
+		if is_finite(f):
+			return f
+	return fallback
+
 static func _normalize(p: Dictionary) -> Dictionary:
+	# 深清洗：存档被手改/旧版写坏时，嵌套字段类型不对也不能让 totals/home 崩溃。
 	var out := DEFAULTS.duplicate(true)
-	for k in p:
-		out[k] = p[k]
-	if not (out.get("history") is Dictionary):
-		out["history"] = {}
-	if not (out.get("unlocked") is Array):
-		out["unlocked"] = []
-	if not (out.get("best_runner") is Dictionary):
-		out["best_runner"] = {"score": 0, "dist": 0}
-	if not (out.get("best_rhythm") is Dictionary):
-		out["best_rhythm"] = {}
-	if str(out.get("id", "")) == "":
-		out["id"] = "p1"
+	var name_v: Variant = p.get("name", "Neal")
+	out["name"] = (name_v as String).left(24) if name_v is String and not (name_v as String).strip_edges().is_empty() else "Neal"
+	out["level"] = clampi(int(_finite(p.get("level"), 1.0)), 1, 999)
+	var hist := {}
+	var raw_hist: Variant = p.get("history", {})
+	if raw_hist is Dictionary:
+		var keys: Array = raw_hist.keys()
+		keys.sort()  # 只保留最近约两年，防历史无限增长拖慢每次结算的 totals 扫描
+		for k in keys.slice(maxi(0, keys.size() - 730)):
+			var e: Variant = raw_hist[k]
+			if k is String and e is Dictionary:
+				hist[k] = {
+					"seconds": clampf(_finite(e.get("seconds")), 0.0, 86400.0),
+					"kcal": clampf(_finite(e.get("kcal")), 0.0, 20000.0),
+					"sessions": clampi(int(_finite(e.get("sessions"))), 0, 1000),
+					"runner": clampi(int(_finite(e.get("runner"))), 0, 1000),
+					"rhythm": clampi(int(_finite(e.get("rhythm"))), 0, 1000)}
+	out["history"] = hist
+	var unlocked: Array = []
+	var raw_unlocked: Variant = p.get("unlocked", [])
+	if raw_unlocked is Array:
+		for u in raw_unlocked.slice(0, 64):
+			if u is String and not unlocked.has(u):
+				unlocked.append(u)
+	out["unlocked"] = unlocked
+	var br: Variant = p.get("best_runner", {})
+	out["best_runner"] = {
+		"score": clampi(int(_finite(br.get("score") if br is Dictionary else 0)), 0, 100000000),
+		"dist": clampi(int(_finite(br.get("dist") if br is Dictionary else 0)), 0, 100000000)}
+	var brh: Variant = p.get("best_rhythm", {})
+	out["best_rhythm"] = brh.duplicate(true) if brh is Dictionary else {}
+	var id_v: Variant = p.get("id", "")
+	out["id"] = (id_v as String).left(32) if id_v is String and not (id_v as String).is_empty() else "p1"
 	return out
 
 
@@ -41,9 +70,16 @@ static func load_all(path := PATH) -> Dictionary:
 	var d := SaveStore.load_data(path, {})
 	if d.get("profiles") is Array and not d["profiles"].is_empty():
 		var profiles: Array = []
-		for p in d["profiles"]:
+		var seen_ids := {}
+		for p in d["profiles"].slice(0, MAX_PROFILES):
 			if p is Dictionary:
-				profiles.append(_normalize(p))
+				var np := _normalize(p)
+				while seen_ids.has(np["id"]):  # 重复 id 会让切换/保存串档，强制唯一
+					np["id"] = str(np["id"]) + "x"
+				seen_ids[np["id"]] = true
+				profiles.append(np)
+		if profiles.is_empty():
+			profiles.append(_normalize({}))
 		var active := str(d.get("active_id", profiles[0]["id"]))
 		var found := false
 		for p in profiles:
@@ -96,6 +132,8 @@ static func save_profile(p: Dictionary, path := PATH) -> void:
 			data["profiles"][i] = norm
 			save_all(data, path)
 			return
+	if data["profiles"].size() >= MAX_PROFILES:
+		return  # 档案上限同样约束 save_profile 的追加路径，防绕过 create 上限
 	data["profiles"].append(norm)
 	save_all(data, path)
 
@@ -171,8 +209,11 @@ static func date_key(offset_days := 0) -> String:
 
 static func totals(p: Dictionary) -> Dictionary:
 	var out := {"seconds": 0.0, "kcal": 0.0, "sessions": 0, "runner": 0, "rhythm": 0}
-	for d in p.get("history", {}):
-		var e: Dictionary = p["history"][d]
+	var hist0: Dictionary = p.get("history", {}) if p.get("history", {}) is Dictionary else {}
+	for d in hist0:
+		if not (hist0[d] is Dictionary):
+			continue
+		var e: Dictionary = hist0[d]
 		out["seconds"] += float(e.get("seconds", 0))
 		out["kcal"] += float(e.get("kcal", 0))
 		out["sessions"] += int(e.get("sessions", 0))
@@ -183,7 +224,7 @@ static func totals(p: Dictionary) -> Dictionary:
 	return out
 
 static func streak(p: Dictionary) -> int:
-	var hist: Dictionary = p.get("history", {})
+	var hist: Dictionary = p.get("history", {}) if p.get("history", {}) is Dictionary else {}
 	var start := 0
 	if not hist.has(date_key(0)):
 		start = -1  # 今天还没运动不中断， 从昨天起算
@@ -193,7 +234,8 @@ static func streak(p: Dictionary) -> int:
 	return n
 
 static func today(p: Dictionary) -> Dictionary:
-	var e: Dictionary = p.get("history", {}).get(date_key(0), {})
+	var hist1: Dictionary = p.get("history", {}) if p.get("history", {}) is Dictionary else {}
+	var e: Dictionary = hist1.get(date_key(0), {}) if hist1.get(date_key(0), {}) is Dictionary else {}
 	return {"minutes": int(float(e.get("seconds", 0)) / 60.0),
 		"kcal": int(float(e.get("kcal", 0))), "sessions": int(e.get("sessions", 0)),
 		"streak": streak(p)}
@@ -206,7 +248,9 @@ static func week(p: Dictionary) -> Array:
 	var labels := ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
 	var out := []
 	for i in 7:
-		var e: Dictionary = p.get("history", {}).get(date_key(monday_offset + i), {})
+		var hist2: Dictionary = p.get("history", {}) if p.get("history", {}) is Dictionary else {}
+		var raw_e: Variant = hist2.get(date_key(monday_offset + i), {})
+		var e: Dictionary = raw_e if raw_e is Dictionary else {}
 		out.append({"label": labels[i],
 			"minutes": float(e.get("seconds", 0)) / 60.0,
 			"kcal": float(e.get("kcal", 0)), "sessions": int(e.get("sessions", 0))})
@@ -228,8 +272,10 @@ static func record_session(game: String, seconds: float, kcal: float, path := PA
 	var key := date_key(0)
 	var e: Dictionary = hist.get(key, {"seconds": 0.0, "kcal": 0.0,
 		"sessions": 0, "runner": 0, "rhythm": 0})
-	e["seconds"] = float(e.get("seconds", 0)) + maxf(seconds, 0.0)
-	e["kcal"] = float(e.get("kcal", 0)) + maxf(kcal, 0.0)
+	var safe_seconds := clampf(seconds, 0.0, 86400.0) if is_finite(seconds) else 0.0
+	var safe_kcal := clampf(kcal, 0.0, 20000.0) if is_finite(kcal) else 0.0
+	e["seconds"] = float(e.get("seconds", 0)) + safe_seconds
+	e["kcal"] = float(e.get("kcal", 0)) + safe_kcal
 	e["sessions"] = int(e.get("sessions", 0)) + 1
 	if game in ["runner", "rhythm"]:
 		e[game] = int(e.get(game, 0)) + 1

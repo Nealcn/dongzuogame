@@ -1,5 +1,7 @@
 extends "res://view/runner_menus.gd"
 ## 视图层拆分：HUD/摄像头小窗/粒子特效/音频/飘字
+var _cam_ui_key := ""
+var _cam_ui_at_ms := 0
 
 func _particle_mesh(r: float, c: Color) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
@@ -23,7 +25,7 @@ func _burst(pos: Vector3, c: Color, amount := 22, speed := 3.2, size := 0.05,
 		dir := Vector3(0, 1, 0), flat := 0.0) -> void:
 	# 一次性爆发：播完自毁。flat>0 时压扁 Y 做落地尘圈
 	var p := CPUParticles3D.new()
-	p.amount = amount
+	p.amount = clampi(amount, 1, 64)  # 粒子预算上限，防异常参数拖垮 CPU 粒子
 	p.lifetime = lifetime
 	p.one_shot = true
 	p.explosiveness = 0.92
@@ -39,8 +41,10 @@ func _burst(pos: Vector3, c: Color, amount := 22, speed := 3.2, size := 0.05,
 	if flat > 0.0:
 		p.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
 		p.emission_sphere_radius = 0.3
-	p.mesh = _particle_mesh(size, c).mesh
-	p.material_override = _particle_mesh(size, c).material_override
+	var proto := _particle_mesh(size, c)
+	p.mesh = proto.mesh
+	p.material_override = proto.material_override
+	proto.free()  # 原型节点不入树：旧写法每次爆发泄漏 2 个孤儿 MeshInstance
 	p.position = pos
 	if flat > 0.0:
 		p.scale = Vector3(1, flat, 1)
@@ -69,6 +73,7 @@ func _build_dust() -> void:
 	var proto := _particle_mesh(0.034, Color(0.45, 0.75, 1.0, 0.30) if call("_is_future") else Color(0.92, 0.80, 0.60, 0.36))
 	dust.mesh = proto.mesh
 	dust.material_override = proto.material_override
+	proto.free()
 	dust.position = Vector3(0, 0.1, 2.55)
 	dust.emitting = false
 	add_child(dust)
@@ -99,6 +104,7 @@ func _build_ambient_particles() -> void:
 	var proto := _particle_mesh(0.045 if call("_is_future") else 0.055, c)
 	p.mesh = proto.mesh
 	p.material_override = proto.material_override
+	proto.free()
 	p.position = Vector3(0, 3.4, -11.0)
 	p.local_coords = false
 	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -176,10 +182,16 @@ func play_sfx_layered(layers: Array) -> void:
 	for layer in layers:
 		play_sfx(layer[0], float(layer[1]), float(layer[2]))
 
+var _sfx_cache := {}
+
 func play_sfx(name: String, pitch := 1.0, vol_db := -6.0) -> void:
+	if sfx_pool.is_empty() or not SFX.has(name):
+		return
 	var pl: AudioStreamPlayer = sfx_pool[sfx_idx % sfx_pool.size()]
 	sfx_idx += 1
-	pl.stream = load(SFX[name])
+	if not _sfx_cache.has(name):
+		_sfx_cache[name] = load(SFX[name])  # 流缓存：不再每次播放走资源路径查找
+	pl.stream = _sfx_cache[name]
 	pl.pitch_scale = pitch
 	pl.volume_db = vol_db + call("_vol_db", sfx_volume) - (3.0 if split_view else 0.0)  # 设置音量 + 双人降 3dB
 	pl.play()
@@ -321,16 +333,26 @@ func _set_cam_dot(c: Color) -> void:
 func _update_cam_window() -> void:
 	if cam_status == null:
 		return
-	# 摄像头状态全集（协议 v2）：未连接/无画面/未检测到人/校准中/双人未就位/换位
+	# 状态小窗 4Hz 更新且仅变化时写 UI：旧实现每帧新建 StyleBox + 写文本，
+	# 60fps 下是纯浪费的分配与布局失效。
+	var now_ms := Time.get_ticks_msec()
+	if now_ms - _cam_ui_at_ms < 250:
+		return
+	_cam_ui_at_ms = now_ms
 	var state := "disconnected" if perception == null else perception.conn_state()
-	_set_cam_dot(CameraStatus.COLORS.get(state, Color.GRAY))
 	var override := PerceptionSupervisor.status_override()
-	cam_status.text = override if override != "" and state == "disconnected" else CameraStatus.TEXTS.get(state, state)
+	var text: String = override if override != "" and state == "disconnected" else str(CameraStatus.TEXTS.get(state, state))
 	if state == "calibrating" and perception != null:
 		var p := 1.0
 		for i in range(perception.expected_players):
 			p = minf(p, perception.calib_progress(i))
-		cam_status.text = "%s %d%%" % [cam_status.text, int(p * 100)]
+		text = "%s %d%%" % [text, int(p * 100)]
+	var key := state + "|" + text
+	if key == _cam_ui_key:
+		return
+	_cam_ui_key = key
+	_set_cam_dot(CameraStatus.COLORS.get(state, Color.GRAY))
+	cam_status.text = text
 
 func _show_popup(text: String) -> void:
 	hud_popup.text = text

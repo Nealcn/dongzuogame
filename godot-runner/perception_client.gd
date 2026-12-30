@@ -7,12 +7,20 @@ extends Node
 ## 换算到游戏单调时钟，并减延迟校准补偿 latency_offset_ms）。
 ## 去重只按 event_id（旧协议无 ID 时退回时间窗）。
 ## conn_state() 给 HUD：disconnected/no_person/calibrating/waiting/swapped/tracking。
+## 输入是不可信外部数据：包大小/玩家数/事件数/骨骼数全设上限，类型与有限值逐项校验，
+## 队列积压时只处理最新帧（旧姿态无价值，防一帧内无限 drain 卡死主线程）。
 
 signal action_event(action: String, amplitude: float, t_event_game: float, player_id: int)
 
 const UPPER_BONES := ["spine", "chest", "upperChest", "neck", "head",
 	"leftShoulder", "rightShoulder", "leftUpperArm", "rightUpperArm",
 	"leftLowerArm", "rightLowerArm", "leftHand", "rightHand"]
+const MAX_PACKET_BYTES := 65536
+const MAX_PACKETS_PER_FRAME := 8
+const MAX_PLAYERS := 2
+const MAX_EVENTS_PER_PLAYER := 16
+const MAX_BONES := 32
+const SEEN_ID_CAP := 512
 
 var port := 9527
 var avatar: Avatar  # P1 兼容引用
@@ -20,6 +28,7 @@ var avatars := {}  # player_id -> Avatar
 var mirror_active := true
 var expected_players := 1
 var frames_received := 0
+var frames_dropped := 0  # 积压/超限丢弃计数（stats/诊断）
 var pose_applied := 0
 var last_event := ""
 var clock_offset := 0.0  # 游戏时钟 - 感知时钟（滑动窗口最小值估计）
@@ -32,13 +41,17 @@ static var _last_frame_global := -99.0  # 跨场景帧时钟，守护心跳用
 
 static func frame_age() -> float:
 	return Time.get_ticks_msec() / 1000.0 - _last_frame_global
+
 var _udp := PacketPeerUDP.new()
 var _seen_ids := {}
-var _seen_order: Array = []
+var _seen_ring: Array = []  # 环形缓冲，避免 pop_front 的 O(n) 搬移
+var _seen_cursor := 0
 var _legacy_seen := {}
 var _offset_samples: Array = []
-var _last_poses := {}  # player_id -> pose
+var _offset_cursor := 0
+var _last_poses := {}  # player_id -> 已解析姿态 {hips_y, bones:{name:Vector3}, dirs:{...}}
 var _last_pose_at := {}  # player_id -> 游戏时钟
+var _snap := {}  # 复用快照字典，避免每帧分配
 
 func _ready() -> void:
 	GameSettings.load_all()
@@ -49,7 +62,13 @@ func _ready() -> void:
 	else:
 		print("PerceptionClient listening udp:", port)
 
+func _exit_tree() -> void:
+	_udp.close()
+	_tcp.disconnect_from_host()
+
 func attach(p_avatar: Avatar, player_id := 0) -> void:
+	if player_id < 0 or player_id >= MAX_PLAYERS:
+		return
 	avatars[player_id] = p_avatar
 	if player_id == 0:
 		avatar = p_avatar
@@ -67,7 +86,7 @@ func conn_state() -> String:
 	if now_game() - last_frame_at > 0.6:
 		return "no_frame"
 	var present := 0
-	for i in range(expected_players):
+	for i in range(clampi(expected_players, 1, MAX_PLAYERS)):
 		var st := str(player_status[i].get("status", "absent")) if i < player_status.size() else "absent"
 		if st == "calibrating":
 			return "calibrating"
@@ -82,59 +101,110 @@ func conn_state() -> String:
 	return "tracking"
 
 func calib_progress(player_id := 0) -> float:
-	if player_id < player_status.size():
-		return float(player_status[player_id].get("calib", 0.0))
+	if player_id >= 0 and player_id < player_status.size():
+		return clampf(_finite(player_status[player_id].get("calib"), 0.0), 0.0, 1.0)
 	return 0.0
+
+static func _finite(v: Variant, fallback: float) -> float:
+	if v is int or v is float:
+		var f := float(v)
+		if is_finite(f):
+			return f
+	return fallback
 
 func _process(_delta: float) -> void:
 	if transport == "tcp":
 		_poll_tcp()
 	else:
-		while _udp.get_available_packet_count() > 0:
+		# 只处理最新 MAX_PACKETS_PER_FRAME 包：积压的旧姿态直接丢，
+		# 事件靠 event_id 去重且感知端默认不重复，丢旧包不丢判定语义的代价
+		# 小于主线程被洪泛包卡死。正常 30fps 时每帧至多 1 包，不受影响。
+		var queued := _udp.get_available_packet_count()
+		var skip := maxi(0, queued - MAX_PACKETS_PER_FRAME)
+		for i in range(skip):
+			_udp.get_packet()
+			frames_dropped += 1
+		for i in range(mini(queued, MAX_PACKETS_PER_FRAME)):
 			var pkt := _udp.get_packet()
+			if pkt.size() > MAX_PACKET_BYTES:
+				frames_dropped += 1
+				continue
 			var data = JSON.parse_string(pkt.get_string_from_utf8())
-			if typeof(data) == TYPE_DICTIONARY:
+			if data is Dictionary:
 				_handle(data)
 	# 骨骼流 30fps、游戏 60fps：新鲜姿态每帧重应用，避免程序动画隔帧覆盖闪烁。
 	# 本节点是游戏场景子节点，_process 在父节点之后，镜像覆盖当帧程序姿态。
 	if mirror_active:
 		for pid in _last_poses:
-			if avatars.has(pid) and pose_fresh(0.25, pid):
-				_apply_pose(_last_poses[pid], avatars[pid])
+			var target: Variant = avatars.get(pid)
+			if target != null and is_instance_valid(target) and pose_fresh(0.25, pid):
+				_apply_pose(_last_poses[pid], target)
 
-func _apply_pose(pose_in: Dictionary, target: Avatar) -> void:
-	if target == null or target.skeleton == null:
+func _parse_vec3(v: Variant) -> Variant:
+	if v is Array and v.size() == 3:
+		var x := _finite(v[0], NAN)
+		var y := _finite(v[1], NAN)
+		var z := _finite(v[2], NAN)
+		if is_finite(x) and is_finite(y) and is_finite(z):
+			return Vector3(clampf(x, -720.0, 720.0), clampf(y, -720.0, 720.0),
+				clampf(z, -720.0, 720.0))
+	return null
+
+func _parse_pose(pose_in: Variant) -> Dictionary:
+	# 原始 JSON 姿态只解析一次并缓存 Vector3；每帧重应用不再走字典/数组转换。
+	if not (pose_in is Dictionary):
+		return {}
+	var bones_in: Variant = pose_in.get("bones", {})
+	if not (bones_in is Dictionary) or bones_in.is_empty():
+		return {}
+	var bones := {}
+	for name in bones_in:
+		if bones.size() >= MAX_BONES:
+			break
+		if name is String:
+			var vec = _parse_vec3(bones_in[name])
+			if vec != null:
+				bones[name] = vec
+	if bones.is_empty():
+		return {}
+	var dirs := {}
+	var dirs_in: Variant = pose_in.get("dirs", {})
+	if dirs_in is Dictionary:
+		for name in dirs_in:
+			if dirs.size() >= MAX_BONES:
+				break
+			if name is String:
+				var vec2 = _parse_vec3(dirs_in[name])
+				if vec2 != null and (vec2 as Vector3).length_squared() > 0.0001:
+					dirs[name] = (vec2 as Vector3).normalized()
+	return {"hips_y": clampf(_finite(pose_in.get("hips_y"), 0.0), -1.5, 1.5),
+		"bones": bones, "dirs": dirs}
+
+func _apply_pose(pose: Dictionary, target: Avatar) -> void:
+	if target == null or not is_instance_valid(target) or target.skeleton == null:
 		return
-	# 先快照程序动画姿态，镜像姿态按上/下身比例与之混合
-	var snap := {}
-	for name in target.bone_idx:
-		snap[name] = target.skeleton.get_bone_pose(target.bone_idx[name])
-	var pose := {}
-	pose["hips_y"] = float(pose_in.get("hips_y", 0.0))
-	var bones: Dictionary = pose_in.get("bones", {})
-	for name in bones:
-		var a: Array = bones[name]
-		if a.size() == 3:
-			pose[name] = Vector3(float(a[0]), float(a[1]), float(a[2]))
-	target.set_pose(pose)
-	var dirs: Dictionary = pose_in.get("dirs", {})
-	for name in dirs:
-		var d: Array = dirs[name]
-		if d.size() == 3:
-			target.set_bone_direction(name, Vector3(float(d[0]), float(d[1]), float(d[2])))
-	var w_upper := GameSettings.mirror_upper / 100.0
-	var w_lower := GameSettings.mirror_lower / 100.0
-	if w_upper < 0.999 or w_lower < 0.999:
+	var w_upper := clampf(GameSettings.mirror_upper / 100.0, 0.0, 1.0)
+	var w_lower := clampf(GameSettings.mirror_lower / 100.0, 0.0, 1.0)
+	var blend := w_upper < 0.999 or w_lower < 0.999
+	if blend:
+		# 只快照需要混合的骨骼（全镜像的骨骼不快照），字典跨帧复用
+		_snap.clear()
 		for name in target.bone_idx:
 			var w := w_upper if name in UPPER_BONES else w_lower
-			if w >= 0.999:
-				continue
+			if w < 0.999:
+				_snap[name] = target.skeleton.get_bone_pose(target.bone_idx[name])
+	target.set_pose(pose["bones"], float(pose.get("hips_y", 0.0)))
+	for name in pose.get("dirs", {}):
+		target.set_bone_direction(name, pose["dirs"][name])
+	if blend:
+		for name in _snap:
+			var w2 := w_upper if name in UPPER_BONES else w_lower
 			var i: int = target.bone_idx[name]
 			var mirror_t: Transform3D = target.skeleton.get_bone_pose(i)
-			var prog_t: Transform3D = snap[name]
-			var q := Quaternion(prog_t.basis).slerp(Quaternion(mirror_t.basis), w)
+			var prog_t: Transform3D = _snap[name]
+			var q := Quaternion(prog_t.basis).slerp(Quaternion(mirror_t.basis), w2)
 			target.skeleton.set_bone_pose(i, Transform3D(
-				Basis(q), prog_t.origin.lerp(mirror_t.origin, w)))
+				Basis(q), prog_t.origin.lerp(mirror_t.origin, w2)))
 	pose_applied += 1
 
 func _handle(data: Dictionary) -> void:
@@ -142,68 +212,96 @@ func _handle(data: Dictionary) -> void:
 	var recv := now_game()
 	last_frame_at = recv
 	_last_frame_global = recv
-	# 时钟对齐：sample = recv - t_send = 真偏移 + 传输延迟，滑动窗口取最小
-	if data.has("t"):
-		_offset_samples.append(recv - float(data["t"]))
-		if _offset_samples.size() > 120:
-			_offset_samples.pop_front()
-		clock_offset = _offset_samples.min()
-	swapped = bool(data.get("swapped", false))
+	# 时钟对齐：sample = recv - t_send = 真偏移 + 传输延迟，滑动窗口取最小。
+	# 异常 t（类型错/NaN/离谱）不进窗口，防一次坏包污染偏移估计。
+	var t_send := _finite(data.get("t"), NAN)
+	if is_finite(t_send):
+		var sample := recv - t_send
+		if absf(sample) < 86400.0:
+			if _offset_samples.size() < 120:
+				_offset_samples.append(sample)
+			else:
+				_offset_samples[_offset_cursor] = sample
+				_offset_cursor = (_offset_cursor + 1) % 120
+			clock_offset = _offset_samples.min()
+	swapped = data.get("swapped", false) == true
 	if data.get("stats") is Dictionary:
 		stats = data["stats"]
-	# v2 players[]；v1 帧包装成单玩家兼容
-	var players: Array = data.get("players", [])
-	if players.is_empty():
+	# v2 players[]；v1 帧包装成单玩家兼容。players 类型错时按 v1 处理。
+	var players: Variant = data.get("players", [])
+	if not (players is Array) or players.is_empty():
 		players = [{"id": 0, "status": "tracking", "calib": 1.0,
 			"pose": data.get("pose", {}), "events": data.get("events", [])}]
-	for pl in players:
+	var handled_players := 0
+	for pl in players.slice(0, 8):  # 扫描上限防洪泛，合法玩家上限单独计
+		if handled_players >= MAX_PLAYERS:
+			break
 		if not (pl is Dictionary):
 			continue
-		var pid := int(pl.get("id", 0))
-		while player_status.size() <= pid:
-			player_status.append({})
-		player_status[pid] = {"status": str(pl.get("status", "tracking")),
-			"calib": float(pl.get("calib", 1.0))}
-		var pose_in: Dictionary = pl.get("pose", {})
-		if not pose_in.is_empty() and not (pose_in.get("bones", {}) as Dictionary).is_empty():
-			_last_poses[pid] = pose_in
+		var pid_f := _finite(pl.get("id"), -1.0)
+		var pid := int(pid_f)
+		if pid < 0 or pid >= MAX_PLAYERS or float(pid) != pid_f:
+			continue  # 坏 id 直接丢：旧实现 while 扩容可被 pid=1e9 撑爆内存
+		handled_players += 1
+		player_status[pid] = {"status": str(pl.get("status", "tracking")).left(24),
+			"calib": clampf(_finite(pl.get("calib"), 1.0), 0.0, 1.0)}
+		var pose := _parse_pose(pl.get("pose", {}))
+		if not pose.is_empty():
+			_last_poses[pid] = pose
 			_last_pose_at[pid] = recv
-			if mirror_active and avatars.has(pid):
-				_apply_pose(pose_in, avatars[pid])
-		for e in pl.get("events", []):
-			if e is Dictionary:
-				_handle_event(e, pid, recv)
+			var target: Variant = avatars.get(pid)
+			if mirror_active and target != null and is_instance_valid(target):
+				_apply_pose(pose, target)
+		var events: Variant = pl.get("events", [])
+		if events is Array:
+			for e in events.slice(0, MAX_EVENTS_PER_PLAYER):
+				if e is Dictionary:
+					_handle_event(e, pid, recv)
 
 func _handle_event(e: Dictionary, pid: int, recv: float) -> void:
-	var action := str(e.get("action", ""))
+	var action_v: Variant = e.get("action", "")
+	if not (action_v is String) or action_v.is_empty() or action_v.length() > 32:
+		return
+	var action: String = action_v
 	if e.has("event_id"):
-		var eid = e["event_id"]
+		var eid_f := _finite(e.get("event_id"), NAN)
+		if not is_finite(eid_f):
+			return
+		var eid := int(eid_f)
 		if _seen_ids.has(eid):
 			return  # 只按 ID 去重：同动作 0.25s 半拍连出不被时间窗吞
 		_seen_ids[eid] = true
-		_seen_order.append(eid)
-		if _seen_order.size() > 512:
-			_seen_ids.erase(_seen_order.pop_front())
+		if _seen_ring.size() < SEEN_ID_CAP:
+			_seen_ring.append(eid)
+		else:
+			_seen_ids.erase(_seen_ring[_seen_cursor])
+			_seen_ring[_seen_cursor] = eid
+			_seen_cursor = (_seen_cursor + 1) % SEEN_ID_CAP
 	else:
 		var key := "%d:%s" % [pid, action]
 		if _legacy_seen.has(key) and recv - float(_legacy_seen[key]) < 0.3:
 			return
 		_legacy_seen[key] = recv
 	var t_event_game := recv
-	if e.has("t_event"):
-		t_event_game = float(e["t_event"]) + clock_offset
-		last_latency_ms = (recv - t_event_game) * 1000.0
+	var t_event := _finite(e.get("t_event"), NAN)
+	if is_finite(t_event):
+		var converted := t_event + clock_offset
+		# 事件时刻只接受最近 2 秒内：坏时钟不把判定回推到离谱位置
+		if converted <= recv + 0.25 and converted >= recv - 2.0:
+			t_event_game = converted
+			last_latency_ms = (recv - t_event_game) * 1000.0
 	# 延迟校准补偿：动作到阈值的系统性滞后，判定时刻整体提前
-	t_event_game -= GameSettings.latency_offset_ms / 1000.0
+	t_event_game -= clampi(GameSettings.latency_offset_ms, -300, 300) / 1000.0
+	var amp := clampf(_finite(e.get("amplitude"), 0.0), 0.0, 1.0)
 	last_event = "P%d %s amp=%.2f lat=%.0fms" % [pid + 1, action,
-		float(e.get("amplitude", 0.0)), maxf(last_latency_ms, 0.0)]
+		amp, maxf(last_latency_ms, 0.0)]
 	print("EVENT ", last_event)
-	action_event.emit(action, float(e.get("amplitude", 0.0)), t_event_game, pid)
+	action_event.emit(action, amp, t_event_game, pid)
 
 # --- TCP 回退传输（transport="tcp" 时由 demo 调用 start_tcp） ---
 var transport := "udp"
 var _tcp := StreamPeerTCP.new()
-var _buf := ""
+var _buf := PackedByteArray()
 
 func start_tcp(host := "127.0.0.1") -> void:
 	transport = "tcp"
@@ -217,11 +315,24 @@ func _poll_tcp() -> void:
 	var avail := _tcp.get_available_bytes()
 	if avail <= 0:
 		return
-	_buf += _tcp.get_utf8_string(avail)
-	while _buf.find("\n") >= 0:
-		var idx := _buf.find("\n")
-		var line := _buf.substr(0, idx)
-		_buf = _buf.substr(idx + 1)
+	# 单帧最多读 64KB、缓冲上限 256KB：无换行洪泛不能无限涨内存
+	var chunk: Array = _tcp.get_data(mini(avail, MAX_PACKET_BYTES))
+	if int(chunk[0]) != OK:
+		return
+	_buf.append_array(chunk[1])
+	if _buf.size() > MAX_PACKET_BYTES * 4:
+		_buf.clear()
+		frames_dropped += 1
+		return
+	while true:
+		var idx := _buf.find(10)  # '\n'，按字节切分避免 UTF-8 半包损坏
+		if idx < 0:
+			break
+		var line := _buf.slice(0, idx).get_string_from_utf8()
+		_buf = _buf.slice(idx + 1)
+		if line.length() > MAX_PACKET_BYTES:
+			frames_dropped += 1
+			continue
 		var data = JSON.parse_string(line)
-		if typeof(data) == TYPE_DICTIONARY:
+		if data is Dictionary:
 			_handle(data)

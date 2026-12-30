@@ -48,8 +48,20 @@ def to_model(p, flip_x=False):
     return (-p[0] if flip_x else p[0], -p[1], -p[2])
 
 
+def _valid_world(world):
+    """外部推理结果校验：长度/有限值不对整帧丢弃，防 NaN 污染基线后永久失效。"""
+    if world is None or len(world) < 29:
+        return False
+    for p in world:
+        if len(p) < 3 or not all(math.isfinite(float(c)) for c in p[:3]):
+            return False
+    return True
+
+
 def landmarks_to_pose(world, flip_x=False):
     """33 个 world landmarks [(x,y,z),...] → (pose dict, 特征 dict)。纯数学，可自测。"""
+    if not _valid_world(world):
+        raise ValueError("invalid landmarks")
     m = [to_model(p, flip_x) for p in world]
     dirs, bones = {}, {}
     for side, sh, el, wr in (("left", L_SH, L_EL, L_WR), ("right", R_SH, R_EL, R_WR)):
@@ -143,6 +155,9 @@ class ActionDetector:
         if self.t0 is None:
             self.t0 = t
         if self.baseline is None:
+            # 样本上限：高帧率/时钟异常时不无限涨；满了隔一取一保留分布
+            if len(self.samples) >= 180:
+                self.samples = self.samples[::2]
             self.samples.append(feat)
             if t - self.t0 >= self.calib_seconds and self.samples:
                 n = len(self.samples)
@@ -311,6 +326,8 @@ class PlayerTracker:
                       for _ in range(num_players)]
         self.swapped = False
         self._swap_since = None
+        self._last_t = None
+        self._dt = 0.0
 
     def _assign(self, detections):
         """detections -> {slot_idx: detection}。空槽优先按左右就位，
@@ -349,7 +366,7 @@ class PlayerTracker:
         return dict(zip(best, dets))
 
     def update(self, detections, t):
-        self._dt = max(0.0, t - self._last_t) if hasattr(self, '_last_t') else 0.0
+        self._dt = max(0.0, min(0.25, t - self._last_t)) if self._last_t is not None else 0.0
         self._last_t = t
         assign = self._assign(detections)
         players = []
@@ -476,6 +493,8 @@ def run_camera(args):
     cap = cv2.VideoCapture(args.video if args.video else args.camera)
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
+    # 驱动缓冲只留 1 帧：推理慢时宁可丢旧帧，也不要队列积压把延迟越拖越大
+    cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     tracker = PlayerTracker(args.players)
     pending = []  # [player_id, event, repeat_left]
@@ -498,14 +517,37 @@ def run_camera(args):
     connections = mp.solutions.pose.POSE_CONNECTIONS
     print("请站到镜头前校准 2 秒（站直不动）%s..." %
           ("，双人左 P1 右 P2" if args.players > 1 else ""), flush=True)
+    read_failures = 0
     while cap.isOpened():
         ok, frame = cap.read()
-        if not ok:
-            break
+        if not ok or frame is None:
+            if video_mode:
+                break
+            # 摄像头被拔/驱动抖动：退避重连而不是直接退出（守护重启是最后一道防线）
+            read_failures += 1
+            if read_failures > 30:
+                break
+            time.sleep(min(0.1 * read_failures, 1.0))
+            if read_failures in (5, 15):
+                cap.release()
+                cap = cv2.VideoCapture(args.camera)
+                cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
+                cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
+                cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+            continue
+        read_failures = 0
         frame_start = time.monotonic()
         t = frame_i / fps if video_mode else frame_start
         frame_i += 1
-        infer_src = frame if video_mode else cv2.resize(frame, (640, 360))
+        if video_mode:
+            infer_src = frame
+        else:
+            # 等比下采样到宽 640：旧实现强制 640x360，4:3 摄像头画面被拉伸，
+            # 骨骼横向比例失真。INTER_AREA 适合缩小。
+            fh, fw = frame.shape[:2]
+            scale = 640.0 / max(1, fw)
+            infer_src = cv2.resize(frame, (640, max(1, int(round(fh * scale)))),
+                                   interpolation=cv2.INTER_AREA) if scale < 1.0 else frame
         rgb = cv2.cvtColor(infer_src, cv2.COLOR_BGR2RGB)
         t_inf = time.monotonic()
         raw = []  # (world_landmarks, hip_img_x, draw_landmarks)
@@ -528,6 +570,8 @@ def run_camera(args):
 
         detections = []
         for world, hip_x, _draw in raw:
+            if not _valid_world(world) or not math.isfinite(hip_x):
+                continue
             pose_dict, feat = landmarks_to_pose(world, args.flip_x)
             detections.append({"feat": feat, "pose": pose_dict, "hip_img_x": hip_x})
         players = tracker.update(detections, t)
@@ -538,7 +582,7 @@ def run_camera(args):
                 e["src_seq"] = frame_i
                 e["t_event"] = round(frame_start, 3)
                 e["player_id"] = pl["id"]
-                pending.append([pl["id"], e, max(1, args.event_repeat)])
+                pending.append([pl["id"], e, max(1, min(10, args.event_repeat))])
                 print("EVENT", e, flush=True)
                 last_event_text = "P%d %s  %.2f" % (pl["id"] + 1, e["action"],
                                                     float(e.get("amplitude", 0.0)))
@@ -549,12 +593,14 @@ def run_camera(args):
         for item in pending:
             item[2] -= 1
         pending = [i for i in pending if i[2] > 0]
+        if len(pending) > 64:
+            pending = pending[-64:]  # 异常事件洪泛上限
         msg = build_frame_v2(players, frame_start, frame_i,
                              {"fps": round(fps_ema, 1), "infer_ms": round(infer_ms, 1),
                               "drop": send_errors},
                              swapped=tracker.swapped)
         try:
-            sock.sendto(json.dumps(msg).encode("utf-8"), (args.host, args.port))
+            sock.sendto(json.dumps(msg, separators=(",", ":")).encode("utf-8"), (args.host, args.port))
             sent += 1
         except OSError:
             send_errors += 1
@@ -584,6 +630,7 @@ def run_camera(args):
         if wait > 0:
             time.sleep(wait)
     cap.release()
+    sock.close()
     if legacy_pose is not None:
         legacy_pose.close()
     if landmarker is not None:
@@ -737,6 +784,14 @@ def selftest():
     frame = build_frame_v2(pl, 123.456, 7, {"fps": 30.0}, swapped=tr.swapped)
     check("协议 v2 帧 players[]+兼容顶层 pose/events",
           frame["v"] == 2 and len(frame["players"]) == 2 and "pose" in frame and "events" in frame)
+    # --- 稳定性：坏骨骼点整帧拒绝、校准样本有上限 ---
+    check("NaN 骨骼点被拒绝", not _valid_world([(float("nan"), 0, 0)] * 33))
+    check("短骨骼点被拒绝", not _valid_world([(0, 0, 0)] * 10))
+    d2 = ActionDetector(calib_seconds=100.0)
+    _, f0 = landmarks_to_pose(person())
+    for i in range(1000):
+        d2.update(f0, i / 240.0)
+    check("校准样本有上限", len(d2.samples) <= 180)
     print("SELFTEST", "ALL PASS" if not fails else f"FAILURES {fails}")
     return 1 if fails else 0
 
@@ -758,6 +813,9 @@ if __name__ == "__main__":
                     help="双人模式模型文件路径（默认 exe/脚本同目录 pose_landmarker.task）")
     ap.add_argument("--selftest", action="store_true")
     args = ap.parse_args()
+    if not (0 < args.port < 65536):
+        ap.error("--port out of range")
+    args.event_repeat = max(1, min(10, args.event_repeat))
     if not args.model:
         # 打包（PyInstaller frozen）时模型放 exe 同目录；开发期放脚本同目录
         import os, sys

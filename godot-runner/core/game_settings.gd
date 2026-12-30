@@ -19,6 +19,18 @@ static var settings_reopen := false
 static var game_choice := "runner"
 static var _loaded := false
 
+# 存档是外部输入：类型不对（手改/旧版/损坏）一律回退默认，绝不 int(dict) 之类崩溃，
+# 也不把字符串 "false" 当 true。
+static func _safe_int(v: Variant, fallback: int, lo: int, hi: int) -> int:
+	if v is int or v is float:
+		var f := float(v)
+		if is_finite(f):
+			return clampi(int(f), lo, hi)
+	return fallback
+
+static func _safe_bool(v: Variant, fallback: bool) -> bool:
+	return v if v is bool else fallback
+
 static func load_all() -> void:
 	if _loaded:
 		return
@@ -26,18 +38,19 @@ static func load_all() -> void:
 	var d := SaveStore.load_data("user://settings.json", {})
 	if d.is_empty():
 		return
-	music_volume = clampi(int(d.get("music_volume", music_volume)), 0, 100)
-	sfx_volume = clampi(int(d.get("sfx_volume", sfx_volume)), 0, 100)
-	quality = clampi(int(d.get("quality", quality)), 0, 2)
-	auto_quality = bool(d.get("auto_quality", true))
-	theme_choice = str(d.get("theme", theme_choice))
-	dev_slow = bool(d.get("dev_slow", dev_slow))
-	tutorial_done = bool(d.get("tutorial_done", false))
-	latency_offset_ms = clampi(int(d.get("latency_offset_ms", 0)), -300, 300)
-	mirror_upper = clampi(int(d.get("mirror_upper", 100)), 0, 100)
-	mirror_lower = clampi(int(d.get("mirror_lower", 30)), 0, 100)
-	perception_autostart = bool(d.get("perception_autostart", true))
-	perception_camera = clampi(int(d.get("perception_camera", 0)), 0, 9)
+	music_volume = _safe_int(d.get("music_volume"), music_volume, 0, 100)
+	sfx_volume = _safe_int(d.get("sfx_volume"), sfx_volume, 0, 100)
+	quality = _safe_int(d.get("quality"), quality, 0, 2)
+	auto_quality = _safe_bool(d.get("auto_quality"), true)
+	var theme_v: Variant = d.get("theme", theme_choice)
+	theme_choice = theme_v if theme_v in ["pastoral", "future"] else "pastoral"
+	dev_slow = _safe_bool(d.get("dev_slow"), dev_slow)
+	tutorial_done = _safe_bool(d.get("tutorial_done"), false)
+	latency_offset_ms = _safe_int(d.get("latency_offset_ms"), 0, -300, 300)
+	mirror_upper = _safe_int(d.get("mirror_upper"), 100, 0, 100)
+	mirror_lower = _safe_int(d.get("mirror_lower"), 30, 0, 100)
+	perception_autostart = _safe_bool(d.get("perception_autostart"), true)
+	perception_camera = _safe_int(d.get("perception_camera"), 0, 0, 9)
 
 static func save_all() -> void:
 	SaveStore.save_data("user://settings.json", {

@@ -30,11 +30,14 @@ func _init() -> void:
 	_check("save v0 migrate", int(SaveStore.load_data(path, {}).get("score", 0)) == 123)
 	SaveStore.save_data(path, {"score": 456})
 	_check("save v1 roundtrip", int(SaveStore.load_data(path, {}).get("score", 0)) == 456)
+	DirAccess.remove_absolute(path + ".bak")  # 隔离：下面测无备份时的默认回退
 	f = FileAccess.open(path, FileAccess.WRITE)
 	f.store_string("not json{{{")
 	f.close()
 	_check("save corrupt fallback", int(SaveStore.load_data(path, {"score": 7}).get("score", 0)) == 7)
 	DirAccess.remove_absolute(path)
+	DirAccess.remove_absolute(path + ".bak")
+	DirAccess.remove_absolute(path + ".tmp")
 	# 数据资源完整性
 	_check("data characters 9", RunnerData.MODELS.size() == 9
 		and RunnerData.MODEL_PATHS.size() == 9 and RunnerData.MODEL_ANIMS.size() == 9)
@@ -53,6 +56,7 @@ func _init() -> void:
 	# 成就周报真实累计 + amplitude 质量评价
 	var pp := "user://profile_selftest.json"
 	DirAccess.remove_absolute(pp)
+	DirAccess.remove_absolute(pp + ".bak")
 	var fresh := ProfileStore.record_session("runner", 600.0, 70.0, pp)
 	ProfileStore.record_session("rhythm", 180.0, 25.0, pp)
 	var prof := ProfileStore.load_profile(pp)
@@ -63,12 +67,14 @@ func _init() -> void:
 		and ProfileStore.achievements(prof)[0]["unlocked"])
 	_check("profile week totals", ProfileStore.week(prof).size() == 7)
 	DirAccess.remove_absolute(pp)
+	DirAccess.remove_absolute(pp + ".bak")
 	_check("quality text tiers", RunnerView.quality_text(0.9) == "完美动作！"
 		and RunnerView.quality_text(0.6) == "不错，继续！"
 		and RunnerView.quality_text(0.3) == "再深一点！")
 	# 多档案：新建切换各自成绩/累计隔离
 	var mp := "user://profiles_selftest.json"
 	DirAccess.remove_absolute(mp)
+	DirAccess.remove_absolute(mp + ".bak")
 	ProfileStore.record_session("runner", 300.0, 40.0, mp)
 	ProfileStore.save_best_runner(1000, 200, mp)
 	var created := ProfileStore.create_profile("孩子", mp)
@@ -83,6 +89,7 @@ func _init() -> void:
 		and ProfileStore.today(ProfileStore.load_profile(mp))["sessions"] == 1
 		and ProfileStore.list_profiles(mp).size() == 2)
 	DirAccess.remove_absolute(mp)
+	DirAccess.remove_absolute(mp + ".bak")
 	# 自适应画质：低帧降档/高帧升档不超上限/关闭回上限
 	var aq := AdaptiveQuality.new()
 	aq.reset(2)
@@ -142,6 +149,27 @@ func _init() -> void:
 	sup.state = "disabled"
 	_check("supervisor disabled idle", sup.decide(61.0, false, 9.9) == "none")
 	sup.free()
+	# 稳定性审查回归：原子存档 .bak 回退 + 档案脏数据深清洗
+	var sp := "user://arch_selftest_atomic.json"
+	SaveStore.save_data(sp, {"score": 111})
+	SaveStore.save_data(sp, {"score": 222})
+	f = FileAccess.open(sp, FileAccess.WRITE)
+	f.store_string("{\"version\":1,\"data\":{\"score\":")  # 模拟断电截断
+	f.close()
+	_check("save truncated falls back to bak",
+		int(SaveStore.load_data(sp, {}).get("score", 0)) == 111)
+	DirAccess.remove_absolute(sp)
+	DirAccess.remove_absolute(sp + ".bak")
+	var dirty := ProfileStore._normalize({"name": 123, "level": "x",
+		"history": {"2026-12-30": "bad", "2026-12-29": {"seconds": "x", "kcal": 10}},
+		"unlocked": [1, "first", "first"], "best_runner": "bad", "id": ""})
+	_check("profile dirty data normalized",
+		str(dirty["name"]) == "Neal" and int(dirty["level"]) == 1
+		and (dirty["history"] as Dictionary).size() == 1
+		and (dirty["unlocked"] as Array) == ["first"]
+		and int(dirty["best_runner"]["score"]) == 0)
+	_check("profile totals survive dirty history",
+		ProfileStore.totals({"history": {"x": "bad"}})["sessions"] == 0)
 	print("ARCH SELFTEST %d checks, %s" % [_count,
 		"ALL PASS" if _fails == 0 else "%d FAIL" % _fails])
 	quit(1 if _fails > 0 else 0)

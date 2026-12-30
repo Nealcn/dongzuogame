@@ -226,9 +226,9 @@ func _process(delta: float) -> void:
 				hud_popup.position.y -= delta * 55
 				hud_popup.modulate.a = clamp(popup_t / 0.9, 0, 1)
 			for ob in obstacles:
-				var st2: Node3D = ob.get_node_or_null("StarSpin")
+				var st2: Variant = ob.get_meta("star_spin", null)
 				if st2 != null and ob.visible:
-					st2.rotation.z += delta * 2.2
+					(st2 as Node3D).rotation.z += delta * 2.2
 			if action_name != "":
 				_update_avatar(delta)
 			elif MODEL_NATIVE[sel_idx]:
@@ -298,7 +298,7 @@ func _process(delta: float) -> void:
 				to_remove.append(m)  # 道具加的障碍一次性，用完移除不循环
 				continue
 			m.position.z -= m.get_meta("wrap", 168.0)
-			if obstacles.has(m):
+			if m.get_meta("is_obstacle", false):  # meta 标记替代 obstacles.has 的 O(n) 扫描
 				m.set_meta("done", false)
 				m.set_meta("triggered", false)
 				m.set_meta("cleared", false)
@@ -315,13 +315,7 @@ func _process(delta: float) -> void:
 	for ob in obstacles:
 		if ob.get_meta("done"):
 			continue
-		pass  # next_ob 已预计算
 		var z: float = ob.position.z
-		# v30：正式跑酷无徽章/文字标签提示，靠色垫+形状+颜色识别
-		if ob.has_meta("label"):
-			ob.get_meta("label").visible = false
-		if ob.has_meta("badge"):
-			ob.get_meta("badge").visible = false
 		if glide_t > 0.0 and JudgementSystemScript.glide_auto_clear(z):
 			ob.set_meta("cleared", true)  # 滑行路期间自动通过
 		if z > -2.7 and z < -1.9 and action_name == "" and not ob.get_meta("triggered"):
@@ -342,29 +336,33 @@ func _process(delta: float) -> void:
 			session.resolve_obstacle(ob.get_meta("kind"),
 				ob.get_meta("cleared", false), demo,
 				ob.get_meta("will_fail", false), action_name != "")
-	if next_ob != null:
+	if next_ob != null and next_ob.get_meta("kind") != last_next_kind:
 		hud_next.text = "下一个：" + LABELS[next_ob.get_meta("kind")]
 		hud_next.add_theme_color_override("font_color",
 			_kind_color(next_ob.get_meta("kind")).darkened(0.25))
-		# 右上角锚点：按最小宽度把左边界算出来（贴住右边缘 18px，宽度随文字自适应）
 		var next_w := hud_next_panel.get_minimum_size().x
 		hud_next_panel.offset_left = -18.0 - next_w
 		hud_next_panel.offset_right = -18.0
-		if next_ob.get_meta("kind") != last_next_kind:
+		if true:
 			last_next_kind = next_ob.get_meta("kind")
 			# 预告条淡入 + 轻弹（锚点布局下不再做像素位移）
 			hud_next_panel.modulate.a = 0.0
 			_pop(hud_next_panel, 1.06, 0.28)
 			var tw := create_tween()
 			tw.tween_property(hud_next_panel, "modulate:a", 1.0, 0.22)
-	hud_score.text = "★ %d" % score
-	hud_lives.text = "%s   连击 x%d%s" % ["♥".repeat(max(lives, 0)), combo,
+	# HUD 仅变化时写文本/主题：每帧写 Label 会反复失效布局与文本整形
+	var score_text := "★ %d" % score
+	if hud_score.text != score_text:
+		hud_score.text = score_text
+	var lives_text := "%s   连击 x%d%s" % ["♥".repeat(max(lives, 0)), combo,
 		" · 半速" if dev_slow else ""]
-	if combo >= 5:
-		hud_lives.add_theme_color_override("font_color", Color(0.9, 0.55, 0.05))
-	else:
-		hud_lives.add_theme_color_override("font_color", Color(0.85, 0.25, 0.3))  # 白卡上红心
-	hud_sub.text = "%dm · %s" % [int(dist), _item_hud_text()]
+	if hud_lives.text != lives_text:
+		hud_lives.text = lives_text
+		hud_lives.add_theme_color_override("font_color",
+			Color(0.9, 0.55, 0.05) if combo >= 5 else Color(0.85, 0.25, 0.3))
+	var sub_text := "%dm · %s" % [int(dist), _item_hud_text()]
+	if hud_sub.text != sub_text:
+		hud_sub.text = sub_text
 	if popup_t > 0:
 		popup_t -= delta
 		hud_popup.position.y -= delta * 55
@@ -381,9 +379,9 @@ func _process(delta: float) -> void:
 	flash_rect.color.a = 0.32 * flash
 	# 金星旋转
 	for ob in obstacles:
-		var st: Node3D = ob.get_node_or_null("StarSpin")
+		var st: Variant = ob.get_meta("star_spin", null)
 		if st != null:
-			st.rotation.z += delta * 2.2
+			(st as Node3D).rotation.z += delta * 2.2
 	dust.emitting = false  # v17 改落脚相位触发，见 _ground_avatar
 	if _prev_action == "mudpit" and action_name == "":
 		_fx_land()

@@ -148,8 +148,11 @@ func start(host: Node) -> void:
 	record_mode = host.record2p
 
 func route_key(keycode: int) -> void:
+	if done:
+		return
 	for pl in players:
-		pl.handle_key(keycode)
+		if is_instance_valid(pl):
+			pl.handle_key(keycode)
 
 func route_perception(player_id: int, kind: String, t_event_game: float) -> void:
 	# 双人感知按 player_id 路由（协议 v2 players[] 到来前默认 P1）
@@ -166,14 +169,18 @@ func tick(delta: float) -> void:
 		if record_mode and result_t > 2.6:
 			get_tree().quit()
 		return
+	if players.size() != 2 or not is_instance_valid(players[0]) or not is_instance_valid(players[1]):
+		return
 	var limit := 15.5 if record_mode else 90.0
-	if players.size() == 2 and players[0].state_name() == "play":
+	if players[0].state_name() == "play":
 		t += delta
 	timer_label.text = "%ds" % int(ceil(max(limit - t, 0.0)))
 	if players[0].lives <= 0 or players[1].lives <= 0 or t >= limit:
 		finish()
 
 func finish() -> void:
+	if done or players.size() != 2:
+		return  # 幂等：重复 finish 不重复结算/信号
 	done = true
 	result_t = 0.0
 	var p1: Node = players[0]
@@ -209,5 +216,6 @@ func stop() -> void:
 	if layer != null:
 		layer.queue_free()
 		layer = null
-	players.clear()
+	players.clear()  # 节点随 layer 延迟释放，引用立即清掉防路由到垂死节点
 	done = false
+	t = 0.0

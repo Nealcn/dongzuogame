@@ -133,7 +133,7 @@ const TOON_ALPHA := preload("res://assets/shaders/toon_transparent.gdshader")
 const TOON_CULLOFF := preload("res://assets/shaders/toon_culloff.gdshader")
 const OUTLINE := preload("res://assets/shaders/outline.gdshader")
 # 远景裁剪距离：雾终点 105m + 余量，超出后在雾里不可见
-const VIEW_RANGE := 110.0
+const VIEW_RANGE := 88.0  # 雾终点内裁剪：88m 外雾已 ~80%，省远景 draw call
 static var _mat_cache := {}
 var record := false
 var demo_countdown := false
@@ -386,10 +386,14 @@ func _stylize(node: Node, outline := 0.012) -> void:
 				var tex: Texture2D = sm.albedo_texture
 				if nm == "Leaves_TwistedTree":
 					tex = preload("res://assets/quaternius/leaves_green.png")  # 原贴图是红秋叶
+				if is_leaf:
+					mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 				mi.set_surface_override_material(i, mat(c,
 					0.0 if is_leaf else outline, Color(0, 0, 0), tex,
 					0.42 if is_leaf else 0.0))
 		mi.visibility_range_end = VIEW_RANGE
+		mi.visibility_range_end_margin = 12.0
+		mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 	for ch in node.get_children():
 		_stylize(ch, outline)
 
@@ -514,10 +518,11 @@ func _ready() -> void:
 		elif arg.begins_with("--elbow="):
 			debug_elbow = float(arg.trim_prefix("--elbow="))
 		elif arg.begins_with("--axis="):
-			debug_axis = int(arg.trim_prefix("--axis="))
+			debug_axis = clampi(int(arg.trim_prefix("--axis=")), 0, 2)
 		elif arg.begins_with("--vec="):
 			var parts = arg.trim_prefix("--vec=").split(",")
-			debug_vec = Vector3(float(parts[0]), float(parts[1]), float(parts[2]))
+			if parts.size() == 3:
+				debug_vec = Vector3(float(parts[0]), float(parts[1]), float(parts[2]))
 		elif arg == "--sidecam":
 			debug_side = true
 		elif arg.begins_with("--model="):
@@ -613,7 +618,7 @@ func _ready() -> void:
 	env.fog_sun_scatter = 0.15
 	env.fog_density = 0.0
 	env.fog_depth_begin = 42.0
-	env.fog_depth_end = 105.0
+	env.fog_depth_end = 92.0
 	env.fog_depth_curve = 1.0
 	env.fog_aerial_perspective = 0.35
 	env.fog_sky_affect = 0.35
@@ -1067,7 +1072,7 @@ func _add_multimesh(mesh: Mesh, xforms: Array, material: Material) -> MultiMeshI
 func _batch_box(anchor_node: Node3D, size: Vector3, offset: Vector3, material: Material) -> void:
 	if not _batch_pending.has(material):
 		_batch_pending[material] = []
-	_batch_pending[material].append({"anchor": anchor_node, "size": size, "offset": offset})
+	_batch_pending[material].append({"anchor": anchor_node, "basis": Basis.from_scale(size), "offset": offset})
 
 func _finalize_batches() -> void:
 	for material in _batch_pending:
@@ -1092,8 +1097,7 @@ func _update_batches() -> void:
 		for i in range(items.size()):
 			var it: Dictionary = items[i]
 			var a: Node3D = it["anchor"]
-			mm.set_instance_transform(i, Transform3D(
-				Basis.from_scale(it["size"]), a.position + it["offset"]))
+			mm.set_instance_transform(i, Transform3D(it["basis"], a.position + it["offset"]))
 
 func _house_detail(parent: Node3D, bname: String, brot: float) -> void:
 	# Kenney 房子（1.2k-1.7k 面）加细节：烟囱/窗框暖光窗/门/屋檐，与房子同缩放同朝向
@@ -1169,6 +1173,7 @@ func _spawn_obstacle(kind: String, z: float) -> void:
 	var ob := Node3D.new()
 	ob.position.z = z
 	ob.set_meta("kind", kind)
+	ob.set_meta("is_obstacle", true)
 	ob.set_meta("done", false)
 	ob.set_meta("triggered", false)
 	ob.set_meta("cleared", false)
@@ -1237,6 +1242,7 @@ func _spawn_obstacle(kind: String, z: float) -> void:
 			st.position = Vector3(-1.05 if kind == "star_left" else 1.05, 2.35, 0)
 			st.name = "StarSpin"
 			ob.add_child(st)
+			ob.set_meta("star_spin", st)  # 缓存引用，热路径不再 get_node_or_null
 			var core := ball(st, 0.42, Vector3.ZERO, Color(0.99, 0.8, 0.18), 0.02, Color(1.0, 0.75, 0.15))
 			core.scale = Vector3(1, 1, 0.4)
 			for j in range(5):

@@ -167,7 +167,13 @@ func _schedule_restart(now: float) -> void:
 		restart_count, backoff_delay(restart_count)])
 
 func _process(_delta: float) -> void:
-	if state in ["idle", "disabled", "not_found", "external", "failed", "stopped"]:
+	if state == "external":
+		# 外部手动感知进程退出后，守护重新接管拉起（旧实现 external 后永不复查）
+		if PerceptionClient.frame_age() > 5.0 and should_autostart():
+			state = "idle"
+			start()
+		return
+	if state in ["idle", "disabled", "not_found", "failed", "stopped"]:
 		return
 	var now := _now()
 	var alive := pid > 0 and OS.is_process_running(pid)
@@ -192,3 +198,5 @@ func _process(_delta: float) -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST or what == NOTIFICATION_EXIT_TREE:
 		stop()
+		if _instance == self:
+			_instance = null  # 单例失效清理，防 ensure 返回垂死引用

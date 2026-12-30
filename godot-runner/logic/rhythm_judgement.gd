@@ -17,9 +17,11 @@ static func nearest_note(notes: Array, judge_t: float) -> Dictionary:
 	var best: Dictionary = {}
 	var best_dt := 999.0
 	for n in notes:
+		var dt: float = judge_t - float(n["time"])
+		if dt < -GOOD_WIN:
+			break  # 谱面按时间排序，后面的只会更远
 		if n["judged"] != "":
 			continue
-		var dt: float = judge_t - float(n["time"])
 		if absf(dt) <= GOOD_WIN and absf(dt) < absf(best_dt):
 			best = n
 			best_dt = dt
