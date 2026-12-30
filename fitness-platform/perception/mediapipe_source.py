@@ -308,6 +308,7 @@ def run_camera(args):
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     det = ActionDetector()
     pending = []
+    event_seq = 0
 
     # 视频模式：按视频帧率走时间轴（原来用真实时钟且不节流 → 出拳腕速这类依赖 dt 的
     # 判定完全失真，且整段视频的动作几秒内全发出去）
@@ -359,7 +360,14 @@ def run_camera(args):
                 events, hips_y = det.update(feat, t)
                 pose_dict["hips_y"] = hips_y
                 for e in events:
-                    pending.append([e, 3])
+                    # 协议 v1.1：event_id 全局递增供游戏端按 ID 去重；
+                    # t_event 为动作判定时刻的单调时钟（视频模式用墙钟，
+                    # 供游戏端时钟对齐换算事件发生时刻）
+                    event_seq += 1
+                    e["event_id"] = event_seq
+                    e["src_seq"] = frame_i
+                    e["t_event"] = round(frame_start, 3)
+                    pending.append([e, max(1, args.event_repeat)])
                     print("EVENT", e, flush=True)
                     last_event_text = "%s  %.2f" % (e.get("action", ""), float(e.get("amplitude", 0.0)))
                     last_event_wall = time.monotonic()
@@ -370,7 +378,10 @@ def run_camera(args):
                 send.append(item[0])
                 item[1] -= 1
             pending = [i for i in pending if i[1] > 0]
-            msg = {"v": 1, "t": round(t, 3), "pose": pose_dict, "events": send}
+            # t 必须是发送端单调墙钟（时钟对齐用）；视频模式 t 是视频时间轴，
+            # 故统一用 frame_start
+            msg = {"v": 1, "t": round(frame_start, 3), "seq": frame_i,
+                   "pose": pose_dict, "events": send}
             try:
                 sock.sendto(json.dumps(msg).encode("utf-8"), (args.host, args.port))
                 sent += 1
@@ -543,6 +554,9 @@ if __name__ == "__main__":
     ap.add_argument("--port", type=int, default=9527)
     ap.add_argument("--flip-x", action="store_true", help="左右反了时加")
     ap.add_argument("--preview", action="store_true")
+    ap.add_argument("--event-repeat", type=int, default=1,
+                    help="事件重复发送帧数（默认1；游戏端按 event_id 去重，"
+                         "丢包环境可调大）")
     ap.add_argument("--selftest", action="store_true")
     args = ap.parse_args()
     raise SystemExit(selftest() if args.selftest else run_camera(args))

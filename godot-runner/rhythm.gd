@@ -120,6 +120,7 @@ var fp_hand_mats := {}
 var fp_hand_flash := {}
 var fp_hand_rings := {}  # action -> Node3D 四方位目标圈
 var avatar: Avatar
+var perception: PerceptionClient
 var cam: Camera3D
 var arch: MeshInstance3D
 var arch_mat: StandardMaterial3D
@@ -267,9 +268,11 @@ func _ready() -> void:
 	_apply_view_mode()
 	# 感知事件路由（预留）：摄像头事件与键盘走同一入口；Web 无 UDP 不绑
 	if not OS.has_feature("web"):
-		var pc := PerceptionClient.new()
-		add_child(pc)
-		pc.action_event.connect(_on_perception_event)
+		perception = PerceptionClient.new()
+		add_child(perception)
+		perception.attach(avatar)  # 阶段0：骨骼镜像；fp 模式作左下真实动作预览，
+		# leader 模式是示范者不镜像（_process 按 view_mode 开关 mirror_active）
+		perception.action_event.connect(_on_perception_event)
 	_enter_state("ready")
 
 func _load_settings_volumes() -> void:
@@ -1331,16 +1334,18 @@ func _next_note() -> Dictionary:
 			return n
 	return {}
 
-func _do_action(action: String) -> void:
+func _do_action(action: String, at_song_t := -1.0) -> void:
 	# 键盘与感知事件统一入口。错动作不消耗音符（儿童友好）。
+	# 感知事件传 at_song_t=动作发生时刻的歌曲时间（延迟补偿），键盘 -1 用当前帧。
 	if state != "play" or paused_game:
 		return
+	var judge_t := song_t if at_song_t < 0.0 else at_song_t
 	var best_note: Dictionary = {}
 	var best_dt := 999.0
 	for n in notes:
 		if n["judged"] != "":
 			continue
-		var dt: float = song_t - float(n["time"])
+		var dt: float = judge_t - float(n["time"])
 		if absf(dt) <= GOOD_WIN and absf(dt) < absf(best_dt):
 			best_note = n
 			best_dt = dt
@@ -1405,13 +1410,15 @@ func _flash_ring(c: Color) -> void:
 	var tw := create_tween()
 	tw.tween_property(ring, "scale", Vector2.ONE, 0.25)
 
-func _on_perception_event(action_name: String, _amplitude: float) -> void:
+func _on_perception_event(action_name: String, _amplitude: float, t_event_game: float) -> void:
 	if action_name == "PAUSE":  # 双手胸前打叉暂停（预留）
 		if state == "play":
 			_toggle_pause()
 		return
 	if EVENT_TO_ACTION.has(action_name):
-		_do_action(EVENT_TO_ACTION[action_name])
+		# 事件发生时刻的歌曲时间 = 当前歌曲时间 - 事件年龄（时钟已对齐）
+		var age := clampf(Time.get_ticks_msec() / 1000.0 - t_event_game, 0.0, 0.6)
+		_do_action(EVENT_TO_ACTION[action_name], song_t - age)
 
 func _toggle_pause() -> void:
 	paused_game = not paused_game
@@ -1474,6 +1481,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				_do_action(action)
 
 func _process(delta: float) -> void:
+	if perception != null:
+		perception.mirror_active = view_mode == "fp"
 	t += delta
 	state_t += delta
 	_layout_ui()
@@ -1552,12 +1561,24 @@ func _process(delta: float) -> void:
 			if countin_t >= spb * countin_beats:
 				_enter_state("play")
 		"play":
-			song_t += delta
+			song_t = _song_clock(delta)
 			_update_play(delta)
 		"result":
 			_update_leader(delta, 90)
 			if demo and state_t > 2.4:
 				get_tree().quit()
+
+func _song_clock(delta: float) -> float:
+	# 歌曲时钟以音频播放位置为准（卡顿不永久偏移、与听到的节拍对齐），
+	# delta 累加兜底（音频未起播/无声环境）。公式为 Godot 官方推荐的
+	# 播放位置 + 距上次混音 - 输出延迟。
+	if bgm_player != null and bgm_player.playing and not bgm_player.stream_paused:
+		var audio_t := bgm_player.get_playback_position() \
+			+ AudioServer.get_time_since_last_mix() \
+			- AudioServer.get_output_latency()
+		if audio_t > 0.0 and absf(audio_t - song_t) < 2.0:
+			return maxf(audio_t, 0.0)
+	return song_t + delta
 
 func _update_play(delta: float) -> void:
 	var sec_now := _section_at(song_t)

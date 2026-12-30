@@ -9,7 +9,8 @@
 - 回退传输：TCP 同端口、换行分隔 JSON（帧格式不变），用于 UDP 受限环境；模拟器 `--transport tcp`，Godot 客户端 `transport="tcp"`
 - 一帧一个 UDP 包，UTF-8 JSON，无分片（单帧 < 2KB）
 - 目标 30 fps；丢帧不重传，游戏用最新一帧（骨骼流天然容忍丢包）
-- 事件随帧携带：事件所在帧丢失则事件丢失，感知层应在连续 3 帧重复同一事件，游戏按 `t`+`action` 去重
+- 事件随帧携带：默认只发 1 帧（`--event-repeat` 可调大防丢），游戏只按 `event_id` 去重，
+  不用时间窗（120BPM 半拍 0.25s 的同动作连出不能被吞）。旧协议无 `event_id` 时游戏退回时间窗去重
 
 ## 帧格式
 
@@ -25,8 +26,9 @@
       "spine": [14.0, 0.0, 0.0]
     }
   },
+  "seq": 1234,
   "events": [
-    {"action": "SQUAT", "amplitude": 0.85}
+    {"action": "SQUAT", "amplitude": 0.85, "event_id": 42, "src_seq": 1234, "t_event": 12345.558}
   ]
 }
 ```
@@ -34,7 +36,11 @@
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | `v` | int | 协议版本，当前 1 |
-| `t` | float | 感知层单调时钟秒（time.monotonic），用于去重与延迟统计 |
+| `t` | float | 感知层单调墙钟秒（time.monotonic），时钟对齐用；视频模式也必须是墙钟不是视频时间轴 |
+| `seq` | int | 帧序号递增 |
+| `events[].event_id` | int | 事件全局递增 ID，游戏端唯一去重依据 |
+| `events[].src_seq` | int | 事件产生帧的 seq |
+| `events[].t_event` | float | 动作判定时刻（感知单调时钟）。游戏端滑动窗口最小值估计两进程时钟偏移后换算到游戏时钟，判定按事件发生时刻而非到达帧（延迟补偿） |
 | `pose.hips_y` | float | 髋部高度偏移，米；站立 0，下蹲为负，跳跃为正 |
 | `pose.bones` | object | 标准骨骼名 → 欧拉角 `[x,y,z]`，度，相对 T-pose；未出现的骨骼视为 0 |
 | `events` | array | 本帧触发的动作事件，可为空 |

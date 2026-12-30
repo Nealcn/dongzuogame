@@ -92,6 +92,10 @@ def main():
     ap.add_argument("--seconds", type=float, default=0.0)
     ap.add_argument("--transport", choices=["udp","tcp"], default="udp")
     ap.add_argument("--speed", type=float, default=1.0, help="动作时间倍率，录制慢渲染时调小")
+    ap.add_argument("--event-repeat", type=int, default=1,
+                    help="事件重复发送帧数（默认1，游戏端按 event_id 去重）")
+    ap.add_argument("--latency-ms", type=float, default=0.0,
+                    help="模拟感知链路延迟：t_event 提前此毫秒，验证延迟补偿判定")
     args = ap.parse_args()
     sock = None
     conn = None
@@ -106,7 +110,7 @@ def main():
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     start = time.monotonic()
     frame = 0
-    # 事件重复发送 3 帧防丢（协议约定）
+    event_seq = 0
     pending = []
     while True:
         now = time.monotonic()
@@ -115,13 +119,17 @@ def main():
             break
         pose, events = pose_at(elapsed * args.speed)
         for e in events:
-            pending.append([e, 3])
+            event_seq += 1
+            e["event_id"] = event_seq
+            e["src_seq"] = frame
+            e["t_event"] = round(now - args.latency_ms / 1000.0, 3)
+            pending.append([e, max(1, args.event_repeat)])
         send_events = []
         for item in pending:
             send_events.append(item[0])
             item[1] -= 1
         pending = [i for i in pending if i[1] > 0]
-        msg = {"v": 1, "t": round(now, 3), "pose": pose, "events": send_events}
+        msg = {"v": 1, "t": round(now, 3), "seq": frame, "pose": pose, "events": send_events}
         data = json.dumps(msg).encode("utf-8")
         if conn is not None:
             try:

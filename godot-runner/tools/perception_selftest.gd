@@ -1,0 +1,69 @@
+extends SceneTree
+## 无头自检：阶段0镜像 + ID去重 + 时钟对齐换算。
+## 运行: godot --headless --path . --script tools/perception_selftest.gd
+## 退出码 0 全过。合成帧直接喂 PerceptionClient._handle，不走 UDP。
+
+var _events: Array = []
+var _fails := 0
+
+func _check(name: String, ok: bool, detail := "") -> void:
+	print(("PASS " if ok else "FAIL ") + name + (" " + detail if detail != "" else ""))
+	if not ok:
+		_fails += 1
+
+func _init() -> void:
+	var avatar := Avatar.new()
+	root.add_child(avatar)
+	var loaded := avatar.load_model("res://assets/characters/KayKit_Rogue.glb")
+	_check("model load", loaded)
+	var pc := PerceptionClient.new()
+	root.add_child(pc)
+	pc.attach(avatar)
+	pc.action_event.connect(func(a: String, _amp: float, t_ev: float) -> void:
+		_events.append([a, t_ev]))
+
+	# 1. 镜像：一帧姿态后骨骼姿态变化
+	var idx: int = avatar.bone_idx.get("rightUpperArm", -1)
+	_check("bone mapped", idx >= 0)
+	var before: Basis = avatar.skeleton.get_bone_pose(idx).basis
+	var now := Time.get_ticks_msec() / 1000.0
+	# 发送端时钟比游戏慢 100s（模拟两进程 monotonic 原点不同）
+	pc._handle({"v": 1, "t": now - 100.0, "seq": 1,
+		"pose": {"hips_y": -0.2, "bones": {"rightUpperArm": [-95.0, 0.0, 0.0]}},
+		"events": []})
+	var after: Basis = avatar.skeleton.get_bone_pose(idx).basis
+	_check("mirror pose applied", pc.pose_applied >= 1 and not before.is_equal_approx(after))
+
+	# 2. ID 去重：同一 event_id 重复 3 帧只触发一次
+	for i in range(3):
+		pc._handle({"v": 1, "t": Time.get_ticks_msec() / 1000.0 - 100.0, "seq": 2 + i,
+			"pose": {}, "events": [{"action": "STEP_1", "amplitude": 0.8,
+				"event_id": 1, "src_seq": 2, "t_event": Time.get_ticks_msec() / 1000.0 - 100.0}]})
+	_check("id dedup repeat", _events.size() == 1, "got %d" % _events.size())
+
+	# 3. 同动作不同 ID 间隔 0.1s（半拍连出）不被吞
+	pc._handle({"v": 1, "t": Time.get_ticks_msec() / 1000.0 - 100.0, "seq": 5, "pose": {},
+		"events": [{"action": "STEP_1", "amplitude": 0.8,
+			"event_id": 2, "src_seq": 5, "t_event": Time.get_ticks_msec() / 1000.0 - 100.0}]})
+	_check("same action fast repeat kept", _events.size() == 2, "got %d" % _events.size())
+
+	# 4. 时钟换算：t_event 比发送帧早 0.12s（链路延迟），换算后事件年龄 ≈0.12s
+	_events.clear()
+	var send_t := Time.get_ticks_msec() / 1000.0
+	pc._handle({"v": 1, "t": send_t - 100.0, "seq": 6, "pose": {},
+		"events": [{"action": "HAND_LEFT_UP", "amplitude": 0.9,
+			"event_id": 3, "src_seq": 6, "t_event": send_t - 100.0 - 0.12}]})
+	var age := -1.0
+	if _events.size() == 1:
+		age = send_t - float(_events[0][1])
+	_check("clock align event age ~0.12", age > 0.09 and age < 0.16, "age=%.3f" % age)
+
+	# 5. 旧协议无 ID：时间窗去重兼容
+	_events.clear()
+	for i in range(3):
+		pc._handle({"v": 1, "t": Time.get_ticks_msec() / 1000.0 - 100.0, "pose": {},
+			"events": [{"action": "SQUAT", "amplitude": 0.8}]})
+	_check("legacy dedup", _events.size() == 1, "got %d" % _events.size())
+
+	print("SELFTEST ", "ALL PASS" if _fails == 0 else "%d FAIL" % _fails)
+	quit(1 if _fails > 0 else 0)

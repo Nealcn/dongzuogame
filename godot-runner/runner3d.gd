@@ -4,6 +4,7 @@ var t := 0.0
 var movers: Array = []
 var obstacles: Array = []
 var avatar: Avatar
+var perception: PerceptionClient
 var cam: Camera3D
 var sun: DirectionalLight3D
 var score := 0
@@ -1013,9 +1014,10 @@ func _ready() -> void:
 	# 感知事件路由：摄像头事件与键盘走同一判定入口；Web 无 UDP 不绑，
 	# 双人 embedded 实例不绑（主实例统一收，路由给 P1，避免多实例抢端口）
 	if not embedded and not OS.has_feature("web"):
-		var pc := PerceptionClient.new()
-		add_child(pc)
-		pc.action_event.connect(_on_perception_event)
+		perception = PerceptionClient.new()
+		add_child(perception)
+		perception.attach(avatar)  # 阶段0：骨骼流镜像（此前只收事件不驱动 Avatar）
+		perception.action_event.connect(_on_perception_event)
 	if embedded:
 		_enter_state("countdown")
 		state_t = 2.65  # 分屏倒计时缩短：约 1 秒
@@ -1803,6 +1805,10 @@ func _take_shot() -> void:
 	get_tree().quit()
 
 func _process(delta: float) -> void:
+	# 镜像只在单人游玩/教学/倒计时覆盖程序姿态；大厅选人保持待机展示，
+	# 双人主实例 Avatar 非 P1 本体，暂不镜像（双人骨骼分离待联调）
+	if perception != null:
+		perception.mirror_active = two_p_layer == null and state in ["play", "tutorial", "countdown"]
 	_dev_observe(delta)
 	if record_v20 and not embedded:
 		_v20_tick()
@@ -2669,7 +2675,7 @@ func _reset_run() -> void:
 		ob.set_meta("triggered", false)
 		ob.set_meta("cleared", false)
 
-func _do_action(kind: String) -> void:
+func _do_action(kind: String, t_event_game := -1.0) -> void:
 	action_name = kind
 	action_t = 0.0
 	match kind:
@@ -2677,18 +2683,26 @@ func _do_action(kind: String) -> void:
 		"bar": play_sfx("squat", 1.0, -10.0)
 		"star_left", "star_right": play_sfx("star", 1.0, -8.0)
 		"brick": play_sfx("punch", 1.0, -4.0)
-	# 判定窗口内做对动作 -> 最近障碍 cleared（含道具砖墙，按 z 取最近）
+	# 判定按动作发生时刻的障碍位置（感知事件带 t_event_game，链路延迟 80~150ms
+	# 不再吃判定窗）；键盘 t_event_game=-1 即当前帧，行为不变。
+	# 障碍以当前速度匀速接近，回推 z_at = z_now - speed * (now - t_event)。
+	var age := 0.0
+	if t_event_game >= 0.0:
+		age = clampf(Time.get_ticks_msec() / 1000.0 - t_event_game, 0.0, 0.6)
+	var speed_now: float = SPEED * (1.45 if glide_t > 0.0 else 1.0)
 	var nearest: Node3D = null
+	var nearest_z := -999.0
 	for ob in obstacles:
 		if ob.get_meta("done") or ob.get_meta("cleared", false):
 			continue
-		if ob.position.z > -7.0 and ob.position.z < 1.4:
-			if nearest == null or ob.position.z > nearest.position.z:
-				nearest = ob
+		var z_at: float = ob.position.z - speed_now * age
+		if z_at > -7.0 and z_at < 1.4 and z_at > nearest_z:
+			nearest = ob
+			nearest_z = z_at
 	if nearest != null and nearest.get_meta("kind") == kind:
 		nearest.set_meta("cleared", true)
 
-func _on_perception_event(event_name: String, _amplitude: float) -> void:
+func _on_perception_event(event_name: String, _amplitude: float, t_event_game: float) -> void:
 	if event_name == "PAUSE":  # 双手胸前打叉暂停/继续
 		if paused_game:
 			_resume_game()
@@ -2700,11 +2714,11 @@ func _on_perception_event(event_name: String, _amplitude: float) -> void:
 	var kind: String = EVENT_TO_KIND[event_name]
 	if two_p_layer != null:  # 双人感知暂只驱动 P1（双人骨骼分离待摄像头联调）
 		if not two_p_done and two_p_players.size() > 0:
-			two_p_players[0]._do_action(kind)
+			two_p_players[0]._do_action(kind, t_event_game)
 	elif state == "tutorial":
 		_tutorial_action(kind)
 	elif state == "play":
-		_do_action(kind)
+		_do_action(kind, t_event_game)
 
 func handle_key(keycode: int) -> void:
 	# 双人键盘映射：P1 WASD+QEFRT+空格道具；P2 方向键+数字键1-5+回车/小键盘0道具
