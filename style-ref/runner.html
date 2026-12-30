@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>跑酷方向模拟图</title>
+<style>
+  html, body { margin: 0; overflow: hidden; background: #000; }
+  #stage { position: relative; width: 1920px; height: 1080px; overflow: hidden; }
+  #c { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; }
+  #ov { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; font-family: 'Noto Sans SC', 'Microsoft YaHei', sans-serif; }
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="c" width="1920" height="1080"></canvas><div id="ov"></div></div>
+<script type="module">
+// 用法：runner.html?style=now|day|night
+import { render } from './core.js';
+import { buildNow } from './now.js';
+import { buildDay } from './day.js';
+const q = new URLSearchParams(location.search).get('style') || 'day';
+const b = q === 'now' ? buildNow() : buildDay(q === 'night');
+render(b, document.getElementById('c'));
+b.overlay(document.getElementById('ov'));
+document.title = 'done';
+</script>
+</body>
+</html>
