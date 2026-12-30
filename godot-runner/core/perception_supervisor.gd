@@ -97,25 +97,25 @@ func start() -> void:
 	if cmd.is_empty():
 		state = "not_found"
 		last_error = "perception exe/script not found"
-		push_warning("PerceptionSupervisor: " + last_error)
+		GameLog.warn("perception", "守护: " + last_error)
 		return
 	var args: Array = cmd.slice(1)
 	pid = OS.create_process(cmd[0], args)
 	if pid <= 0:
 		state = "failed"
 		last_error = "create_process failed: %s" % cmd[0]
-		push_error("PerceptionSupervisor: " + last_error)
+		GameLog.error("perception", "守护: " + last_error)
 		return
 	state = "starting"
 	_started_at = _now()
 	_saw_frame = false
 	_healthy_since = -1.0
-	print("PerceptionSupervisor started pid=", pid, " cmd=", cmd[0])
+	GameLog.info("perception", "守护拉起感知进程 pid=%d cmd=%s" % [pid, cmd[0]])
 
 func stop() -> void:
 	if pid > 0 and OS.is_process_running(pid):
 		OS.kill(pid)
-		print("PerceptionSupervisor killed pid=", pid)
+		GameLog.info("perception", "守护回收感知进程 pid=%d" % pid)
 	pid = 0
 	state = "stopped"
 
@@ -163,7 +163,7 @@ func _schedule_restart(now: float) -> void:
 	_next_restart_at = now + backoff_delay(restart_count)
 	state = "restarting"
 	pid = 0
-	print("PerceptionSupervisor restart #%d in %.1fs" % [
+	GameLog.warn("perception", "感知进程崩溃，第 %d 次重启 %.1fs 后" % [
 		restart_count, backoff_delay(restart_count)])
 
 func _process(_delta: float) -> void:
@@ -184,12 +184,12 @@ func _process(_delta: float) -> void:
 			else:
 				_schedule_restart(now)
 		"kill_restart":
-			push_warning("PerceptionSupervisor: perception hung, killing pid=%d" % pid)
+			GameLog.warn("perception", "感知进程假死断流，杀掉重启 pid=%d" % pid)
 			if pid > 0:
 				OS.kill(pid)
 			_schedule_restart(now)
 		"give_up":
-			push_error("PerceptionSupervisor: giving up after %d restarts" % restart_count)
+			GameLog.error("perception", "感知进程重启 %d 次仍失败，放弃" % restart_count)
 			if pid > 0 and OS.is_process_running(pid):
 				OS.kill(pid)
 			pid = 0

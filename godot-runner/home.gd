@@ -18,6 +18,7 @@ var page := ""        # "" 首页 / "achieve" / "report" / "settings"
 var settings_idx := 0
 var toast := ""
 var toast_t := 0.0
+var log_msg := ""  # 设置页日志导出结果提示
 var shake_t := 0.0
 var shot_path := ""
 var record_v31 := false
@@ -69,6 +70,7 @@ func _ready() -> void:
 	_load_profile()
 	_load_bests()
 	_load_settings()
+	GameLog.ensure(get_tree())  # 日志单例：启动头 + 帧率异常监测
 	PerceptionSupervisor.ensure(get_tree())  # 首页即拉起感知，进游戏已就绪
 	if shot_path != "":
 		await get_tree().process_frame
@@ -164,18 +166,20 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_ESCAPE:
 				page = ""
 			KEY_UP, KEY_W:
-				settings_idx = (settings_idx + 10) % 11
+				settings_idx = (settings_idx + 12) % 13
 			KEY_DOWN, KEY_S:
-				settings_idx = (settings_idx + 1) % 11
+				settings_idx = (settings_idx + 1) % 13
 			KEY_LEFT, KEY_A:
 				_settings_adjust(-1)
 			KEY_RIGHT, KEY_D:
 				_settings_adjust(1)
 			KEY_ENTER, KEY_KP_ENTER, KEY_SPACE:
-				if settings_idx == 10:
+				if settings_idx == 12:
 					page = ""
 				elif settings_idx == 9:
 					get_tree().change_scene_to_file("res://latency_calib.tscn")
+				elif settings_idx == 10:
+					_export_logs()
 				else:
 					_settings_adjust(1)
 		queue_redraw()
@@ -264,6 +268,11 @@ func _create_profile() -> void:
 		_load_bests()
 		toast = "已新建并切换到 %s" % str(profile.get("name", ""))
 		toast_t = 1.6
+
+func _export_logs() -> void:
+	var out := GameLog.export_bundle()
+	log_msg = ("日志包已导出：" + ProjectSettings.globalize_path(out)) if out != "" else "日志导出失败，见日志目录"
+	GameLog.info("log", "首页触发日志导出: " + log_msg)
 
 func _settings_adjust(dir: int) -> void:
 	match settings_idx:
@@ -412,12 +421,12 @@ func _draw() -> void:
 
 func _draw_page() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color(0.05, 0.07, 0.1, 0.45))
-	var panel := Rect2(290, 110, 700, 500)
+	var panel := Rect2(290, 70, 700, 580)
 	_rect(panel, CARD, 24, LINE, 1)
 	if page == "profiles":
 		_draw_profiles(panel)
 	elif page == "settings":
-		_txt_c("设置", 640, 190, 40)
+		_txt_c("设置", 640, 150, 40)
 		var rows := [
 			"音乐音量　◀ %d ▶" % GameSettings.music_volume,
 			"音效音量　◀ %d ▶" % GameSettings.sfx_volume,
@@ -429,14 +438,16 @@ func _draw_page() -> void:
 			"镜像下身　◀ %d%% ▶" % GameSettings.mirror_lower,
 			"摄像头自动启动　◀ %s ▶" % ("开" if GameSettings.perception_autostart else "关"),
 			"延迟校准　回车进入（当前 %d ms）" % GameSettings.latency_offset_ms,
+			"导出日志包　回车导出",
+			"日志目录　%s" % GameLog.log_dir_path(),
 			"关闭",
 		]
 		for i in rows.size():
-			var y := 218.0 + i * 34.0
+			var y := 196.0 + i * 34.0
 			if i == settings_idx:
 				_rect(Rect2(370, y - 36, 540, 48), Color(0.92, 0.94, 0.96), 12)
-			_txt_c(rows[i], 640, y, 28, ACCENT if i == settings_idx else INK)
-		_txt_c("↑↓选择 · ←→调整 · Esc返回", 640, 582, 18, MUTED)
+			_txt_c(rows[i], 640, y, 20 if i == 11 else 28, ACCENT if i == settings_idx else INK)
+		_txt_c(log_msg if log_msg != "" else "↑↓选择 · ←→调整 · Esc返回", 640, 628, 18, MUTED)
 	elif page == "achieve":
 		_draw_achieve(panel)
 	else:

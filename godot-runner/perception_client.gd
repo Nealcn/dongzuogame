@@ -60,9 +60,9 @@ func _ready() -> void:
 	PerceptionSupervisor.ensure(get_tree())  # 游戏拉起感知进程（守护单例）
 	var err := _udp.bind(port)
 	if err != OK:
-		push_error("PerceptionClient: bind %d failed %s" % [port, err])
+		GameLog.error("perception", "UDP 绑定 %d 失败 %s" % [port, err])
 	else:
-		print("PerceptionClient listening udp:", port)
+		GameLog.info("perception", "感知接收监听 udp:%d" % port)
 
 func _exit_tree() -> void:
 	_udp.close()
@@ -322,7 +322,7 @@ func _handle_event(e: Dictionary, pid: int, recv: float) -> void:
 	var amp := clampf(_finite(e.get("amplitude"), 0.0), 0.0, 1.0)
 	last_event = "P%d %s amp=%.2f lat=%.0fms" % [pid + 1, action,
 		amp, maxf(last_latency_ms, 0.0)]
-	print("EVENT ", last_event)
+	GameLog.debug("perception", "EVENT " + last_event)
 	action_event.emit(action, amp, t_event_game, pid)
 
 # --- TCP 回退传输（transport="tcp" 时由 demo 调用 start_tcp） ---
@@ -333,7 +333,7 @@ var _buf := PackedByteArray()
 func start_tcp(host := "127.0.0.1") -> void:
 	transport = "tcp"
 	_tcp.connect_to_host(host, port)
-	print("PerceptionClient tcp connecting ", host, ":", port)
+	GameLog.info("perception", "感知 TCP 连接 %s:%d" % [host, port])
 
 func _poll_tcp() -> void:
 	_tcp.poll()

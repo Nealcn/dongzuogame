@@ -28,7 +28,7 @@ func can_go(state_name: String) -> bool:
 
 func go(state_name: String) -> bool:
 	if not can_go(state_name):
-		push_warning("StateMachine: 非法转换 %s -> %s 已拒绝" % [name(), state_name])
+		GameLog.warn("state", "非法转换 %s -> %s 已拒绝" % [name(), state_name])
 		return false
 	current = id_of(state_name)
 	return true

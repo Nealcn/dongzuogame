@@ -444,8 +444,9 @@ func _adaptive_tick() -> void:
 	if adaptive.sample(float(Engine.get_frames_per_second()), real_delta,
 			quality, GameSettings.auto_quality):
 		_apply_quality()
-		print("adaptive quality -> ", QUALITY_NAMES[adaptive.effective],
-			" (ceiling ", QUALITY_NAMES[quality], ")")
+		GameLog.info("perf", "自适应画质 -> %s（上限 %s, fps=%d）" % [
+			QUALITY_NAMES[adaptive.effective], QUALITY_NAMES[quality],
+			Engine.get_frames_per_second()])
 
 func _action_envelope(u: float) -> float:
 	# 平滑包络：进出都用 smoothstep，无导数突变（旧 sin 包络起止有顿挫跳变）

@@ -306,7 +306,7 @@ func _adaptive_tick() -> void:
 	if adaptive.sample(float(Engine.get_frames_per_second()), real_delta,
 			GameSettings.quality, GameSettings.auto_quality):
 		_apply_adaptive_quality()
-		print("rhythm adaptive quality -> ", adaptive.effective)
+		GameLog.info("perf", "律动自适应画质 -> %d（fps=%d）" % [adaptive.effective, Engine.get_frames_per_second()])
 
 func _load_best() -> void:
 	best_all = ProfileStore.best_rhythm()  # 当前档案最佳（多档案）

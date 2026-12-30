@@ -33,12 +33,12 @@ static func load_data(path: String, defaults: Dictionary) -> Dictionary:
 static func save_data(path: String, data: Dictionary) -> bool:
 	var text := JSON.stringify({"version": CURRENT_VERSION, "data": data})
 	if text.to_utf8_buffer().size() > MAX_SAVE_BYTES:
-		push_error("SaveStore: refuse oversized save " + path)
+		GameLog.error("save", "存档超限拒绝写入 " + path)
 		return false
 	var tmp := path + ".tmp"
 	var f := FileAccess.open(tmp, FileAccess.WRITE)
 	if f == null:
-		push_error("SaveStore: cannot open temp save " + tmp)
+		GameLog.error("save", "存档临时文件打不开 " + tmp)
 		return false
 	f.store_string(text)
 	f.flush()
@@ -49,13 +49,13 @@ static func save_data(path: String, data: Dictionary) -> bool:
 		var bak_err := DirAccess.rename_absolute(path, path + ".bak")
 		if bak_err != OK:
 			DirAccess.remove_absolute(tmp)
-			push_error("SaveStore: backup rotate failed %s (%s)" % [path, bak_err])
+			GameLog.error("save", "存档备份轮转失败 %s (%s)" % [path, bak_err])
 			return false
 	var err := DirAccess.rename_absolute(tmp, path)
 	if err != OK:
 		if FileAccess.file_exists(path + ".bak") and not FileAccess.file_exists(path):
 			DirAccess.rename_absolute(path + ".bak", path)
 		DirAccess.remove_absolute(tmp)
-		push_error("SaveStore: atomic rename failed %s (%s)" % [path, err])
+		GameLog.error("save", "存档原子改名失败 %s (%s)" % [path, err])
 		return false
 	return true

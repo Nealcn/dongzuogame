@@ -172,6 +172,80 @@ func _init() -> void:
 		and int(dirty["best_runner"]["score"]) == 0)
 	_check("profile totals survive dirty history",
 		ProfileStore.totals({"history": {"x": "bad"}})["sessions"] == 0)
+	# 字体构建检查：UI 字符串非 ASCII 字必须都在子集 cmap 内（缺字=豆腐块）
+	var missing := _font_missing_chars()
+	_check("font subset covers UI text" + ("" if missing == "" else " missing:" + missing),
+		missing == "")
+	# 日志系统：分级落盘 + 导出包
+	GameLog.info("selftest", "日志自检标记")
+	GameLog.warn("selftest", "日志自检警告")
+	var log_text := ""
+	var lf := FileAccess.open(GameLog.today_path(), FileAccess.READ)
+	if lf != null:
+		log_text = lf.get_as_text()
+	_check("log file written with levels",
+		log_text.contains("[INFO ] [selftest] 日志自检标记")
+		and log_text.contains("[WARN ] [selftest] 日志自检警告"))
+	var bundle := GameLog.export_bundle()
+	_check("log bundle exported", bundle != "" and FileAccess.file_exists(bundle))
+	if bundle != "":
+		DirAccess.remove_absolute(bundle)
 	print("ARCH SELFTEST %d checks, %s" % [_count,
 		"ALL PASS" if _fails == 0 else "%d FAIL" % _fails])
 	quit(1 if _fails > 0 else 0)
+
+# 扫描 UI 源码字符串字面量（排除 addons/tools/.godot 与注释），
+# 返回不在子集字体支持集内的非 ASCII 字串；与 tools/check_font.py 同口径。
+func _font_missing_chars() -> String:
+	var font: FontFile = load("res://assets/fonts/NotoSansSC-Bold-subset.ttf")
+	var supported := {}
+	for ch in font.get_supported_chars():
+		supported[ch] = true
+	var missing := {}
+	var stack := ["res://"]
+	while not stack.is_empty():
+		var dir_path: String = stack.pop_back()
+		var dir := DirAccess.open(dir_path)
+		if dir == null:
+			continue
+		for sub in dir.get_directories():
+			if sub not in ["addons", "tools", ".godot"]:
+				stack.append(dir_path + sub + "/")
+		for fn in dir.get_files():
+			if not (fn.ends_with(".gd") or fn.ends_with(".tscn") or fn.ends_with(".cfg")):
+				continue
+			var text := FileAccess.get_file_as_string(dir_path + fn)
+			for line in text.split("\n"):
+				for lit in _string_literals(line):
+					for ch in lit:
+						if ch.unicode_at(0) > 127 and not supported.has(ch):
+							missing[ch] = true
+	var out := ""
+	for ch in missing:
+		out += ch
+	return out
+
+func _string_literals(line: String) -> Array:
+	var out := []
+	var quote := ""
+	var buf := ""
+	var i := 0
+	while i < line.length():
+		var c := line[i]
+		if quote != "":
+			if c == "\\":
+				i += 2
+				continue
+			if c == quote:
+				out.append(buf)
+				buf = ""
+				quote = ""
+			else:
+				buf += c
+		elif c == "#":
+			break
+		elif c == "\"" or c == "'":
+			quote = c
+			buf = ""
+		i += 1
+	return out
