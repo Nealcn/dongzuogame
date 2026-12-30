@@ -107,12 +107,31 @@ const EVENT_TO_KIND := {"JUMP": "mudpit", "SQUAT": "bar",
 	"RAISE_LEFT": "star_left", "HAND_LEFT_UP": "star_left",
 	"RAISE_RIGHT": "star_right", "HAND_RIGHT_UP": "star_right",
 	"PUNCH": "brick", "BALANCE": "beam", "HIGH_KNEE": "puddle"}
-# 障碍颜色编码（标签/HUD 同色）：跳=棕 蹲=红 拳=橙 星=金 单脚=青 高抬腿=蓝
+# 障碍颜色编码（标签/HUD 同色）：跳=橙 蹲=红 拳=紫 星=金 单脚=青 高抬腿=蓝
+# v28 六技调色：拳由橙改紫，与跳的橙拉开（RULES §3/§11 同步）；
 # 泥坑必须与浅水洼拉开（RULES §3 硬规则）：田园=暖棕，未来=品红能量坑（见 _kind_color）
-const KIND_COLORS := {"mudpit": Color(0.80, 0.48, 0.22), "bar": Color(1.0, 0.42, 0.36),
-	"star_left": Color(1.0, 0.8, 0.2), "star_right": Color(1.0, 0.8, 0.2),
-	"brick": Color(1.0, 0.58, 0.22), "beam": Color(0.3, 0.9, 0.85),
-	"puddle": Color(0.35, 0.70, 1.0)}
+const KIND_COLORS := {"mudpit": Color(0.95, 0.55, 0.18), "bar": Color(0.96, 0.30, 0.32),
+	"star_left": Color(1.0, 0.78, 0.16), "star_right": Color(1.0, 0.78, 0.16),
+	"brick": Color(0.62, 0.36, 0.96), "beam": Color(0.16, 0.85, 0.80),
+	"puddle": Color(0.22, 0.62, 1.0)}
+# 全局色板（16 色内，v28）：场景/障碍/UI 取色以此为准，新增颜色先入板再用
+const PALETTE := {
+	"sky": Color(0.30, 0.60, 0.92), "horizon": Color(0.78, 0.92, 0.98),
+	"grass": Color(0.25, 0.59, 0.32), "grass_dark": Color(0.20, 0.53, 0.30),
+	"dirt": Color(0.79, 0.61, 0.42), "dirt_dark": Color(0.71, 0.53, 0.36),
+	"cream": Color(0.98, 0.94, 0.84), "wood": Color(0.62, 0.44, 0.30),
+	"jump_orange": Color(0.95, 0.55, 0.18), "squat_red": Color(0.96, 0.30, 0.32),
+	"punch_purple": Color(0.62, 0.36, 0.96), "star_gold": Color(1.0, 0.78, 0.16),
+	"balance_teal": Color(0.16, 0.85, 0.80), "knee_blue": Color(0.22, 0.62, 1.0),
+	"slate": Color(0.27, 0.32, 0.44), "neon": Color(0.16, 0.72, 1.0)}
+# 程序化表面（tools/make_surface_textures.py 生成）：噪点 albedo + 法线 + 粗糙度
+const SURFACES := {
+	"grass": {"uv": Vector2(26, 34), "normal": 0.55, "spec": 0.06},
+	"dirt": {"uv": Vector2(1.7, 2.2), "normal": 0.8, "spec": 0.10},
+	"mud": {"uv": Vector2(2.2, 2.2), "normal": 0.9, "spec": 0.45},
+	"water": {"uv": Vector2(2.4, 2.4), "normal": 0.65, "spec": 1.0},
+	"slate": {"uv": Vector2(1.7, 2.2), "normal": 0.85, "spec": 0.5},
+	"brick": {"uv": Vector2(2.2, 1.7), "normal": 0.7, "spec": 0.22}}
 # Kenney 青绿 -> 奶油色系（按材质名校正）
 const KENNEY_RECOLOR := {"leafsGreen": Color(0.35, 0.63, 0.33),
 	"leafsDark": Color(0.25, 0.5, 0.31), "grass": Color(0.41, 0.65, 0.37),
@@ -259,6 +278,10 @@ func _apply_shadow_quality() -> void:
 			sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 			sun.directional_shadow_max_distance = 35.0
 	RenderingServer.directional_shadow_atlas_set_size(4096 if quality >= 2 else 2048, false)
+	# 六技柔和阴影：blur 随档位，法线偏移加大防法线贴图地面痤疮
+	sun.shadow_blur = [0.8, 1.3, 1.8][quality]
+	sun.shadow_bias = 0.18
+	sun.shadow_normal_bias = 0.9
 
 func _is_future() -> bool:
 	return theme == "future"
@@ -498,13 +521,13 @@ func _shadow_tint_for(c: Color) -> Color:
 		return Color(0.72, 0.58, 0.64)
 	return Color(0.58, 0.64, 0.98)
 
-func mat(c: Color, outline := 0.0, emission := Color(0, 0, 0), tex: Texture2D = null, alpha_cutoff := 0.0) -> ShaderMaterial:
+func mat(c: Color, outline := 0.0, emission := Color(0, 0, 0), tex: Texture2D = null, alpha_cutoff := 0.0, surface := "") -> ShaderMaterial:
 	# toon 色阶材质（带缓存，路段/道具共用）；outline>0 时加反转外壳描边
 	# alpha_cutoff>0 为叶卡 alpha 镂空（双面渲染，不描边否则变实心团）
 	# 缓存跨实例共享（双人两个 embedded 实例省一半材质/shader variant），
 	# key 带 embedded 标志：分屏实例不建描边 next_pass，不能共用主实例的材质
-	var key := "%s|%.3f|%s|%s|%.2f|%s" % [c, outline, emission,
-		tex.resource_path if tex else "", alpha_cutoff, "e" if embedded else "m"]
+	var key := "%s|%.3f|%s|%s|%.2f|%s|%s" % [c, outline, emission,
+		tex.resource_path if tex else "", alpha_cutoff, "e" if embedded else "m", surface]
 	if _mat_cache.has(key):
 		return _mat_cache[key]
 	var m := ShaderMaterial.new()
@@ -516,6 +539,22 @@ func mat(c: Color, outline := 0.0, emission := Color(0, 0, 0), tex: Texture2D = 
 	if tex != null:
 		m.set_shader_parameter("albedo_texture", tex)
 		m.set_shader_parameter("use_texture", 1.0)
+	if surface != "" and SURFACES.has(surface):
+		# 六技表面：噪点 albedo 调制（不改色相）+ 法线立体 + 粗糙度高光
+		var cfg: Dictionary = SURFACES[surface]
+		var base := "mud" if surface == "water" else surface
+		if c.a >= 0.999:
+			m.set_shader_parameter("albedo_texture",
+				load("res://assets/textures/%s_albedo.png" % base))
+			m.set_shader_parameter("use_texture", 1.0)
+		m.set_shader_parameter("normal_texture",
+			load("res://assets/textures/%s_normal.png" % base))
+		m.set_shader_parameter("roughness_texture",
+			load("res://assets/textures/%s_rough.png" % base))
+		m.set_shader_parameter("use_surface", 1.0)
+		m.set_shader_parameter("uv_scale", cfg["uv"])
+		m.set_shader_parameter("normal_strength", cfg["normal"])
+		m.set_shader_parameter("specular_strength", cfg["spec"])
 	if emission != Color(0, 0, 0):
 		m.set_shader_parameter("emission_color", emission)
 		m.set_shader_parameter("emission_energy", 1.4)
@@ -602,7 +641,7 @@ func _outline_shell(prim: PrimitiveMesh, width: float) -> MeshInstance3D:
 	omi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return omi
 
-func box(parent: Node3D, size: Vector3, pos: Vector3, c: Color, outline := 0.0) -> MeshInstance3D:
+func box(parent: Node3D, size: Vector3, pos: Vector3, c: Color, outline := 0.0, surface := "") -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	var b := BoxMesh.new()
 	b.size = size
@@ -610,10 +649,10 @@ func box(parent: Node3D, size: Vector3, pos: Vector3, c: Color, outline := 0.0) 
 	if size.x > 3.0 and size.y < 0.2:
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	if outline > 0.0 and not embedded:
-		mi.material_override = mat(c, 0.0)
+		mi.material_override = mat(c, 0.0, Color(0, 0, 0), null, 0.0, surface)
 		mi.add_child(_outline_shell(b, outline))
 	else:
-		mi.material_override = mat(c, outline)
+		mi.material_override = mat(c, outline, Color(0, 0, 0), null, 0.0, surface)
 	mi.position = pos
 	parent.add_child(mi)
 	return mi
@@ -648,7 +687,7 @@ func cone(parent: Node3D, r: float, h: float, pos: Vector3, c: Color, outline :=
 	parent.add_child(mi)
 	return mi
 
-func cyl(parent: Node3D, r: float, h: float, pos: Vector3, c: Color, outline := 0.0) -> MeshInstance3D:
+func cyl(parent: Node3D, r: float, h: float, pos: Vector3, c: Color, outline := 0.0, surface := "") -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	var s := CylinderMesh.new()
 	s.top_radius = r
@@ -657,10 +696,10 @@ func cyl(parent: Node3D, r: float, h: float, pos: Vector3, c: Color, outline := 
 	s.radial_segments = 14
 	mi.mesh = s
 	if outline > 0.0 and not embedded:
-		mi.material_override = mat(c, 0.0)
+		mi.material_override = mat(c, 0.0, Color(0, 0, 0), null, 0.0, surface)
 		mi.add_child(_outline_shell(s, outline))
 	else:
-		mi.material_override = mat(c, outline)
+		mi.material_override = mat(c, outline, Color(0, 0, 0), null, 0.0, surface)
 	mi.position = pos
 	parent.add_child(mi)
 	return mi
@@ -778,29 +817,29 @@ func _ready() -> void:
 		sm.ground_bottom_color = Color(0.02, 0.05, 0.12)
 		sm.ground_horizon_color = Color(0.08, 0.2, 0.42)
 	else:
-		sm.sky_top_color = Color(0.34, 0.57, 0.81)
-		sm.sky_horizon_color = Color(0.74, 0.85, 0.92)
+		sm.sky_top_color = PALETTE["sky"]
+		sm.sky_horizon_color = PALETTE["horizon"]
 		sm.ground_bottom_color = Color(0.34, 0.52, 0.34)
-		sm.ground_horizon_color = Color(0.74, 0.85, 0.92)
+		sm.ground_horizon_color = PALETTE["horizon"]
 	sm.sun_angle_max = 30.0
 	sky.sky_material = sm
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.35, 0.55, 1.0) if future else Color(0.62, 0.68, 1.0)
-	# 环境光压低、亮度还给太阳：MToon 没有关引擎环境光（shader 外再叠平光会冲淡色阶），
-	# 降低 ambient 后人物明暗对比才立得住；ACES 给高光滚降，避免脸/白衣一过曝就死白。
-	env.ambient_light_energy = 0.20 if future else 0.12
+	env.ambient_light_color = Color(0.42, 0.58, 1.0) if future else Color(0.72, 0.82, 1.0)
+	# 六技调色（v28）：饱和度 >=1.0 治偏灰、亮度回 1.0、环境光抬升；
+	# 人物色阶靠 toon/MToon 自身分档，ambient 0.24 不再冲淡（旧 0.12 画面发脏）
+	env.ambient_light_energy = 0.26 if future else 0.24
 	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
 	env.adjustment_enabled = true
-	env.adjustment_brightness = 0.9
-	env.adjustment_saturation = 1.08 if future else 0.87
-	env.adjustment_contrast = 1.0
+	env.adjustment_brightness = 0.98
+	env.adjustment_saturation = 1.12 if future else 1.07
+	env.adjustment_contrast = 1.05
 	# 远景雾：深度层次，颜色与地平线一致
 	# 必须显式 fog_mode=DEPTH：默认 EXPONENTIAL 只看 fog_density(0)，深度区间被忽略，
 	# 雾会被静默关闭（此前正是如此）。
 	env.fog_enabled = true
 	env.fog_mode = Environment.FOG_MODE_DEPTH
-	env.fog_light_color = Color(0.05, 0.14, 0.34) if future else Color(0.74, 0.85, 0.92)
+	env.fog_light_color = Color(0.06, 0.16, 0.38) if future else PALETTE["horizon"]
 	env.fog_light_energy = 1.0
 	env.fog_sun_scatter = 0.15
 	env.fog_density = 0.0
@@ -821,9 +860,9 @@ func _ready() -> void:
 	sun = DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-52, -32, 0)
 	sun.shadow_enabled = not record2p  # 录制软件渲染关阴影贴图，实机开
-	sun.light_energy = 0.68 if future else 0.95
+	sun.light_energy = 0.72 if future else 0.90
 	sun.light_color = Color(0.75, 0.85, 1.0) if future else Color(1.0, 0.96, 0.89)
-	sun.shadow_opacity = 0.78
+	sun.shadow_opacity = 0.70  # 柔和阴影：不压死黑，保留地面纹理
 	sun.shadow_bias = 0.3
 	sun.shadow_normal_bias = 0.6
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
@@ -845,14 +884,16 @@ func _ready() -> void:
 	add_child(cam)
 	# --- 草地与土路分段 ---
 	box(self, Vector3(140, 0.1, 180), Vector3(0, -0.08, -70),
-		Color(0.05, 0.1, 0.22) if future else Color(0.37, 0.61, 0.35))
+		Color(0.05, 0.1, 0.22) if future else PALETTE["grass"], 0.0,
+		"slate" if future else "grass")
 	for i in range(30 if embedded else 42):
 		var seg := Node3D.new()
 		seg.position.z = 6.0 - i * 4.0
 		add_child(seg)
 		if future:  # 深板岩赛道 + 黄边线 + 蓝色发光导引线（原灰白路面在辉光阈值下整条过曝）
 			box(seg, Vector3(3.4, 0.09, 4.0), Vector3(0, 0, 0),
-				Color(0.30, 0.34, 0.42) if i % 2 == 0 else Color(0.25, 0.29, 0.37))
+				PALETTE["slate"] if i % 2 == 0 else Color(0.22, 0.27, 0.38),
+				0.0, "slate")
 			box(seg, Vector3(0.16, 0.1, 4.0), Vector3(-1.62, 0, 0), Color(0.98, 0.78, 0.12))
 			box(seg, Vector3(0.16, 0.1, 4.0), Vector3(1.62, 0, 0), Color(0.98, 0.78, 0.12))
 			var gl := box(seg, Vector3(0.07, 0.11, 4.0), Vector3(-1.86, 0, 0),
@@ -865,9 +906,9 @@ func _ready() -> void:
 				box(seg, Vector3(0.14, 0.1, 1.6), Vector3(0, 0.01, 0), Color(0.62, 0.68, 0.78))
 		else:
 			box(seg, Vector3(3.4, 0.09, 4.0), Vector3(0, 0, 0),
-				Color(0.78, 0.66, 0.5) if i % 2 == 0 else Color(0.72, 0.59, 0.44))
-			box(seg, Vector3(0.18, 0.1, 4.0), Vector3(-1.78, 0, 0), Color(0.88, 0.86, 0.8))
-			box(seg, Vector3(0.18, 0.1, 4.0), Vector3(1.78, 0, 0), Color(0.88, 0.86, 0.8))
+				PALETTE["dirt"] if i % 2 == 0 else PALETTE["dirt_dark"], 0.0, "dirt")
+			box(seg, Vector3(0.18, 0.1, 4.0), Vector3(-1.78, 0, 0), PALETTE["cream"], 0.0, "dirt")
+			box(seg, Vector3(0.18, 0.1, 4.0), Vector3(1.78, 0, 0), PALETTE["cream"], 0.0, "dirt")
 			if i % 2 == 0:
 				box(seg, Vector3(0.16, 0.1, 1.6), Vector3(0, 0.01, 0), Color(0.9, 0.88, 0.82))
 		_set_view_range(seg)
@@ -1006,6 +1047,7 @@ func _ready() -> void:
 		Color(0.3, 0.85, 0.95), 0.02)
 	glide_board.visible = false
 	_build_dust()
+	_build_ambient_particles()
 	_build_hud()
 	_init_audio()
 	_load_best()
@@ -1358,9 +1400,9 @@ func _spawn_obstacle(kind: String, z: float) -> void:
 	var fut := _is_future()
 	match kind:
 		"mudpit":  # 污泥坑：宽深棕泥+气泡，跳过去（区别于高抬腿浅水洼）；未来=品红能量坑
-			var mud := cyl(ob, 1.55, 0.09, Vector3(0, 0.05, 0), Color(0.55, 0.12, 0.55) if fut else Color(0.36, 0.24, 0.14))
+			var mud := cyl(ob, 1.55, 0.09, Vector3(0, 0.05, 0), Color(0.55, 0.12, 0.55) if fut else Color(0.40, 0.27, 0.15), 0.0, "mud")
 			mud.scale = Vector3(1.25, 1, 1.05)
-			var mud2 := cyl(ob, 1.15, 0.1, Vector3(0.15, 0.06, 0.1), Color(0.82, 0.32, 0.82) if fut else Color(0.45, 0.32, 0.18))
+			var mud2 := cyl(ob, 1.15, 0.1, Vector3(0.15, 0.06, 0.1), Color(0.82, 0.32, 0.82) if fut else Color(0.50, 0.36, 0.20), 0.0, "mud")
 			mud2.scale = Vector3(1.2, 1, 0.95)
 			for j in range(7):
 				ball(ob, randf_range(0.09, 0.2),
@@ -1395,23 +1437,24 @@ func _spawn_obstacle(kind: String, z: float) -> void:
 			cyl(ob, 0.09, 1.85, Vector3(-1.42, 0.92, 0), Color(0.5, 0.36, 0.24), 0.015)
 			cyl(ob, 0.09, 1.85, Vector3(1.42, 0.92, 0), Color(0.5, 0.36, 0.24), 0.015)
 		"brick":
-			# 未来主题仍是橙砖主体（编码色两主题一致，RULES §11），全息感靠自发光 + 蓝色网格线
+			# 紫砖主体（v28 拳=紫，与跳=橙区分；编码色两主题一致 RULES §11），
+			# 未来全息感靠自发光 + 蓝色网格线
 			var wall_box := box(ob, Vector3(2.5, 1.95, 0.42), Vector3(0, 0.98, 0),
-				Color(0.9, 0.48, 0.2), 0.025)
+				PALETTE["punch_purple"], 0.025, "brick")
 			if fut:
-				wall_box.material_override = mat(Color(0.9, 0.48, 0.2), 0.0,
-					Color(0.9, 0.42, 0.12))
+				wall_box.material_override = mat(PALETTE["punch_purple"], 0.0,
+					Color(0.55, 0.28, 0.95), null, 0.0, "brick")
 			for r in range(4):
 				box(ob, Vector3(2.52, 0.09, 0.44), Vector3(0, 0.28 + r * 0.48, 0),
-					Color(0.4, 0.8, 1.0) if fut else Color(0.72, 0.34, 0.14))
+					Color(0.4, 0.8, 1.0) if fut else Color(0.44, 0.25, 0.74))
 			for r in range(4):
 				for c in range(3):
 					box(ob, Vector3(0.09, 0.4, 0.44),
 						Vector3(-0.82 + c * 0.82 + (0.41 if r % 2 else 0.0), 0.52 + r * 0.48, 0),
-						Color(0.4, 0.8, 1.0) if fut else Color(0.72, 0.34, 0.14))
+						Color(0.4, 0.8, 1.0) if fut else Color(0.44, 0.25, 0.74))
 			var target := cyl(ob, 0.34, 0.06, Vector3(0, 1.05, 0.24), Color(0.97, 0.9, 0.75))
 			target.rotation_degrees.x = 90
-			var dot := cyl(ob, 0.16, 0.07, Vector3(0, 1.05, 0.24), Color(0.95, 0.42, 0.16), 0.012)
+			var dot := cyl(ob, 0.16, 0.07, Vector3(0, 1.05, 0.24), PALETTE["star_gold"], 0.012)
 			dot.rotation_degrees.x = 90
 		"star_left", "star_right":
 			var st := Node3D.new()
@@ -1428,7 +1471,7 @@ func _spawn_obstacle(kind: String, z: float) -> void:
 				spike.scale.z = 0.4
 		"beam":
 			var beam_top := box(ob, Vector3(0.55, 0.14, 4.6), Vector3(0, 0.62, 0),
-				Color(0.15, 0.9, 0.85) if fut else Color(0.2, 0.72, 0.68), 0.02)
+				Color(0.15, 0.9, 0.85) if fut else PALETTE["balance_teal"], 0.02, "dirt")
 			if fut:
 				beam_top.material_override = mat(Color(0.15, 0.9, 0.85), 0.0,
 					Color(0.05, 0.7, 0.65))
@@ -1437,7 +1480,7 @@ func _spawn_obstacle(kind: String, z: float) -> void:
 			box(ob, Vector3(3.2, 0.06, 5.2), Vector3(0, 0.05, 0),
 				Color(0.3, 0.62, 0.88, 0.75))
 		"puddle":
-			var p := cyl(ob, 1.35, 0.07, Vector3(0, 0.05, 0), Color(0.3, 0.62, 0.95, 0.82))
+			var p := cyl(ob, 1.35, 0.07, Vector3(0, 0.05, 0), Color(0.22, 0.62, 1.0, 0.82), 0.0, "water")
 			p.scale = Vector3(1.15, 1, 0.72)
 			var p2 := cyl(ob, 0.7, 0.08, Vector3(-0.35, 0.06, 0.15), Color(0.62, 0.84, 0.96))
 			p2.scale = Vector3(1.2, 1, 0.6)
@@ -1521,8 +1564,8 @@ func _burst(pos: Vector3, c: Color, amount := 22, speed := 3.2, size := 0.05,
 func _build_dust() -> void:
 	# 脚下持续扬尘：play 状态发射，克制数量
 	dust = CPUParticles3D.new()
-	dust.amount = 20
-	dust.lifetime = 0.55
+	dust.amount = 30
+	dust.lifetime = 0.7
 	dust.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
 	dust.emission_sphere_radius = 0.22
 	dust.direction = Vector3(0, 0.35, 1)
@@ -1534,12 +1577,43 @@ func _build_dust() -> void:
 	dust.damping_max = 2.6
 	dust.scale_amount_min = 0.7
 	dust.scale_amount_max = 1.9
-	var proto := _particle_mesh(0.03, Color(0.88, 0.78, 0.62, 0.32))
+	var proto := _particle_mesh(0.034, Color(0.45, 0.75, 1.0, 0.30) if _is_future() else Color(0.92, 0.80, 0.60, 0.36))
 	dust.mesh = proto.mesh
 	dust.material_override = proto.material_override
 	dust.position = Vector3(0, 0.1, 2.55)
 	dust.emitting = false
 	add_child(dust)
+
+func _build_ambient_particles() -> void:
+	# 六技粒子增强：环境漂浮层——田园落叶/花粉，未来霓虹微尘。
+	# 单个 CPUParticles 36 粒环绕玩家前方，低成本氛围层（分屏减半）
+	var p := CPUParticles3D.new()
+	p.amount = 18 if embedded else 36
+	p.lifetime = 6.0
+	p.preprocess = 6.0
+	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	p.emission_box_extents = Vector3(7.0, 2.6, 16.0)
+	p.direction = Vector3(0.25, -1, 0.55)
+	p.spread = 26.0
+	p.initial_velocity_min = 0.35
+	p.initial_velocity_max = 0.85
+	p.gravity = Vector3(0.12, -0.32, 0.25)
+	p.damping_min = 0.05
+	p.damping_max = 0.2
+	p.scale_amount_min = 0.7
+	p.scale_amount_max = 1.5
+	p.angle_min = -180.0
+	p.angle_max = 180.0
+	p.angular_velocity_min = -90.0
+	p.angular_velocity_max = 90.0
+	var c := Color(0.45, 0.85, 1.0, 0.75) if _is_future() else Color(0.62, 0.88, 0.42, 0.85)
+	var proto := _particle_mesh(0.045 if _is_future() else 0.055, c)
+	p.mesh = proto.mesh
+	p.material_override = proto.material_override
+	p.position = Vector3(0, 3.4, -11.0)
+	p.local_coords = false
+	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(p)
 
 func _fx_success(kind: String) -> void:
 	var c: Color = _kind_color(kind)
@@ -1550,8 +1624,11 @@ func _fx_success(kind: String) -> void:
 		_burst(Vector3(x * 0.6, 1.7, 2.35), Color(1.0, 0.92, 0.5), 16, 1.4, 0.022,
 			0.9, Vector3(0, 1.6, 0), 35.0, Vector3(0, 1, 0))
 	else:
-		_burst(Vector3(0, 1.35, 2.3), c, 24, 3.2, 0.028, 0.7)
-		_burst(Vector3(0, 1.35, 2.3), Color(1, 0.98, 0.9), 10, 2.2, 0.02, 0.55)
+		_burst(Vector3(0, 1.35, 2.3), c, 30, 3.4, 0.03, 0.75)
+		_burst(Vector3(0, 1.35, 2.3), Color(1, 0.98, 0.9), 12, 2.2, 0.02, 0.55)
+		if not _is_future():  # 田园命中扬起落叶
+			_burst(Vector3(0, 0.4, 2.35), Color(0.55, 0.85, 0.38), 12, 2.0, 0.045,
+				1.0, Vector3(0, -2.2, 0), 70.0, Vector3(0, 1, 0.3))
 
 func _fx_fail() -> void:
 	_burst(Vector3(0, 1.1, 2.3), Color(0.85, 0.3, 0.2), 26, 3.8, 0.03, 0.75)
