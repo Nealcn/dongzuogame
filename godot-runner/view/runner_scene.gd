@@ -13,6 +13,8 @@ var _profile_recorded := false
 var action_amp := 1.0
 var amp_from_camera := false
 var movers: Array = []
+var _mover_wrap := PackedFloat32Array()  # 与 movers 平行缓存，热路径免 get_meta 哈希查找
+var _mover_is_ob := PackedByteArray()
 var rng := RandomNumberGenerator.new()  # 场景随机种子（阶段5）：--seed=N 复现路边景物
 var obstacle_seed := 20261230  # 障碍序列种子（--seed 同步）：同种子同序列保证可过
 var obstacle_seq: Array = []  # ObstacleGenerator 生成 [{kind,gap_m}]
@@ -20,8 +22,9 @@ var obstacle_cycle_m := 0.0  # 序列总长，障碍循环回收距离
 var adaptive := AdaptiveQuality.new()  # 自适应画质监测
 var _adaptive_last_ms := 0
 var _batch_pending: Dictionary = {}  # material -> [{anchor,size,offset}]
-var _batches: Array = []  # [{mm, items}]
+var _batches: Array = []  # [{mm, anchors, bases, offsets}] 并行数组免热路径字典查找
 var obstacles: Array = []
+var star_spins: Array = []  # 金星旋转节点缓存（原每帧对 16 障碍 get_meta，缺失 meta 刷 ERROR）
 var avatar: Avatar
 var perception: PerceptionClient
 var cam: Camera3D
@@ -713,6 +716,17 @@ func _ready() -> void:
 				inst.position = off
 				inst.rotation_degrees.y = ry
 				_stylize(inst)
+				if name in ["grass", "flower", "mushroom"]:
+					# 小装饰不投阴影：阴影通道占 draw 33%/图元 40%（帧剖析），
+					# 草花蘑菇的影子在地面纹理上不可见
+					var stack: Array = [inst]
+					while not stack.is_empty():
+						var n: Node = stack.pop_back()
+						if n is MeshInstance3D:
+							(n as MeshInstance3D).cast_shadow = \
+								GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+						for ch in n.get_children():
+							stack.append(ch)
 				tr.add_child(inst)
 			match kind:
 				0:  # 阔叶树：原生高 7-9.4m，缩放至约 3.6-4.4m
@@ -1086,18 +1100,26 @@ func _finalize_batches() -> void:
 		mmi.material_override = material
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(mmi)
-		_batches.append({"mm": mm, "items": items})
+		var anchors: Array = []
+		var bases: Array = []
+		var offsets: Array = []
+		for it in items:
+			anchors.append(it["anchor"])
+			bases.append(it["basis"])
+			offsets.append(it["offset"])
+		_batches.append({"mm": mm, "anchors": anchors, "bases": bases, "offsets": offsets})
 	_batch_pending.clear()
 	_update_batches()
 
 func _update_batches() -> void:
 	for b in _batches:
 		var mm: MultiMesh = b["mm"]
-		var items: Array = b["items"]
-		for i in range(items.size()):
-			var it: Dictionary = items[i]
-			var a: Node3D = it["anchor"]
-			mm.set_instance_transform(i, Transform3D(it["basis"], a.position + it["offset"]))
+		var anchors: Array = b["anchors"]
+		var bases: Array = b["bases"]
+		var offsets: Array = b["offsets"]
+		for i in range(anchors.size()):
+			mm.set_instance_transform(i,
+				Transform3D(bases[i], (anchors[i] as Node3D).position + offsets[i]))
 
 func _house_detail(parent: Node3D, bname: String, brot: float) -> void:
 	# Kenney 房子（1.2k-1.7k 面）加细节：烟囱/窗框暖光窗/门/屋檐，与房子同缩放同朝向
@@ -1121,6 +1143,10 @@ func _house_detail(parent: Node3D, bname: String, brot: float) -> void:
 	box(d, Vector3(0.28, 0.62, 0.05), Vector3(0, 0.31, 0.52),
 		Color(0.45, 0.3, 0.2), 0.008)  # 门
 	ball(d, 0.035, Vector3(0.09, 0.31, 0.56), Color(0.95, 0.78, 0.3))  # 门把手
+	# 房子细节不单独投阴影（房体本身已投），省阴影通道 draw
+	for ch in d.get_children():
+		if ch is MeshInstance3D:
+			(ch as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 func _build_hills_clouds() -> void:
 	# 三层剪影山：远浅近深三排扁锥（压扁 z 做剪影感），颜色取色板蓝绿梯度
@@ -1242,7 +1268,7 @@ func _spawn_obstacle(kind: String, z: float) -> void:
 			st.position = Vector3(-1.05 if kind == "star_left" else 1.05, 2.35, 0)
 			st.name = "StarSpin"
 			ob.add_child(st)
-			ob.set_meta("star_spin", st)  # 缓存引用，热路径不再 get_node_or_null
+			star_spins.append(st)  # 缓存引用，热路径不再 get_meta/get_node_or_null
 			var core := ball(st, 0.42, Vector3.ZERO, Color(0.99, 0.8, 0.18), 0.02, Color(1.0, 0.75, 0.15))
 			core.scale = Vector3(1, 1, 0.4)
 			for j in range(5):

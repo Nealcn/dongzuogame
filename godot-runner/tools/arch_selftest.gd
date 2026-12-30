@@ -19,6 +19,8 @@ func _init() -> void:
 	_check("sm select->select reenter", sm.go("select"))
 	_check("sm select->countdown->play", sm.go("countdown") and sm.go("play"))
 	_check("sm play->lobby", sm.go("lobby"))
+	# 分屏玩家 _ready 直进倒计时（帧剖析发现曾被拒卡 lobby）
+	_check("sm lobby->countdown (split)", sm.go("countdown") and sm.go("play"))
 	var rm := StateMachine.rhythm()
 	_check("sm rhythm ready->play illegal", not rm.go("play"))
 	_check("sm rhythm flow", rm.go("countin") and rm.go("play") and rm.go("result") and rm.go("ready"))

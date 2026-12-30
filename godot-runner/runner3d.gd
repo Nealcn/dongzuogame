@@ -225,10 +225,8 @@ func _process(delta: float) -> void:
 				popup_t -= delta
 				hud_popup.position.y -= delta * 55
 				hud_popup.modulate.a = clamp(popup_t / 0.9, 0, 1)
-			for ob in obstacles:
-				var st2: Variant = ob.get_meta("star_spin", null)
-				if st2 != null and ob.visible:
-					(st2 as Node3D).rotation.z += delta * 2.2
+			for st2 in star_spins:
+				(st2 as Node3D).rotation.z += delta * 2.2
 			if action_name != "":
 				_update_avatar(delta)
 			elif MODEL_NATIVE[sel_idx]:
@@ -290,23 +288,35 @@ func _process(delta: float) -> void:
 			_use_item()
 	play_seconds += delta
 	var speed_now: float = session.advance_distance(delta)
+	if _mover_wrap.size() != movers.size():
+		# 平行缓存重建（道具加障碍/重置移除后尺寸变化触发，平时零成本）
+		_mover_wrap.resize(movers.size())
+		_mover_is_ob.resize(movers.size())
+		for i in range(movers.size()):
+			_mover_wrap[i] = float(movers[i].get_meta("wrap", 168.0))
+			_mover_is_ob[i] = 1 if movers[i].get_meta("is_obstacle", false) else 0
 	var to_remove: Array = []
-	for m in movers:
+	for i in range(movers.size()):
+		var m: Node3D = movers[i]
 		m.position.z += speed_now * delta
 		if m.position.z > 16.0:
 			if m.get_meta("extra", false):
-				to_remove.append(m)  # 道具加的障碍一次性，用完移除不循环
+				to_remove.append(i)  # 道具加的障碍一次性，用完移除不循环
 				continue
-			m.position.z -= m.get_meta("wrap", 168.0)
-			if m.get_meta("is_obstacle", false):  # meta 标记替代 obstacles.has 的 O(n) 扫描
+			m.position.z -= _mover_wrap[i]
+			if _mover_is_ob[i] == 1:
 				m.set_meta("done", false)
 				m.set_meta("triggered", false)
 				m.set_meta("cleared", false)
 	_update_batches()
-	for m in to_remove:
-		movers.erase(m)
-		obstacles.erase(m)
-		m.queue_free()
+	for i in range(to_remove.size() - 1, -1, -1):
+		var idx: int = to_remove[i]
+		var m2: Node3D = movers[idx]
+		movers.remove_at(idx)
+		_mover_wrap.remove_at(idx)
+		_mover_is_ob.remove_at(idx)
+		obstacles.erase(m2)
+		m2.queue_free()
 	# 障碍判定与自动演示
 	var next_ob: Node3D = null
 	for ob in obstacles:  # 先定最近障碍，标签只留它一个（v29）
@@ -377,11 +387,9 @@ func _process(delta: float) -> void:
 	var target_fov := (62.0 if split_view else 58.0) + (2.5 if combo >= 5 else 0.0)
 	cam.fov = lerpf(cam.fov, target_fov, clampf(delta * 3.0, 0.0, 1.0))
 	flash_rect.color.a = 0.32 * flash
-	# 金星旋转
-	for ob in obstacles:
-		var st: Variant = ob.get_meta("star_spin", null)
-		if st != null:
-			(st as Node3D).rotation.z += delta * 2.2
+	# 金星旋转（缓存节点列表，原每帧 16 次 get_meta 缺失刷 ERROR）
+	for st in star_spins:
+		(st as Node3D).rotation.z += delta * 2.2
 	dust.emitting = false  # v17 改落脚相位触发，见 _ground_avatar
 	if _prev_action == "mudpit" and action_name == "":
 		_fx_land()

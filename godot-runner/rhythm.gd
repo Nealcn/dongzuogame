@@ -1569,6 +1569,8 @@ func _update_play(delta: float) -> void:
 			if demo_fired.has(i) or notes[i]["judged"] != "":
 				rel += 1
 				continue
+			if float(notes[i]["time"]) > song_t + 0.18:
+				break  # 谱面按时间排序：首个未到期音符之后都不用扫（原每帧全表 225）
 			if rel == 11:
 				rel += 1
 				continue  # 故意 Miss

@@ -288,3 +288,21 @@
   不传画面流）；感知端/模拟器同步产出，客户端校验钳制。
 - Esc 返回首页 · R 清空计数 · Tab 单/双人期望；--demo-check 合成演示。
 - 待实机：真人骨骼稳定性、阈值条与触发一致性、UDP Windows 路径。
+
+## §30 帧时间剖析与瓶颈优化（2026-12-30）
+- 剖析工具 `tools/dev/perf_profile.gd`：逻辑微基准（手动步进 _process 中位数）+
+  场景普查 + 渲染计数/拆解。软件渲染帧时无参考，渲染只看 draw/图元。
+  用法：`godot --headless --path . --script tools/dev/perf_profile.gd -- --mode=runner|runner2p|rhythm|rhythm-leader`，
+  渲染计数加 xvfb + `--render`。
+- 基线（优化前）：逻辑中位 跑酷单人 0.471ms / 双人 1.039ms / 律动第一视角
+  0.518ms / 领舞 0.451ms；渲染跑酷 849 draws / 281651 prims，阴影通道占
+  33% draws / 40% prims（最大头），粒子/HUD/Avatar 均小。
+- 剖析发现真 bug：状态机缺 lobby->countdown，分屏玩家 _ready 直进倒计时被拒
+  卡 lobby（录制/fxshot 同理）；已补转换 + 架构自检回归项（40 项）。
+- 优化：金星旋转改缓存节点列表（原每帧 16 障碍 get_meta 缺失 meta 刷 ERROR，
+  双人 28 条/帧）；合批并行数组免字典查找（77->54us）；movers wrap/is_obstacle
+  平行缓存免 get_meta；小装饰（草/花/蘑菇）与房子细节关阴影投射
+  （casters 381->237）；律动 demo 扫描早退（原每帧全表 225）。
+- 优化后：逻辑 跑酷 0.218ms（-54%）/ 双人 0.566ms（-46%）/ 律动 0.235ms /
+  领舞 0.150ms；渲染跑酷 763 draws（-10%）/ 258475 prims（-8%）。
+  逻辑远低于 16.67ms 预算，N100 瓶颈在渲染（阴影/MSAA/glow），靠自适应画质档兜底，实机帧率仍待验证。

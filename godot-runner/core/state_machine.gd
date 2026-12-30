@@ -38,7 +38,8 @@ static func runner() -> StateMachine:
 	# LOBBY SELECT COUNTDOWN PLAY RESULT TUTORIAL TWO_PLAYER
 	return StateMachine.new(
 		["lobby", "select", "countdown", "play", "result", "tutorial", "two_player"],
-		{0: [1, 5, 6], 1: [0, 2, 6], 2: [3, 0], 3: [4, 0, 2], 4: [2, 0, 1],
+		# lobby->countdown：分屏玩家 _ready 直进倒计时、录制/fxshot 同理（剖析发现曾被拒卡 lobby）
+		{0: [1, 2, 5, 6], 1: [0, 2, 6], 2: [3, 0], 3: [4, 0, 2], 4: [2, 0, 1],
 		 5: [0, 1, 2], 6: [0, 4, 2]})
 
 # 律动状态集
