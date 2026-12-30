@@ -1,0 +1,9 @@
+Casual Female / Casual Male models from Quaternius "Ultimate Animated Character Pack", CC0 1.0.
+Pack page: https://quaternius.com/ (Ultimate Animated Character Pack; pack presented as CC0,
+checked 2026-12-29. Note: Quaternius newer general license page differs;
+this pack is listed CC0 on the pack page and third-party catalogues.)
+Files obtained via a public GitHub mirror of the pack's glTF files because the
+official download was not directly accessible at the time. Material base colors in
+the mirror files are darkened; the game corrects them at load (material_palette in
+runner3d.gd) to sport colors. Geometry/rig/animations unchanged.
+CC0: https://creativecommons.org/publicdomain/zero/1.0/

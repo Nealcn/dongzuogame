@@ -1,0 +1,1897 @@
+extends Node3D
+## 音乐律动跟练（v27 手部四方位）：2 首曲目 x 3 难度整首歌（v26），无拍手/扭腰，
+## 第一视角无中央提示；手部左上/左下/右上/右下四方位目标圈，球音符飞入圈触碰判定，
+## 脚下四方块踏步保留。默认第一视角霓虹隧道，V 键切领舞儿童模式。
+## 复用三层架构：感知事件（PerceptionClient 信号）/ Avatar 领舞 / 本游戏层。
+## 规则见 RULES-rhythm.md。键盘模拟与摄像头事件走同一 _do_action 入口。
+
+const TOON := preload("res://assets/shaders/toon.gdshader")
+const OUTLINE := preload("res://assets/shaders/outline.gdshader")
+const ENERGY_WALL := preload("res://assets/shaders/energy_wall.gdshader")
+
+const ACTIONS := {
+	"step_1": {"label": "踏左外！", "glyph": "1", "key": "A", "event": "STEP_1",
+		"color": Color(0.15, 0.85, 1.0)},
+	"step_2": {"label": "踏左内！", "glyph": "2", "key": "S", "event": "STEP_2",
+		"color": Color(0.35, 0.70, 1.0)},
+	"step_3": {"label": "踏右内！", "glyph": "3", "key": "D", "event": "STEP_3",
+		"color": Color(1.0, 0.45, 0.80)},
+	"step_4": {"label": "踏右外！", "glyph": "4", "key": "F", "event": "STEP_4",
+		"color": Color(1.0, 0.30, 0.75)},
+	"hand_lu": {"label": "左上！", "glyph": "左上", "key": "Q", "event": "HAND_LEFT_UP",
+		"color": Color(0.15, 0.90, 1.0)},
+	"hand_ld": {"label": "左下！", "glyph": "左下", "key": "Z", "event": "HAND_LEFT_DOWN",
+		"color": Color(0.10, 0.55, 0.95)},
+	"hand_ru": {"label": "右上！", "glyph": "右上", "key": "E", "event": "HAND_RIGHT_UP",
+		"color": Color(1.0, 0.40, 0.82)},
+	"hand_rd": {"label": "右下！", "glyph": "右下", "key": "C", "event": "HAND_RIGHT_DOWN",
+		"color": Color(0.92, 0.22, 0.68)},
+}
+const EVENT_TO_ACTION := {"STEP_1": "step_1", "STEP_2": "step_2",
+	"STEP_3": "step_3", "STEP_4": "step_4",
+	"STEP_LEFT": "step_1", "STEP_RIGHT": "step_4",
+	"HAND_LEFT_UP": "hand_lu", "HAND_LEFT_DOWN": "hand_ld",
+	"HAND_RIGHT_UP": "hand_ru", "HAND_RIGHT_DOWN": "hand_rd",
+	"RAISE_LEFT": "hand_lu", "RAISE_RIGHT": "hand_ru"}  # 举手兼容上方位；CLAP/TWIST 不路由
+const HAND_ACTIONS := ["hand_lu", "hand_ld", "hand_ru", "hand_rd"]
+# 四方位目标圈位置（画面四角，左青右粉、上亮下深）；球音符飞入圈心时触碰
+const HAND_POS := {"hand_lu": Vector3(-2.55, 3.08, 1.55),
+	"hand_ld": Vector3(-2.55, 1.70, 1.55),
+	"hand_ru": Vector3(2.55, 3.08, 1.55),
+	"hand_rd": Vector3(2.55, 1.70, 1.55)}
+const PAD_X := {"step_1": -2.43, "step_2": -0.81, "step_3": 0.81, "step_4": 2.43}
+# 整首歌曲目（与 tools/make_rhythm_bgm.py SONGS 保持一致，改一处改两处）
+# 段落: [名称, BPM, 小节数, 类型]；实际 BPM = 难度基准 x 段落BPM / 峰值BPM
+const SONGS := [
+	{"id": "neon", "title": "霓虹热身", "style": "电子律动", "peak": 116,
+		"sections": [["前奏", 96, 4, "intro"], ["主歌", 104, 12, "verse"],
+			["副歌", 112, 12, "chorus"], ["间奏", 100, 4, "interlude"],
+			["主歌", 108, 12, "verse"], ["副歌", 116, 12, "chorus"],
+			["尾声", 96, 4, "outro"]]},
+	{"id": "star", "title": "星空漫步", "style": "轻柔律动", "peak": 104,
+		"sections": [["前奏", 84, 4, "intro"], ["主歌", 92, 12, "verse"],
+			["副歌", 100, 12, "chorus"], ["间奏", 88, 4, "interlude"],
+			["主歌", 96, 12, "verse"], ["副歌", 104, 12, "chorus"],
+			["尾声", 84, 4, "outro"]]},
+]
+const DIFFICULTIES := [
+	{"id": "easy", "label": "简单", "bpm": 90, "desc": "稀疏谱面 · 踏方块和上方位伸手"},
+	{"id": "normal", "label": "普通", "bpm": 105, "desc": "全动作 · 每拍一个"},
+	{"id": "hard", "label": "困难", "bpm": 120, "desc": "密集组合 · 副歌半拍加音"},
+]
+const PERFECT_WIN := 0.12
+const GOOD_WIN := 0.28
+const SFX := {"success": "res://assets/audio/success.ogg",
+	"coin": "res://assets/audio/coin.ogg", "combo": "res://assets/audio/combo.ogg",
+	"milestone": "res://assets/audio/milestone.ogg", "star": "res://assets/audio/star.ogg",
+	"jump": "res://assets/audio/jump.ogg", "punch": "res://assets/audio/punch.ogg"}
+
+var state := "ready"  # ready/countin/play/result
+var state_t := 0.0
+var demo := false
+var song_idx := 0
+var diff_idx := 1  # 默认普通
+var sections: Array = []  # 运行时段落 {name,kind,bpm,beats,spb,start}
+var beat_times: Array = []  # 每拍起始时刻（拍点脉冲用，与音符解耦）
+var notes: Array = []  # {action,time,bpm,section,judged}
+var fp_pools := {}  # action -> Array[Node3D] 音符节点池（整首歌音符多，不逐个建节点）
+var lane_pool: Array = []
+var demo_stage := 0
+var demo_seek := -1.0
+var demo_played := 0
+var song_t := 0.0
+var song_dur := 0.0
+var countin_beats := 4
+var countin_t := 0.0
+var last_count := -1
+var last_beat := -1
+var last_section := -1
+var score := 0
+var combo := 0
+var max_combo := 0
+var n_perfect := 0
+var n_good := 0
+var n_miss := 0
+var best_all := {}  # {song_id: {diff_id: {score, stars}}}
+var paused_game := false
+var t := 0.0
+
+var view_mode := "fp"  # fp 第一视角未来科幻（默认）/ leader 领舞儿童模式
+var leader_root: Node3D
+var fp_root: Node3D
+var env_ref: Environment
+var sky_mat: ProceduralSkyMaterial
+var sun_ref: DirectionalLight3D
+var fp_rings: Array = []
+var fp_dashes: Array = []
+var fp_pad_mats := {}
+var fp_pad_flash := {}
+var arrow_l: Polygon2D
+var arrow_r: Polygon2D
+var arrow_l_label: Label
+var arrow_r_label: Label
+var arrow_flash := {"left": 0.0, "right": 0.0}
+var preview_panel: PanelContainer
+var preview_title: Label
+var preview_sub: Label
+var skel_lines: Array = []
+var skel_joints: Array = []
+var fp_hand_mats := {}
+var fp_hand_flash := {}
+var fp_hand_rings := {}  # action -> Node3D 四方位目标圈
+var avatar: Avatar
+var cam: Camera3D
+var arch: MeshInstance3D
+var arch_mat: StandardMaterial3D
+var backdrop_mats: Array = []
+var edge_light_mats: Array = []
+var floaters: Array = []
+var burst: CPUParticles3D
+const LEADER_X := -0.78
+const LEADER_Y := 0.34  # 舞台台面高 0.18 + KayKit 脚底偏移 0.16
+var leader_action := ""
+var leader_t := 0.0
+var leader_dur := 0.55
+var leader_note_idx := -1
+
+var bgm_player: AudioStreamPlayer
+var sfx_pool: Array = []
+var sfx_idx := 0
+var music_volume := 80
+var sfx_volume := 90
+
+var ui_layer: CanvasLayer
+var hud_score: Label
+var hud_combo: Label
+var hud_bpm: Label
+var prompt_panel: PanelContainer
+var prompt_label: Label
+var prompt_key: Label
+var popup_label: Label
+var popup_t := 0.0
+var count_label: Label
+var panel: PanelContainer
+var panel_title: Label
+var panel_body: Label
+var panel_hint: Label
+var lane: PanelContainer
+var ring: PanelContainer
+var ring_label: Label
+var pause_label: Label
+var mode_label: Label
+var flash_rect: ColorRect
+var _font: Font = null
+var shot_path := ""
+var shot_frame := 210
+var shot_frames := 0
+var demo_fired := {}
+
+func _ui_font() -> Font:
+	if _font != null:
+		return _font
+	var f: FontFile = load("res://assets/fonts/NotoSansSC-Bold-subset.ttf")
+	if f != null:
+		var sys := SystemFont.new()
+		sys.font_names = PackedStringArray(["Noto Sans CJK SC", "Noto Sans SC",
+			"Microsoft YaHei", "PingFang SC", "sans-serif"])
+		sys.font_weight = 700
+		f.fallbacks = [sys]
+		_font = f
+	else:
+		var sys2 := SystemFont.new()
+		sys2.font_names = PackedStringArray(["Noto Sans CJK SC", "Microsoft YaHei", "sans-serif"])
+		sys2.font_weight = 700
+		_font = sys2
+	return _font
+
+func _mat(c: Color, outline := 0.0, emission := Color(0, 0, 0)) -> ShaderMaterial:
+	var m := ShaderMaterial.new()
+	m.shader = TOON
+	m.set_shader_parameter("albedo_color", c)
+	m.set_shader_parameter("shadow_tint", Color(0.58, 0.64, 0.98))
+	if emission != Color(0, 0, 0):
+		m.set_shader_parameter("emission_color", emission)
+		m.set_shader_parameter("emission_energy", 1.4)
+	if outline > 0.0:
+		var om := ShaderMaterial.new()
+		om.shader = OUTLINE
+		om.set_shader_parameter("outline_width", outline)
+		m.next_pass = om
+	return m
+
+func _box(parent: Node3D, size: Vector3, pos: Vector3, c: Color, outline := 0.0) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var b := BoxMesh.new()
+	b.size = size
+	mi.mesh = b
+	mi.material_override = _mat(c, outline)
+	mi.position = pos
+	parent.add_child(mi)
+	return mi
+
+func _ball(parent: Node3D, r: float, pos: Vector3, c: Color, emission := Color(0, 0, 0)) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var s := SphereMesh.new()
+	s.radius = r
+	s.height = r * 2
+	s.radial_segments = 16
+	s.rings = 8
+	mi.mesh = s
+	mi.material_override = _mat(c, 0.0, emission)
+	mi.position = pos
+	parent.add_child(mi)
+	return mi
+
+func _cyl(parent: Node3D, r_top: float, r_bot: float, h: float, pos: Vector3, c: Color) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var s := CylinderMesh.new()
+	s.top_radius = r_top
+	s.bottom_radius = r_bot
+	s.height = h
+	s.radial_segments = 36
+	mi.mesh = s
+	mi.material_override = _mat(c)
+	mi.position = pos
+	parent.add_child(mi)
+	return mi
+
+func _ready() -> void:
+	for arg in OS.get_cmdline_user_args():
+		if arg in ["--record-v22", "--record-v23", "--record-v24", "--record-v25",
+				"--record-v26", "--record-v27", "--demo-rhythm"]:
+			demo = true
+		elif arg == "--leader":
+			view_mode = "leader"
+		elif arg == "--fp":
+			view_mode = "fp"
+		elif arg.begins_with("--song="):
+			song_idx = clampi(int(arg.trim_prefix("--song=")), 0, SONGS.size() - 1)
+		elif arg.begins_with("--diff="):
+			diff_idx = clampi(int(arg.trim_prefix("--diff=")), 0, DIFFICULTIES.size() - 1)
+		elif arg.begins_with("--shot="):
+			shot_path = arg.trim_prefix("--shot=")
+		elif arg.begins_with("--shot-frame="):
+			shot_frame = int(arg.trim_prefix("--shot-frame="))
+	if demo:
+		# 录制软件渲染降内部分辨率（实机游玩不走 demo，不受影响）
+		RenderingServer.viewport_set_scaling_3d_scale(
+			get_viewport().get_viewport_rid(), 0.8)
+	_load_settings_volumes()
+	_load_best()
+	_build_scene()
+	_build_leader()
+	_build_ui()
+	_init_audio()
+	_ensure_pools()
+	_build_chart()
+	_apply_view_mode()
+	# 感知事件路由（预留）：摄像头事件与键盘走同一入口；Web 无 UDP 不绑
+	if not OS.has_feature("web"):
+		var pc := PerceptionClient.new()
+		add_child(pc)
+		pc.action_event.connect(_on_perception_event)
+	_enter_state("ready")
+
+func _load_settings_volumes() -> void:
+	if FileAccess.file_exists("user://settings.json"):
+		var d = JSON.parse_string(FileAccess.get_file_as_string("user://settings.json"))
+		if d is Dictionary:
+			music_volume = int(d.get("music_volume", 80))
+			sfx_volume = int(d.get("sfx_volume", 90))
+
+func _load_best() -> void:
+	if FileAccess.file_exists("user://rhythm_best.json"):
+		var d = JSON.parse_string(FileAccess.get_file_as_string("user://rhythm_best.json"))
+		if d is Dictionary:
+			if d.has("score"):  # 旧版扁平格式迁移为霓虹热身/普通
+				best_all = {"neon": {"normal": d}}
+			else:
+				best_all = d
+
+func _best_for(si: int, di: int) -> Dictionary:
+	var by_diff: Dictionary = best_all.get(SONGS[si]["id"], {})
+	return by_diff.get(DIFFICULTIES[di]["id"], {"score": 0, "stars": 0})
+
+func _save_best(stars: int) -> void:
+	var sid: String = SONGS[song_idx]["id"]
+	var did: String = DIFFICULTIES[diff_idx]["id"]
+	if score > int(_best_for(song_idx, diff_idx).get("score", 0)):
+		if not best_all.has(sid):
+			best_all[sid] = {}
+		best_all[sid][did] = {"score": score, "stars": stars}
+	var f := FileAccess.open("user://rhythm_best.json", FileAccess.WRITE)
+	if f:
+		f.store_string(JSON.stringify(best_all))
+
+func _build_scene() -> void:
+	leader_root = Node3D.new()
+	add_child(leader_root)
+	fp_root = Node3D.new()
+	add_child(fp_root)
+	var we := WorldEnvironment.new()
+	var env := Environment.new()
+	env.background_mode = Environment.BG_SKY
+	var sky := Sky.new()
+	var sm := ProceduralSkyMaterial.new()
+	sky_mat = sm
+	sm.sky_top_color = Color(0.30, 0.52, 0.88)
+	sm.sky_horizon_color = Color(0.98, 0.82, 0.72)
+	sm.ground_bottom_color = Color(0.35, 0.42, 0.55)
+	sm.ground_horizon_color = Color(0.98, 0.82, 0.72)
+	sky.sky_material = sm
+	env.sky = sky
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.70, 0.72, 1.0)
+	env.ambient_light_energy = 0.22
+	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+	env.adjustment_enabled = true
+	env.adjustment_brightness = 0.95
+	env.adjustment_saturation = 1.05
+	env.glow_enabled = true
+	env.glow_intensity = 0.3
+	env.glow_hdr_threshold = 0.95
+	we.environment = env
+	env_ref = env
+	add_child(we)
+	var sun := DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-50, -28, 0)
+	sun.light_energy = 0.95
+	sun.light_color = Color(1.0, 0.96, 0.89)
+	sun.shadow_enabled = true
+	sun.shadow_opacity = 0.7
+	sun_ref = sun
+	add_child(sun)
+	cam = Camera3D.new()
+	cam.position = Vector3(-0.25, 1.62, 4.7)
+	cam.rotation_degrees = Vector3(-7, 0, 0)
+	cam.fov = 55
+	cam.near = 0.2
+	cam.far = 120.0
+	add_child(cam)
+	# 地面 + 舞台
+	_box(leader_root, Vector3(40, 0.1, 30), Vector3(0, -0.06, -4), Color(0.28, 0.54, 0.36))
+	_cyl(leader_root, 1.38, 1.52, 0.18, Vector3(LEADER_X, 0.09, 0), Color(0.98, 0.72, 0.55))
+	_cyl(leader_root, 1.12, 1.12, 0.05, Vector3(LEADER_X, 0.20, 0), Color(0.92, 0.62, 0.42))
+	# 舞台边灯（每拍变色）
+	for i in range(12):
+		var a := TAU * float(i) / 12.0
+		var p := Vector3(LEADER_X + cos(a) * 1.45, 0.16, sin(a) * 1.45)
+		var b := _ball(leader_root, 0.07, p, Color(1, 0.8, 0.3), Color(1, 0.7, 0.2))
+		edge_light_mats.append(b.material_override)
+	# 背景律动背板（每拍轮换色相，材质独立不共享）
+	var hues := [0.0, 0.09, 0.36, 0.55, 0.75, 0.9]
+	for i in range(6):
+		var c := Color.from_hsv(hues[i], 0.72, 0.92)
+		var mi := _box(leader_root, Vector3(0.95, 3.6 - abs(i - 2.5) * 0.35, 0.18),
+			Vector3(-3.4 + i * 1.12, 1.7, -2.6), c, 0.015)
+		backdrop_mats.append(mi.material_override)
+	# 领舞身后节拍环（每拍脉冲扩散）
+	arch = MeshInstance3D.new()
+	var tor := TorusMesh.new()
+	tor.inner_radius = 1.55
+	tor.outer_radius = 1.68
+	tor.rings = 48
+	tor.ring_segments = 10
+	arch.mesh = tor
+	arch_mat = StandardMaterial3D.new()
+	arch_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	arch_mat.albedo_color = Color(1.0, 0.75, 0.35, 0.9)
+	arch_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	arch.material_override = arch_mat
+	arch.position = Vector3(LEADER_X, 1.45, -1.15)
+	arch.rotation_degrees.x = 90.0  # Torus 默认环面水平，旋转后正对镜头
+	arch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	leader_root.add_child(arch)
+	# 两侧音箱
+	for sx in [-3.15, 1.55]:
+		_box(leader_root, Vector3(0.62, 1.15, 0.5), Vector3(sx, 0.58, -1.4), Color(0.22, 0.24, 0.34), 0.015)
+		_cyl(leader_root, 0.20, 0.20, 0.06, Vector3(sx, 0.82, -1.13), Color(0.95, 0.55, 0.35)).rotation_degrees.x = 90
+		_cyl(leader_root, 0.12, 0.12, 0.06, Vector3(sx, 0.36, -1.13), Color(0.45, 0.75, 0.95)).rotation_degrees.x = 90
+	# 漂浮星星/气球（律动上下浮）
+	var float_colors := [Color(1, 0.8, 0.25), Color(1, 0.5, 0.7), Color(0.4, 0.85, 0.95),
+		Color(0.6, 0.95, 0.55), Color(0.85, 0.65, 1.0)]
+	for i in range(10):
+		var p := Vector3(-3.6 + i * 0.78, 3.1 + (i % 3) * 0.35, -1.9 - (i % 2) * 0.5)
+		var b := _ball(leader_root, 0.13, p, float_colors[i % float_colors.size()],
+			float_colors[i % float_colors.size()] * 0.7)
+		floaters.append({"node": b, "base_y": p.y, "phase": float(i) * 0.7})
+	# 命中粒子
+	burst = CPUParticles3D.new()
+	burst.amount = 26
+	burst.lifetime = 0.7
+	burst.one_shot = true
+	burst.explosiveness = 0.9
+	burst.direction = Vector3(0, 1, 0)
+	burst.spread = 55.0
+	burst.initial_velocity_min = 1.6
+	burst.initial_velocity_max = 3.0
+	burst.gravity = Vector3(0, -4.5, 0)
+	burst.scale_amount_min = 0.035
+	burst.scale_amount_max = 0.07
+	burst.color = Color(1.0, 0.85, 0.3)
+	burst.position = Vector3(LEADER_X, 1.5, 0.4)
+	burst.emitting = false
+	add_child(burst)  # 粒子两模式共用，位置随模式切换
+	# 人物补光
+	var fill := OmniLight3D.new()
+	fill.position = Vector3(LEADER_X - 0.6, 2.2, 3.2)
+	fill.light_energy = 0.35
+	fill.light_color = Color(1.0, 0.94, 0.86)
+	fill.omni_range = 6.0
+	fill.shadow_enabled = false
+	add_child(fill)
+	_build_fp_scene()
+
+
+func _glow(c: Color) -> ShaderMaterial:
+	# albedo 压暗 + emission 原色，避免自发光叠加过曝成白色
+	return _mat(c * 0.55, 0.0, c)
+
+func _energy_plane(parent: Node3D, w: float, h: float, pos: Vector3,
+		ry := 0.0) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(w, h)
+	pm.orientation = PlaneMesh.FACE_Z
+	mi.mesh = pm
+	var m := ShaderMaterial.new()
+	m.shader = ENERGY_WALL
+	mi.material_override = m
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.position = pos
+	mi.rotation_degrees.y = ry
+	parent.add_child(mi)
+	return mi
+
+func _label3d(parent: Node3D, text: String, pos: Vector3, size := 128,
+		color := Color.WHITE) -> Label3D:
+	var l := Label3D.new()
+	l.text = text
+	l.font = _ui_font()
+	l.font_size = size
+	l.pixel_size = 0.0042
+	l.modulate = color
+	l.outline_size = 14
+	l.outline_modulate = Color(0.04, 0.08, 0.22, 0.95)
+	l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	l.no_depth_test = false
+	l.position = pos
+	parent.add_child(l)
+	return l
+
+func _build_fp_scene() -> void:
+	# 第一视角大气霓虹隧道（v25）：纯黑底 + 大而疏的同心霓虹圆环（辉光晕）
+	# + 两侧像素城市光点 + 底部四个大方块判定区（脚印滑入对应方块时踏下）
+	# + 左青右粉四车道光带。左下真实动作预留区在 UI 层（见 _build_ui）。
+	var cyan := Color(0.10, 0.85, 1.0)
+	var pink := Color(1.0, 0.25, 0.72)
+	var ground := _box(fp_root, Vector3(120, 0.1, 190), Vector3(0, -0.12, -70), Color.BLACK)
+	ground.material_override = _unshaded(Color(0.0, 0.0, 0.02))
+	var track := _box(fp_root, Vector3(7.6, 0.09, 190), Vector3(0, -0.02, -70), Color.BLACK)
+	track.material_override = _unshaded(Color(0.015, 0.015, 0.04))
+	# 四车道光带：左青右粉，越靠外越亮，透视汇聚到隧道中心
+	for spec in [[-3.24, cyan, 0.11], [-1.62, Color(0.20, 0.55, 0.95), 0.07],
+			[0.0, Color(0.45, 0.28, 0.85), 0.06], [1.62, Color(0.85, 0.35, 0.80), 0.07],
+			[3.24, pink, 0.11]]:
+		var strip := _box(fp_root, Vector3(spec[2], 0.06, 190),
+			Vector3(spec[0], 0.03, -70), spec[1])
+		strip.material_override = _glow(spec[1])
+		strip.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# 底部四个大方块判定区：深色大方块 + 粗霓虹边框 + 内框 + 大数字
+	var pad_actions := ["step_1", "step_2", "step_3", "step_4"]
+	for i in range(4):
+		var px: float = PAD_X[pad_actions[i]]
+		var edge_c: Color = _fp_color(pad_actions[i])
+		var pad := _box(fp_root, Vector3(1.50, 0.12, 1.50), Vector3(px, 0.04, 2.05),
+			Color(0.05, 0.05, 0.09))
+		pad.material_override = _glow(Color(0.05, 0.05, 0.09))
+		pad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		fp_pad_mats[pad_actions[i]] = pad.material_override
+		fp_pad_flash[pad_actions[i]] = 0.0
+		# 粗边框四边
+		for spec in [[Vector3(px, 0.11, 2.78), Vector3(1.56, 0.06, 0.10)],
+				[Vector3(px, 0.11, 1.32), Vector3(1.56, 0.06, 0.10)],
+				[Vector3(px - 0.75, 0.11, 2.05), Vector3(0.10, 0.06, 1.50)],
+				[Vector3(px + 0.75, 0.11, 2.05), Vector3(0.10, 0.06, 1.50)]]:
+			var fr := _box(fp_root, spec[1], spec[0], edge_c)
+			fr.material_override = _glow(edge_c)
+			fr.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		# 内框（脚印落点参照）
+		for spec in [[Vector3(px, 0.105, 2.48), Vector3(0.92, 0.04, 0.05)],
+				[Vector3(px, 0.105, 1.62), Vector3(0.92, 0.04, 0.05)],
+				[Vector3(px - 0.46, 0.105, 2.05), Vector3(0.05, 0.04, 0.90)],
+				[Vector3(px + 0.46, 0.105, 2.05), Vector3(0.05, 0.04, 0.90)]]:
+			var inner := _box(fp_root, spec[1], spec[0], edge_c)
+			inner.material_override = _glow(edge_c * 0.55)
+			inner.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_label3d(fp_root, str(i + 1), Vector3(px, 0.38, 3.02), 92, edge_c)
+	# 四方位手部目标圈（v27）：画面四角常驻双环+辉光晕+方位字+对角刻度，
+	# 左青右粉、上亮下深；球音符飞入圈心时伸手触碰。无中央提示/判定圈。
+	for action in HAND_ACTIONS:
+		var hc := _fp_color(action)
+		var ring_root := Node3D.new()
+		ring_root.position = HAND_POS[action]
+		ring_root.scale = Vector3.ONE * 0.80
+		fp_root.add_child(ring_root)
+		fp_hand_rings[action] = ring_root
+		fp_hand_flash[action] = 0.0
+		# 外辉光晕（半透明大环）
+		var halo := MeshInstance3D.new()
+		var ht2 := TorusMesh.new()
+		ht2.inner_radius = 0.72
+		ht2.outer_radius = 0.88
+		ht2.rings = 56
+		ht2.ring_segments = 8
+		halo.mesh = ht2
+		var hm2 := StandardMaterial3D.new()
+		hm2.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		hm2.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		hm2.albedo_color = Color(hc.r, hc.g, hc.b, 0.15)
+		halo.material_override = hm2
+		halo.rotation_degrees.x = 90.0
+		halo.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		ring_root.add_child(halo)
+		# 外环（粗，身份色）+ 内环（细，白芯色，命中闪光材质）
+		for spec in [[0.60, 0.69, hc], [0.46, 0.515, Color.WHITE]]:
+			var rm := MeshInstance3D.new()
+			var tor := TorusMesh.new()
+			tor.inner_radius = spec[0]
+			tor.outer_radius = spec[1]
+			tor.rings = 56
+			tor.ring_segments = 10
+			rm.mesh = tor
+			rm.material_override = _glow(spec[2])
+			rm.rotation_degrees.x = 90.0
+			rm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			ring_root.add_child(rm)
+			if spec[2] == Color.WHITE:
+				fp_hand_mats[action] = rm.material_override
+		# 圈心小点（球心对齐参照）
+		var dot := _ball(ring_root, 0.055, Vector3(0, 0, 0.02), hc)
+		dot.material_override = _glow(hc)
+		dot.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		# 对角刻度（科技感瞄准框）
+		for ang in [45.0, 135.0, 225.0, 315.0]:
+			var tick := _box(ring_root, Vector3(0.07, 0.24, 0.05),
+				Vector3(cos(deg_to_rad(ang)) * 0.80, sin(deg_to_rad(ang)) * 0.80, 0), hc)
+			tick.material_override = _glow(hc)
+			tick.rotation_degrees.z = ang - 90.0
+			tick.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		# 方位字（圈外侧：上方位字在圈上方，下方位字在圈下方）
+		var ly := 1.02 if action in ["hand_lu", "hand_ru"] else -1.02
+		_label3d(ring_root, ACTIONS[action]["glyph"], Vector3(0, ly, 0.1), 120, hc)
+	# 大气圆环隧道：圆环更大（半径约 6.1m）、更疏（20 道，间距 6m）、管更粗，
+	# 每道外加一圈半透明辉光晕；青->蓝->紫->品红渐变，呼吸缩放见 _process
+	var ring_palette := [Color(0.10, 0.85, 1.0), Color(0.20, 0.45, 1.0),
+		Color(0.55, 0.25, 1.0), Color(0.90, 0.20, 0.95), Color(1.0, 0.25, 0.72),
+		Color(0.65, 0.30, 1.0)]
+	for i in range(16):
+		var rc: Color = ring_palette[i % ring_palette.size()]
+		var mi := MeshInstance3D.new()
+		var tor2 := TorusMesh.new()
+		tor2.inner_radius = 5.98
+		tor2.outer_radius = 6.22
+		tor2.rings = 72
+		tor2.ring_segments = 10
+		mi.mesh = tor2
+		mi.material_override = _glow(rc)
+		mi.position = Vector3(0, 2.55, 6.0 - i * 8.0)
+		mi.rotation_degrees.x = 90.0
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		fp_root.add_child(mi)
+		fp_rings.append(mi)
+		var halo := MeshInstance3D.new()
+		var ht := TorusMesh.new()
+		ht.inner_radius = 6.30
+		ht.outer_radius = 6.72
+		ht.rings = 72
+		ht.ring_segments = 8
+		halo.mesh = ht
+		var hm := StandardMaterial3D.new()
+		hm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		hm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		hm.albedo_color = Color(rc.r, rc.g, rc.b, 0.16)
+		halo.material_override = hm
+		halo.position = mi.position
+		halo.rotation_degrees.x = 90.0
+		halo.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		fp_root.add_child(halo)
+		fp_rings.append(halo)
+	# 隧道深处中心辉光（纵深汇聚点）
+	var core := _ball(fp_root, 1.15, Vector3(0, 2.55, -104), Color(0.65, 0.35, 1.0))
+	core.material_override = _glow(Color(0.65, 0.35, 1.0))
+	core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# 两侧像素城市光点：更远更散（MultiMesh 合批 + 实例色）
+	var dot_xforms: Array = []
+	var dot_colors: Array = []
+	var dot_palette := [cyan, pink, Color(0.60, 0.35, 1.0), Color(0.85, 0.92, 1.0),
+		Color(0.25, 0.55, 1.0)]
+	for side in [-1.0, 1.0]:
+		for col in range(26):
+			var cx: float = side * (8.6 + fmod(col * 2.13, 5.5))
+			var cz: float = -4.0 - col * 4.2 - fmod(col * 2.3, 2.5)
+			var col_h: int = 6 + int(fmod(col * 7.0 + (3.0 if side > 0 else 0.0), 16.0))
+			for row in range(col_h):
+				if fmod(col * 3.1 + row * 1.7, 4.0) < 1.1:
+					continue
+				dot_xforms.append(Transform3D(Basis.IDENTITY,
+					Vector3(cx + fmod(row * 0.43, 0.35) - 0.17, 0.4 + row * 0.52, cz)))
+				var dc: Color = dot_palette[int(fmod(col + row * 2.0, 5.0))]
+				dot_colors.append(dc * (0.55 + fmod(row * 0.29, 0.45)))
+	var dot_mm := MultiMesh.new()
+	dot_mm.transform_format = MultiMesh.TRANSFORM_3D
+	dot_mm.use_colors = true
+	var dot_mesh := BoxMesh.new()
+	dot_mesh.size = Vector3(0.28, 0.28, 0.28)
+	dot_mm.mesh = dot_mesh
+	dot_mm.instance_count = dot_xforms.size()
+	for i in range(dot_xforms.size()):
+		dot_mm.set_instance_transform(i, dot_xforms[i])
+		dot_mm.set_instance_color(i, dot_colors[i])
+	var dot_mmi := MultiMeshInstance3D.new()
+	dot_mmi.multimesh = dot_mm
+	var dot_mat := StandardMaterial3D.new()
+	dot_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	dot_mat.vertex_color_use_as_albedo = true
+	dot_mmi.material_override = dot_mat
+	dot_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	fp_root.add_child(dot_mmi)
+	# 车道两侧漂浮像素菱形（更大更远）
+	for i in range(16):
+		var side2: float = -1.0 if i % 2 == 0 else 1.0
+		var dia := _box(fp_root, Vector3(0.30, 0.30, 0.08),
+			Vector3(side2 * (4.6 + fmod(i * 1.03, 1.6)), 0.8 + fmod(i * 1.37, 3.4),
+				-4.0 - i * 6.0), cyan if side2 < 0 else pink)
+		dia.material_override = _glow(cyan if side2 < 0 else pink)
+		dia.rotation_degrees.z = 45.0
+		dia.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+func _unshaded(c: Color) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.albedo_color = c
+	return m
+
+func _fp_color(action: String) -> Color:
+	# 第一视角颜色语义：左青右粉、上亮下深（踏步/手部同侧同色，空间对应不用换算）
+	match action:
+		"step_1", "hand_lu":
+			return Color(0.12, 0.88, 1.0)
+		"step_2", "hand_ld":
+			return Color(0.22, 0.62, 1.0)
+		"step_3", "hand_rd":
+			return Color(1.0, 0.38, 0.80)
+		"step_4", "hand_ru":
+			return Color(1.0, 0.30, 0.75)
+	return ACTIONS[action]["color"]
+
+func _fp_target(action: String) -> Vector3:
+	if PAD_X.has(action):
+		return Vector3(PAD_X[action], 0.16, 2.05)
+	if HAND_POS.has(action):
+		return HAND_POS[action]
+	return Vector3(0, 1.5, 1.9)
+
+func _build_fp_note(action: String) -> Node3D:
+	var root := Node3D.new()
+	var c := _fp_color(action)
+	var glyph: String = ACTIONS[action]["glyph"]
+	match action:
+		"step_1", "step_2", "step_3", "step_4":
+			# 方块脚印音符：发光方块片 + 脚印椭圆 + 大数字，沿车道滑入底部大方块
+			var tile := _box(root, Vector3(1.08, 0.09, 1.08), Vector3.ZERO, c)
+			tile.material_override = _glow(c)
+			tile.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			var sole := _cyl(root, 0.30, 0.34, 0.10, Vector3(0, 0.06, 0.10), Color.WHITE)
+			sole.scale.z = 1.45
+			sole.material_override = _glow(Color.WHITE)
+			var toe := _cyl(root, 0.15, 0.15, 0.10, Vector3(0, 0.06, -0.48), Color.WHITE)
+			toe.material_override = _glow(Color.WHITE)
+			_label3d(root, glyph, Vector3(0, 0.72, 0), 170, c)
+		"hand_lu", "hand_ld", "hand_ru", "hand_rd":
+			# 手部球音符（v27 重新设计）：发光球芯 + 白热内芯 + 双轨道环，
+			# 沿隧道飞向对应方位目标圈，球心入圈时伸手触碰
+			var core := _ball(root, 0.24, Vector3.ZERO, c)
+			core.material_override = _glow(c)
+			core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			var inner := _ball(root, 0.13, Vector3(0, 0, 0.13), Color.WHITE)
+			inner.material_override = _glow(Color.WHITE)
+			inner.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			for spec in [[0.35, 0.405, 90.0, 0.0], [0.43, 0.47, 90.0, 62.0]]:
+				var orbit := MeshInstance3D.new()
+				var ot := TorusMesh.new()
+				ot.inner_radius = spec[0]
+				ot.outer_radius = spec[1]
+				ot.rings = 44
+				ot.ring_segments = 8
+				orbit.mesh = ot
+				orbit.material_override = _glow(c if spec[3] == 0.0 else Color.WHITE)
+				orbit.rotation_degrees = Vector3(spec[2], spec[3], 0)
+				orbit.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				root.add_child(orbit)
+			_label3d(root, glyph, Vector3(0, 0.64, 0.2), 100, c)
+	root.visible = false
+	fp_root.add_child(root)
+	return root
+
+func _apply_view_mode() -> void:
+	var fp := view_mode == "fp"
+	leader_root.visible = not fp
+	fp_root.visible = fp
+	if fp:
+		cam.position = Vector3(0, 2.62, 6.3)
+		cam.rotation_degrees = Vector3(-14, 0, 0)
+		cam.fov = 68
+		sky_mat.sky_top_color = Color.BLACK
+		sky_mat.sky_horizon_color = Color(0.01, 0.01, 0.04)
+		sky_mat.ground_bottom_color = Color.BLACK
+		sky_mat.ground_horizon_color = Color(0.01, 0.01, 0.04)
+		env_ref.ambient_light_color = Color(0.35, 0.45, 0.90)
+		env_ref.ambient_light_energy = 0.14
+		env_ref.adjustment_saturation = 1.12
+		env_ref.glow_intensity = 0.85
+		env_ref.glow_hdr_threshold = 0.50
+		env_ref.fog_enabled = true
+		env_ref.fog_mode = Environment.FOG_MODE_DEPTH
+		env_ref.fog_light_color = Color.BLACK
+		env_ref.fog_depth_begin = 48.0
+		env_ref.fog_depth_end = 128.0
+		sun_ref.light_energy = 0.35
+		sun_ref.light_color = Color(0.75, 0.85, 1.0)
+		burst.position = Vector3(0, 1.55, 2.3)
+	else:
+		cam.position = Vector3(-0.25, 1.62, 4.7)
+		cam.rotation_degrees = Vector3(-7, 0, 0)
+		cam.fov = 55
+		sky_mat.sky_top_color = Color(0.30, 0.52, 0.88)
+		sky_mat.sky_horizon_color = Color(0.98, 0.82, 0.72)
+		sky_mat.ground_bottom_color = Color(0.35, 0.42, 0.55)
+		sky_mat.ground_horizon_color = Color(0.98, 0.82, 0.72)
+		env_ref.ambient_light_color = Color(0.70, 0.72, 1.0)
+		env_ref.ambient_light_energy = 0.22
+		env_ref.adjustment_saturation = 1.05
+		env_ref.glow_intensity = 0.3
+		env_ref.glow_hdr_threshold = 0.95
+		env_ref.fog_enabled = false
+		sun_ref.light_energy = 0.95
+		sun_ref.light_color = Color(1.0, 0.96, 0.89)
+		burst.position = Vector3(LEADER_X, 1.5, 0.4)
+	if avatar != null:
+		avatar.visible = not fp  # 第一视角不用参考剪影，左下改真实动作预留区
+	if preview_panel != null:
+		preview_panel.visible = fp
+	if arrow_l != null:
+		arrow_l.visible = false  # v27 四方位圈即提示，左右大箭头退役
+		arrow_r.visible = false
+		arrow_l_label.visible = false
+		arrow_r_label.visible = false
+	if prompt_panel != null:
+		prompt_panel.add_theme_stylebox_override("panel",
+			_panel_style(Color(0.02, 0.02, 0.06, 0.88), 18, Color(0.55, 0.30, 1.0), 3)
+			if fp else _panel_style(Color(0.99, 0.96, 0.88, 0.97), 26,
+				Color(1.0, 0.62, 0.30), 5))
+		prompt_key.add_theme_color_override("font_color",
+			Color(0.75, 0.85, 1.0) if fp else Color(0.45, 0.42, 0.38))
+	if mode_label != null:
+		mode_label.text = "V 领舞儿童模式" if fp else "V 第一视角"
+	lane.visible = not fp and state in ["countin", "play"]
+	ring.visible = not fp and state in ["countin", "play"]
+	if prompt_panel != null:
+		prompt_panel.visible = not fp and state in ["countin", "play"]  # 第一视角无中央提示
+	ui_scale = 0.0
+	_layout_ui()
+	if state == "ready":
+		_refresh_ready_panel()
+
+func _fmt_dur(sec: float) -> String:
+	return "%d分%02d秒" % [int(sec) / 60, int(sec) % 60]
+
+func _refresh_ready_panel() -> void:
+	panel_title.text = "音乐律动跟练"
+	var lines: Array = []
+	for i in range(SONGS.size()):
+		var mark := "▶ " if i == song_idx else "　 "
+		lines.append("%s%s · %s" % [mark, SONGS[i]["title"], SONGS[i]["style"]])
+	var diff: Dictionary = DIFFICULTIES[diff_idx]
+	var diff_line := ""
+	for i in range(DIFFICULTIES.size()):
+		diff_line += ("【%s】" % DIFFICULTIES[i]["label"]) if i == diff_idx \
+			else (" %s " % DIFFICULTIES[i]["label"])
+	lines.append("")
+	lines.append("难度 %s · %d BPM" % [diff_line, int(diff["bpm"])])
+	lines.append(diff["desc"])
+	lines.append("整首约 %s · 共 %d 个动作" % [_fmt_dur(song_dur), notes.size()])
+	lines.append("最佳成绩  ★ %d" % int(_best_for(song_idx, diff_idx).get("score", 0)))
+	panel_body.text = "\n".join(lines)
+	panel_hint.text = "←→ 选歌 · ↑↓ 选难度 · 回车开始\nV %s · Esc 回大厅 · 摄像头版直接做动作" % \
+		("领舞儿童模式" if view_mode == "fp" else "第一视角")
+
+func _build_leader() -> void:
+	avatar = Avatar.new()
+	avatar.position = Vector3(LEADER_X, LEADER_Y, 0)
+	avatar.rotation_degrees.y = 0.0  # 正面朝玩家，镜像示范
+	add_child(avatar)
+	avatar.outline_width = 0.018
+	avatar.load_model("res://assets/characters/KayKit_Rogue.glb")
+	avatar.scale = Vector3.ONE * 0.62
+	avatar.sharpen_materials()
+
+func _label(parent: Node, size: int, color: Color, align := HORIZONTAL_ALIGNMENT_CENTER) -> Label:
+	var l := Label.new()
+	l.horizontal_alignment = align
+	l.add_theme_font_override("font", _ui_font())
+	l.add_theme_font_size_override("font_size", size)
+	l.add_theme_color_override("font_color", color)
+	l.add_theme_color_override("font_outline_color", Color(0.10, 0.16, 0.30))
+	l.add_theme_constant_override("outline_size", maxi(4, size / 8))
+	parent.add_child(l)
+	return l
+
+func _panel_style(bg: Color, radius: int, border := Color(0, 0, 0, 0), bw := 0) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = bg
+	sb.set_corner_radius_all(radius)
+	if bw > 0:
+		sb.set_border_width_all(bw)
+		sb.border_color = border
+	sb.set_content_margin_all(16)
+	return sb
+
+func _build_ui() -> void:
+	ui_layer = CanvasLayer.new()
+	ui_layer.layer = 10
+	add_child(ui_layer)
+	flash_rect = ColorRect.new()
+	flash_rect.color = Color(1, 1, 1, 0)
+	flash_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	flash_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ui_layer.add_child(flash_rect)
+	# 左上分数面板
+	var hp := PanelContainer.new()
+	hp.position = Vector2(18, 18)
+	hp.add_theme_stylebox_override("panel",
+		_panel_style(Color(0.10, 0.26, 0.40, 0.92), 16, Color(1.0, 0.62, 0.30), 0))
+	ui_layer.add_child(hp)
+	var vb := VBoxContainer.new()
+	hp.add_child(vb)
+	hud_score = _label(vb, 42, Color(1.0, 0.95, 0.78), HORIZONTAL_ALIGNMENT_LEFT)
+	hud_combo = _label(vb, 26, Color(0.85, 0.92, 1.0), HORIZONTAL_ALIGNMENT_LEFT)
+	# 顶部 BPM
+	hud_bpm = _label(ui_layer, 30, Color.WHITE)
+	hud_bpm.anchor_left = 0.5; hud_bpm.anchor_right = 0.5
+	hud_bpm.offset_left = -280; hud_bpm.offset_right = 280
+	hud_bpm.offset_top = 14; hud_bpm.offset_bottom = 58
+	# 右侧节拍轨道
+	lane = PanelContainer.new()
+	lane.add_theme_stylebox_override("panel",
+		_panel_style(Color(0.08, 0.16, 0.30, 0.55), 28, Color(1, 1, 1, 0.35), 3))
+	ui_layer.add_child(lane)
+	ring = PanelContainer.new()
+	var rsb := StyleBoxFlat.new()
+	rsb.bg_color = Color(1, 1, 1, 0.10)
+	rsb.set_corner_radius_all(52)
+	rsb.set_border_width_all(7)
+	rsb.border_color = Color.WHITE
+	rsb.set_content_margin_all(0)
+	ring.add_theme_stylebox_override("panel", rsb)
+	ring.custom_minimum_size = Vector2(104, 104)
+	ring.size = Vector2(104, 104)
+	ui_layer.add_child(ring)
+	ring_label = _label(ring, 30, Color.WHITE)
+	ring_label.set_anchors_preset(Control.PRESET_FULL_RECT)
+	ring_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	# 儿童大提示（底部中央偏左，不挡轨道）
+	prompt_panel = PanelContainer.new()
+	prompt_panel.add_theme_stylebox_override("panel",
+		_panel_style(Color(0.99, 0.96, 0.88, 0.97), 26, Color(1.0, 0.62, 0.30), 5))
+	ui_layer.add_child(prompt_panel)
+	var pv := VBoxContainer.new()
+	prompt_panel.add_child(pv)
+	prompt_label = _label(pv, 76, Color(0.20, 0.24, 0.30))
+	prompt_key = _label(pv, 26, Color(0.45, 0.42, 0.38))
+	# 判定飘字
+	popup_label = _label(ui_layer, 64, Color(1.0, 0.78, 0.20))
+	popup_label.set_anchors_preset(Control.PRESET_CENTER)
+	popup_label.position = Vector2(-300, -230)
+	popup_label.size = Vector2(600, 90)
+	# 预备拍大字
+	count_label = _label(ui_layer, 190, Color.WHITE)
+	count_label.anchor_left = 0.5; count_label.anchor_right = 0.5
+	count_label.anchor_top = 0.5; count_label.anchor_bottom = 0.5
+	count_label.offset_left = -200; count_label.offset_right = 200
+	count_label.offset_top = -140; count_label.offset_bottom = 140
+	count_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	# 准备/结算面板
+	panel = PanelContainer.new()
+	panel.anchor_left = 0.5; panel.anchor_right = 0.5
+	panel.anchor_top = 0.5; panel.anchor_bottom = 0.5
+	panel.offset_left = -340; panel.offset_right = 340
+	panel.offset_top = -290; panel.offset_bottom = 290
+	panel.add_theme_stylebox_override("panel",
+		_panel_style(Color(0.06, 0.16, 0.32, 0.95), 28))
+	ui_layer.add_child(panel)
+	var pb := VBoxContainer.new()
+	pb.add_theme_constant_override("separation", 14)
+	panel.add_child(pb)
+	panel_title = _label(pb, 62, Color(1.0, 0.86, 0.50))
+	panel_body = _label(pb, 30, Color.WHITE)
+	panel_hint = _label(pb, 25, Color(0.72, 0.84, 0.90))
+	pause_label = _label(ui_layer, 44, Color.WHITE)
+	pause_label.set_anchors_preset(Control.PRESET_FULL_RECT)
+	pause_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	pause_label.text = "暂停\nEsc 继续 · B 回大厅"
+	pause_label.visible = false
+	mode_label = _label(ui_layer, 24, Color(0.80, 0.92, 1.0),
+		HORIZONTAL_ALIGNMENT_RIGHT)
+	mode_label.anchor_left = 1.0; mode_label.anchor_right = 1.0
+	mode_label.offset_left = -300; mode_label.offset_right = -18
+	mode_label.offset_top = 14; mode_label.offset_bottom = 50
+	mode_label.text = "V 领舞儿童模式"
+	_build_fp_hud()
+	_layout_ui()
+
+func _build_fp_hud() -> void:
+	# 左右大箭头提示：左青右粉，平时半透明，下一个动作在该侧时脉冲放大，命中闪光
+	arrow_l = Polygon2D.new()
+	arrow_l.polygon = PackedVector2Array([Vector2(-52, 0), Vector2(8, -58),
+		Vector2(8, -24), Vector2(52, -24), Vector2(52, 24), Vector2(8, 24),
+		Vector2(8, 58)])
+	arrow_l.color = Color(0.12, 0.85, 1.0, 0.30)
+	ui_layer.add_child(arrow_l)
+	arrow_r = Polygon2D.new()
+	arrow_r.polygon = PackedVector2Array([Vector2(52, 0), Vector2(-8, -58),
+		Vector2(-8, -24), Vector2(-52, -24), Vector2(-52, 24), Vector2(-8, 24),
+		Vector2(-8, 58)])
+	arrow_r.color = Color(1.0, 0.28, 0.75, 0.30)
+	ui_layer.add_child(arrow_r)
+	arrow_l_label = _label(ui_layer, 44, Color(0.35, 0.92, 1.0))
+	arrow_l_label.text = "左"
+	arrow_r_label = _label(ui_layer, 44, Color(1.0, 0.45, 0.82))
+	arrow_r_label.text = "右"
+	# 左下真实动作预留区：未来接摄像头真人画面/骨骼镜像，现在骨骼模拟演示占位
+	preview_panel = PanelContainer.new()
+	preview_panel.add_theme_stylebox_override("panel",
+		_panel_style(Color(0.01, 0.02, 0.05, 0.88), 14, Color(0.20, 0.75, 0.95), 3))
+	ui_layer.add_child(preview_panel)
+	var pvb := VBoxContainer.new()
+	pvb.add_theme_constant_override("separation", 2)
+	preview_panel.add_child(pvb)
+	var title_row := HBoxContainer.new()
+	pvb.add_child(title_row)
+	var rec := ColorRect.new()
+	rec.color = Color(1.0, 0.25, 0.30)
+	rec.custom_minimum_size = Vector2(14, 14)
+	rec.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	title_row.add_child(rec)
+	preview_title = _label(title_row, 24, Color(0.75, 0.95, 1.0),
+		HORIZONTAL_ALIGNMENT_LEFT)
+	preview_title.text = " 真实动作预留区"
+	var skel_area := Control.new()
+	skel_area.custom_minimum_size = Vector2(196, 218)
+	skel_area.clip_contents = true
+	pvb.add_child(skel_area)
+	# 骨骼线：左青右粉躯干白（关节坐标在 _update_preview 里算）
+	var bone_specs := [
+		["neck", "hip", Color.WHITE], ["neck", "sh_l", Color(0.35, 0.92, 1.0)],
+		["neck", "sh_r", Color(1.0, 0.45, 0.82)],
+		["sh_l", "el_l", Color(0.35, 0.92, 1.0)], ["el_l", "wr_l", Color(0.35, 0.92, 1.0)],
+		["sh_r", "el_r", Color(1.0, 0.45, 0.82)], ["el_r", "wr_r", Color(1.0, 0.45, 0.82)],
+		["hip", "kn_l", Color(0.35, 0.92, 1.0)], ["kn_l", "ft_l", Color(0.35, 0.92, 1.0)],
+		["hip", "kn_r", Color(1.0, 0.45, 0.82)], ["kn_r", "ft_r", Color(1.0, 0.45, 0.82)]]
+	for spec in bone_specs:
+		var ln := Line2D.new()
+		ln.width = 6.0
+		ln.default_color = spec[2]
+		ln.begin_cap_mode = Line2D.LINE_CAP_ROUND
+		ln.end_cap_mode = Line2D.LINE_CAP_ROUND
+		skel_area.add_child(ln)
+		skel_lines.append({"line": ln, "a": spec[0], "b": spec[1]})
+	for jname in ["head", "wr_l", "wr_r", "ft_l", "ft_r"]:
+		var dot := Polygon2D.new()
+		var pts := PackedVector2Array()
+		for i in range(16):
+			var a := TAU * float(i) / 16.0
+			pts.append(Vector2(cos(a), sin(a)) * (13.0 if jname == "head" else 6.0))
+		dot.polygon = pts
+		dot.color = Color.WHITE if jname == "head" else \
+			(Color(0.35, 0.92, 1.0) if jname.ends_with("_l") else Color(1.0, 0.45, 0.82))
+		skel_area.add_child(dot)
+		skel_joints.append({"dot": dot, "name": jname})
+	preview_sub = _label(pvb, 19, Color(0.62, 0.80, 0.95))
+	preview_sub.text = "摄像头接入后显示真人\n现在是骨骼模拟演示"
+
+var ui_scale := 0.0
+func _layout_ui() -> void:
+	# UI 按 720p 设计，窗口/录制分辨率变化时整体缩放，避免小窗下提示面板占满屏
+	var vp := get_viewport().get_visible_rect().size
+	var s := clampf(vp.y / 720.0, 0.6, 1.6)
+	var lane_x := vp.x - 150.0 * s
+	lane.position = Vector2(lane_x - 72 * s, 84 * s)
+	lane.size = Vector2(144 * s, vp.y - 150 * s)
+	ring.position = Vector2(lane_x - 52 * s, vp.y - 222 * s)
+	ring.size = Vector2(104 * s, 104 * s)
+	if arrow_l != null:
+		arrow_l.position = Vector2(118 * s, vp.y * 0.42)
+		arrow_r.position = Vector2(vp.x - 118 * s, vp.y * 0.42)
+		arrow_l_label.position = Vector2(118 * s - 30 * s, vp.y * 0.42 - 124 * s)
+		arrow_l_label.size = Vector2(60 * s, 52 * s)
+		arrow_r_label.position = Vector2(vp.x - 118 * s - 30 * s, vp.y * 0.42 - 124 * s)
+		arrow_r_label.size = Vector2(60 * s, 52 * s)
+	if preview_panel != null:
+		preview_panel.position = Vector2(18 * s, vp.y - 352 * s)
+		preview_panel.size = Vector2(232 * s, 334 * s)
+	if view_mode == "fp":
+		# 第一视角提示放顶部中央，不挡底部方块与迎面音符；判定词右上角
+		prompt_panel.position = Vector2(vp.x * 0.5 - 175 * s, 58 * s)
+		prompt_panel.size = Vector2(350 * s, 112 * s)
+		popup_label.anchor_left = 1.0; popup_label.anchor_right = 1.0
+		popup_label.anchor_top = 0.0; popup_label.anchor_bottom = 0.0
+		popup_label.offset_left = -430 * s; popup_label.offset_right = -24 * s
+		popup_label.offset_top = vp.y * 0.44; popup_label.offset_bottom = vp.y * 0.44 + 64 * s
+		popup_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	else:
+		prompt_panel.position = Vector2(vp.x * 0.5 - 330 * s, vp.y - 196 * s)
+		prompt_panel.size = Vector2(470 * s, 168 * s)
+		popup_label.anchor_left = 0.5; popup_label.anchor_right = 0.5
+		popup_label.anchor_top = 0.5; popup_label.anchor_bottom = 0.5
+		popup_label.offset_left = -300; popup_label.offset_right = 300
+		popup_label.offset_top = -230; popup_label.offset_bottom = -140
+		popup_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	if absf(s - ui_scale) < 0.01:
+		return
+	ui_scale = s
+	hud_score.add_theme_font_size_override("font_size", int(42 * s))
+	hud_combo.add_theme_font_size_override("font_size", int(26 * s))
+	hud_bpm.add_theme_font_size_override("font_size", int(30 * s))
+	prompt_label.add_theme_font_size_override("font_size",
+		int((52 if view_mode == "fp" else 76) * s))
+	prompt_key.add_theme_font_size_override("font_size",
+		int((20 if view_mode == "fp" else 26) * s))
+	popup_label.add_theme_font_size_override("font_size", int((46 if view_mode == "fp" else 64) * s))
+	count_label.add_theme_font_size_override("font_size", int(190 * s))
+	panel_title.add_theme_font_size_override("font_size", int(62 * s))
+	panel_body.add_theme_font_size_override("font_size", int(30 * s))
+	panel_hint.add_theme_font_size_override("font_size", int(25 * s))
+	ring_label.add_theme_font_size_override("font_size", int(30 * s))
+	if mode_label != null:
+		mode_label.add_theme_font_size_override("font_size", int(24 * s))
+	if arrow_l_label != null:
+		arrow_l_label.add_theme_font_size_override("font_size", int(44 * s))
+		arrow_r_label.add_theme_font_size_override("font_size", int(44 * s))
+		preview_title.add_theme_font_size_override("font_size", int(24 * s))
+		preview_sub.add_theme_font_size_override("font_size", int(19 * s))
+	panel.offset_left = -340 * s; panel.offset_right = 340 * s
+	panel.offset_top = -290 * s; panel.offset_bottom = 290 * s
+	var rsb := ring.get_theme_stylebox("panel") as StyleBoxFlat
+	rsb.set_corner_radius_all(int(52 * s))
+	rsb.set_border_width_all(maxi(3, int(7 * s)))
+	for node in lane_pool:
+		var pc := node as PanelContainer
+		pc.custom_minimum_size = Vector2(84 * s, 84 * s)
+		pc.size = Vector2(84 * s, 84 * s)
+		var sb := pc.get_theme_stylebox("panel") as StyleBoxFlat
+		sb.set_corner_radius_all(int(42 * s))
+		(pc.get_child(0) as Label).add_theme_font_size_override("font_size", int(30 * s))
+
+func _init_audio() -> void:
+	for i in range(8):
+		var pl := AudioStreamPlayer.new()
+		pl.volume_db = -6.0
+		add_child(pl)
+		sfx_pool.append(pl)
+	bgm_player = AudioStreamPlayer.new()
+	bgm_player.volume_db = _vol_db(music_volume) - 4.0
+	add_child(bgm_player)
+
+func _vol_db(pct: int) -> float:
+	return -40.0 if pct <= 0 else lerpf(-24.0, 0.0, float(pct) / 100.0)
+
+func play_sfx(name: String, pitch := 1.0, vol_db := -6.0) -> void:
+	var pl: AudioStreamPlayer = sfx_pool[sfx_idx % sfx_pool.size()]
+	sfx_idx += 1
+	pl.stream = load(SFX[name])
+	pl.pitch_scale = pitch
+	pl.volume_db = vol_db + _vol_db(sfx_volume)
+	pl.play()
+
+func _ensure_pools() -> void:
+	if not fp_pools.is_empty():
+		return
+	for action in ACTIONS:
+		var pool: Array = []
+		for i in range(8):
+			pool.append(_build_fp_note(action))
+		fp_pools[action] = pool
+	for i in range(16):
+		var node := PanelContainer.new()
+		var sb := StyleBoxFlat.new()
+		sb.set_corner_radius_all(42)
+		sb.set_border_width_all(5)
+		sb.border_color = Color.WHITE
+		sb.set_content_margin_all(0)
+		node.add_theme_stylebox_override("panel", sb)
+		node.custom_minimum_size = Vector2(84, 84)
+		node.size = Vector2(84, 84)
+		node.visible = false
+		ui_layer.add_child(node)
+		var gl := _label(node, 30, Color.WHITE)
+		gl.set_anchors_preset(Control.PRESET_FULL_RECT)
+		gl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		lane_pool.append(node)
+
+func _build_chart() -> void:
+	# 按当前曲目+难度生成整首歌时间轴与谱面（种子确定性，同组合每次一致）
+	var song: Dictionary = SONGS[song_idx]
+	var diff: Dictionary = DIFFICULTIES[diff_idx]
+	sections.clear()
+	beat_times.clear()
+	notes.clear()
+	var tcur := 0.0
+	for spec in song["sections"]:
+		var eff_bpm := int(round(float(diff["bpm"]) * float(spec[1]) / float(song["peak"])))
+		var beats: int = int(spec[2]) * 4
+		var spb := 60.0 / eff_bpm
+		sections.append({"name": spec[0], "kind": spec[3], "bpm": eff_bpm,
+			"beats": beats, "spb": spb, "start": tcur})
+		for b in range(beats):
+			beat_times.append(tcur + b * spb)
+		tcur += beats * spb
+	song_dur = tcur
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(song["id"] + "_" + diff["id"] + "_v27")
+	var total_beats := beat_times.size()
+	var last_action := ""
+	var repeat := 0
+	var since_hand := 99
+	for si in range(sections.size()):
+		var sec: Dictionary = sections[si]
+		var kind: String = sec["kind"]
+		var interval := 1
+		match diff["id"]:
+			"easy":
+				interval = 2 if kind in ["verse", "chorus"] else 4
+			"normal":
+				interval = 1 if kind in ["verse", "chorus"] else 2
+			"hard":
+				interval = 1 if kind in ["verse", "chorus"] else 2
+		var beat := 0
+		while beat < int(sec["beats"]):
+			var global_beat := 0
+			for sj in range(si):
+				global_beat += int(sections[sj]["beats"])
+			global_beat += beat
+			# 首小节纯音乐引入、尾声末小节渐弱，均不出音符
+			if global_beat < 4 or global_beat >= total_beats - 4:
+				beat += 1
+				continue
+			if diff["id"] == "hard" and kind in ["verse", "chorus"] and beat % 4 == 0:
+				# 困难组合串：4 拍一组动作串，副歌半拍加音
+				var patterns := [
+					["step_1", "step_2", "step_3", "step_4"],
+					["step_4", "step_3", "step_2", "step_1"],
+					["step_1", "step_4", "hand_lu", "step_4"],
+					["hand_lu", "hand_ru", "hand_ld", "hand_rd"],
+					["step_2", "step_3", "step_2", "step_3"],
+					["step_1", "hand_lu", "step_4", "hand_ru"],
+					["hand_ld", "step_3", "hand_rd", "step_2"],
+					["hand_ru", "step_1", "step_4", "hand_lu"]]
+				var pat: Array = patterns[rng.randi_range(0, patterns.size() - 1)]
+				for k in range(4):
+					if beat + k >= int(sec["beats"]):
+						break
+					var nt: float = float(sec["start"]) + (beat + k) * float(sec["spb"])
+					notes.append({"action": pat[k], "time": nt, "bpm": sec["bpm"],
+						"section": si, "judged": ""})
+					if kind == "chorus" and k in [1, 3] and rng.randf() < 0.35:
+						var off: String = ["step_1", "step_4", "hand_lu", "hand_ru"][rng.randi_range(0, 3)]
+						notes.append({"action": off,
+							"time": nt + float(sec["spb"]) * 0.5,
+							"bpm": sec["bpm"], "section": si, "judged": ""})
+				beat += 4
+				continue
+			if beat % interval != 0:
+				beat += 1
+				continue
+			# 普通主歌/副歌少量休止拍（小节首拍不休）
+			if diff["id"] == "normal" and kind in ["verse", "chorus"] \
+					and beat % 4 != 0 and rng.randf() < (0.25 if kind == "verse" else 0.12):
+				beat += 1
+				continue
+			var action := _pick_action(rng, diff["id"], kind, beat % 4,
+				last_action, repeat, since_hand)
+			repeat = repeat + 1 if action == last_action else 1
+			last_action = action
+			since_hand = 0 if action in HAND_ACTIONS else since_hand + 1
+			notes.append({"action": action,
+				"time": float(sec["start"]) + beat * float(sec["spb"]),
+				"bpm": sec["bpm"], "section": si, "judged": ""})
+			beat += 1
+	notes.sort_custom(func(a, b): return float(a["time"]) < float(b["time"]))
+
+func _pick_action(rng: RandomNumberGenerator, diff_id: String, kind: String,
+		beat_in_bar: int, last_action: String, repeat: int, since_hand: int) -> String:
+	# 加权抽取：踏方块为主、手部四方位为辅；同动作不连出 3 次；
+	# 简单只踏方块+上方位，普通/困难四方位全开（无拍手/扭腰）
+	var steps := ["step_1", "step_2", "step_3", "step_4"]
+	var hands := ["hand_lu", "hand_ld", "hand_ru", "hand_rd"]
+	for tries in range(8):
+		var r := rng.randf()
+		var a := ""
+		if diff_id == "easy":
+			a = steps[rng.randi_range(0, 3)] if r < 0.70 else \
+				("hand_lu" if rng.randf() < 0.5 else "hand_ru")
+		elif r < 0.56:
+			a = steps[rng.randi_range(0, 3)]
+		elif kind in ["verse", "chorus"] or since_hand >= 4:
+			a = hands[rng.randi_range(0, 3)]
+		else:
+			a = steps[rng.randi_range(0, 3)]
+		if a == last_action and repeat >= 2:
+			continue
+		return a
+	return "step_1" if last_action != "step_1" else "step_4"
+
+func _enter_state(st: String) -> void:
+	state = st
+	state_t = 0.0
+	panel.visible = st in ["ready", "result"]
+	count_label.visible = st == "countin"
+	prompt_panel.visible = view_mode == "leader" and st in ["countin", "play"]
+	lane.visible = view_mode == "leader" and st in ["countin", "play"]
+	ring.visible = view_mode == "leader" and st in ["countin", "play"]
+	hud_bpm.visible = st in ["countin", "play"]
+	if st == "ready":
+		_build_chart()
+		_refresh_ready_panel()
+		_set_prompt("选歌开始！",
+			"←→ 选歌 · ↑↓ 选难度" if view_mode == "fp" else "跟着领舞一起动",
+			Color(0.20, 0.24, 0.30))
+	elif st == "countin":
+		_set_prompt("准备！", "《%s》· %s难度" % [SONGS[song_idx]["title"],
+			DIFFICULTIES[diff_idx]["label"]], Color(0.20, 0.24, 0.30))
+		score = 0; combo = 0; max_combo = 0
+		n_perfect = 0; n_good = 0; n_miss = 0
+		song_t = 0.0; last_beat = -1; last_section = -1; last_count = -1
+		countin_t = 0.0
+		leader_note_idx = -1
+		demo_fired.clear()
+		demo_played = 0
+		_build_chart()
+		bgm_player.stream = load("res://assets/audio/rhythm_%s_%s.ogg" % [
+			SONGS[song_idx]["id"], DIFFICULTIES[diff_idx]["id"]])
+		_update_hud()
+	elif st == "play":
+		if demo:
+			# 演示从第一段副歌切入展示密集谱面（整首歌太长不全录）
+			demo_seek = float(sections[2]["start"]) - float(sections[2]["spb"]) * 2.0
+			song_t = demo_seek
+			for n in notes:
+				if float(n["time"]) < demo_seek:
+					n["judged"] = "skip"
+			bgm_player.play(demo_seek)
+		else:
+			bgm_player.play()
+	elif st == "result":
+		bgm_player.stop()
+		var total := maxi(1, n_perfect + n_good + n_miss)
+		var hit := n_perfect + n_good
+		var rate := float(hit) / float(total)
+		var stars := 3 if rate >= 0.9 else (2 if rate >= 0.7 else (1 if rate >= 0.4 else 0))
+		_save_best(stars)
+		panel_title.text = "太棒了！" if stars >= 2 else "完成啦！"
+		panel_body.text = "《%s》· %s难度\n%s\n分数  ★ %d\nPerfect %d · Good %d · Miss %d\n最高连击  x%d\n消耗约  %.1f 千卡\n\n最佳  ★ %d" % [
+			SONGS[song_idx]["title"], DIFFICULTIES[diff_idx]["label"],
+			"★".repeat(maxi(1, stars)), score, n_perfect, n_good, n_miss,
+			max_combo, hit * 0.35 + max_combo * 0.2,
+			int(_best_for(song_idx, diff_idx).get("score", 0))]
+		panel_hint.text = "回车再来一局 · V 切换模式 · Esc 选歌页"
+		print("RHYTHM RESULT score=", score, " perfect=", n_perfect,
+			" good=", n_good, " miss=", n_miss, " max_combo=", max_combo)
+		play_sfx("milestone", 1.0, -6.0)
+		burst.restart()
+
+func _set_prompt(text: String, key_text: String, color: Color) -> void:
+	prompt_label.text = text
+	prompt_label.add_theme_color_override("font_color", color)
+	prompt_key.text = key_text
+
+func _update_hud() -> void:
+	hud_score.text = "★ %d" % score
+	hud_combo.text = "连击 x%d" % combo
+
+func _show_popup(text: String, color: Color) -> void:
+	popup_label.text = text
+	popup_label.add_theme_color_override("font_color", color)
+	popup_label.modulate.a = 1.0
+	popup_label.pivot_offset = popup_label.size * 0.5
+	popup_label.scale = Vector2.ONE * 1.35
+	var tw := create_tween().set_parallel(true)
+	tw.tween_property(popup_label, "scale", Vector2.ONE, 0.30) \
+		.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	popup_t = 0.95
+
+func _section_at(time: float) -> Dictionary:
+	var cur: Dictionary = sections[0]
+	for sec in sections:
+		if time >= float(sec["start"]):
+			cur = sec
+	return cur
+
+func _current_bpm() -> int:
+	return int(_section_at(song_t)["bpm"])
+
+func _beat_phase() -> float:
+	# 当前拍内相位 0..1（按所在段 BPM）
+	var sec := _section_at(song_t)
+	return fmod(song_t - float(sec["start"]), float(sec["spb"])) / float(sec["spb"])
+
+func _next_note() -> Dictionary:
+	for n in notes:
+		if n["judged"] == "":
+			return n
+	return {}
+
+func _do_action(action: String) -> void:
+	# 键盘与感知事件统一入口。错动作不消耗音符（儿童友好）。
+	if state != "play" or paused_game:
+		return
+	var best_note: Dictionary = {}
+	var best_dt := 999.0
+	for n in notes:
+		if n["judged"] != "":
+			continue
+		var dt: float = song_t - float(n["time"])
+		if absf(dt) <= GOOD_WIN and absf(dt) < absf(best_dt):
+			best_note = n
+			best_dt = dt
+	if best_note.is_empty():
+		return  # 窗口外动作只当热身，不判定
+	if best_note["action"] != action:
+		if view_mode == "leader":
+			var info: Dictionary = ACTIONS[best_note["action"]]
+			_set_prompt(info["label"], "按 %s · 摄像头直接做" % info["key"], info["color"])
+		_show_popup("看提示哦", Color(1.0, 0.62, 0.35))
+		return
+	var perfect := absf(best_dt) <= PERFECT_WIN
+	best_note["judged"] = "perfect" if perfect else "good"
+	combo += 1
+	max_combo = maxi(max_combo, combo)
+	if perfect:
+		n_perfect += 1
+		score += 100 + combo * 2
+		_show_popup("Perfect 太棒了！", Color(1.0, 0.78, 0.20))
+		play_sfx("coin", 1.0 + combo * 0.02, -10.0)
+	else:
+		n_good += 1
+		score += 60 + combo * 2
+		_show_popup("Good 很好！", Color(0.45, 0.90, 0.55))
+		play_sfx("success", 1.0, -10.0)
+	if action in HAND_ACTIONS:
+		play_sfx("punch", 1.5, -12.0)
+	elif PAD_X.has(action):
+		play_sfx("punch", 0.9, -14.0)
+	if combo in [8, 16, 24, 32, 48, 64, 96, 128]:
+		play_sfx("combo", 1.0, -8.0)
+		_show_popup("连击 x%d！" % combo, Color(1.0, 0.55, 0.80))
+	burst.color = _fp_color(action) if view_mode == "fp" else ACTIONS[action]["color"]
+	if view_mode == "fp":
+		burst.position = _fp_target(action) + Vector3(0, 0.15, 0.35)
+		if fp_pad_mats.has(action):
+			fp_pad_flash[action] = 1.0
+			(fp_pad_mats[action] as ShaderMaterial).set_shader_parameter(
+				"emission_energy", 3.4)
+		if action in ["step_1", "step_2", "hand_lu", "hand_ld"]:
+			arrow_flash["left"] = 1.0
+		elif action in ["step_3", "step_4", "hand_ru", "hand_rd"]:
+			arrow_flash["right"] = 1.0
+		if fp_hand_mats.has(action):  # 目标圈命中闪光+扩散
+			fp_hand_flash[action] = 1.0
+			(fp_hand_mats[action] as ShaderMaterial).set_shader_parameter(
+				"emission_energy", 3.6)
+			var hring: Node3D = fp_hand_rings[action]
+			hring.scale = Vector3.ONE * 0.98
+			var htw := create_tween()
+			htw.tween_property(hring, "scale", Vector3.ONE * 0.80, 0.30) \
+				.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	burst.restart()
+	_flash_ring(ACTIONS[action]["color"])
+	_update_hud()
+
+func _flash_ring(c: Color) -> void:
+	var sb := ring.get_theme_stylebox("panel") as StyleBoxFlat
+	sb.border_color = c
+	ring.pivot_offset = ring.size * 0.5
+	ring.scale = Vector2.ONE * 1.18
+	var tw := create_tween()
+	tw.tween_property(ring, "scale", Vector2.ONE, 0.25)
+
+func _on_perception_event(action_name: String, _amplitude: float) -> void:
+	if action_name == "PAUSE":  # 双手胸前打叉暂停（预留）
+		if state == "play":
+			_toggle_pause()
+		return
+	if EVENT_TO_ACTION.has(action_name):
+		_do_action(EVENT_TO_ACTION[action_name])
+
+func _toggle_pause() -> void:
+	paused_game = not paused_game
+	pause_label.visible = paused_game
+	bgm_player.stream_paused = paused_game
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not (event is InputEventKey and event.pressed and not event.echo):
+		return
+	var kc: int = event.keycode
+	if kc == KEY_V:
+		view_mode = "leader" if view_mode == "fp" else "fp"
+		_apply_view_mode()
+		play_sfx("star", 1.1, -12.0)
+		return
+	if paused_game:
+		if kc == KEY_ESCAPE or kc == KEY_ENTER or kc == KEY_KP_ENTER:
+			_toggle_pause()
+		elif kc == KEY_B:
+			get_tree().change_scene_to_file("res://runner3d.tscn")
+		return
+	match state:
+		"ready":
+			if kc in [KEY_LEFT, KEY_A]:
+				song_idx = (song_idx + SONGS.size() - 1) % SONGS.size()
+				_build_chart(); _refresh_ready_panel(); play_sfx("star", 1.0, -12.0)
+			elif kc in [KEY_RIGHT, KEY_D]:
+				song_idx = (song_idx + 1) % SONGS.size()
+				_build_chart(); _refresh_ready_panel(); play_sfx("star", 1.15, -12.0)
+			elif kc in [KEY_UP, KEY_W]:
+				diff_idx = (diff_idx + DIFFICULTIES.size() - 1) % DIFFICULTIES.size()
+				_build_chart(); _refresh_ready_panel(); play_sfx("star", 0.9, -12.0)
+			elif kc in [KEY_DOWN, KEY_S]:
+				diff_idx = (diff_idx + 1) % DIFFICULTIES.size()
+				_build_chart(); _refresh_ready_panel(); play_sfx("star", 1.05, -12.0)
+			elif kc in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]:
+				_enter_state("countin")
+			elif kc == KEY_ESCAPE:
+				get_tree().change_scene_to_file("res://runner3d.tscn")
+		"result":
+			if kc in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]:
+				_enter_state("countin")
+			elif kc == KEY_ESCAPE:
+				_enter_state("ready")
+		"play":
+			if kc == KEY_ESCAPE:
+				_toggle_pause()
+				return
+			var action := ""
+			match kc:
+				KEY_Q: action = "hand_lu"
+				KEY_Z: action = "hand_ld"
+				KEY_E: action = "hand_ru"
+				KEY_C: action = "hand_rd"
+				KEY_A, KEY_LEFT: action = "step_1"
+				KEY_S, KEY_DOWN: action = "step_2"
+				KEY_D: action = "step_3"
+				KEY_F, KEY_RIGHT: action = "step_4"
+			if action != "":
+				_do_action(action)
+
+func _process(delta: float) -> void:
+	t += delta
+	state_t += delta
+	_layout_ui()
+	if popup_t > 0:
+		popup_t -= delta
+		popup_label.modulate.a = clampf(popup_t / 0.95, 0, 1)
+	for f in floaters:
+		var node: MeshInstance3D = f["node"]
+		node.position.y = f["base_y"] + sin(t * 2.2 + f["phase"]) * 0.12
+	if shot_path != "":
+		shot_frames += 1
+		if shot_frames >= shot_frame:
+			await RenderingServer.frame_post_draw
+			var img := get_viewport().get_texture().get_image()
+			img.save_png(shot_path)
+			print("SHOT saved ", shot_path)
+			get_tree().quit()
+			return
+	if paused_game:
+		return
+	if view_mode == "fp":
+		var scroll_speed := 2.6
+		if state == "play":
+			scroll_speed = _current_bpm() / 60.0 * 5.2
+		elif state == "countin":
+			scroll_speed = 4.2
+		var bob_phase := _beat_phase() if state == "play" else fmod(t * 1.5, 1.0)
+		for ri in range(fp_rings.size()):
+			var r: MeshInstance3D = fp_rings[ri]
+			r.position.z += scroll_speed * delta
+			if r.position.z > 7.0:
+				r.position.z -= 128.0
+			# 呼吸感：圆环随节拍相位+慢波轻微胀缩，越近越明显
+			var breath := 1.0 + 0.018 * sin(t * 1.6 - r.position.z * 0.10) \
+				+ 0.012 * sin(bob_phase * TAU)
+			r.scale = Vector3(breath, breath, 1.0)
+		for d in fp_dashes:
+			d.position.z += scroll_speed * delta
+			if d.position.z > 6.0:
+				d.position.z -= 114.4
+		cam.position.y = 2.62 + absf(sin(bob_phase * PI)) * 0.05 \
+			+ sin(t * 0.9) * 0.03  # 镜头呼吸
+		_update_fp_hud(delta)
+	match state:
+		"ready":
+			_update_leader(delta, 90)
+			if demo:
+				if demo_stage == 0 and state_t > 1.0:
+					demo_stage = 1
+					song_idx = 1  # 演示切到星空漫步
+					_build_chart(); _refresh_ready_panel()
+				elif demo_stage == 1 and state_t > 1.9:
+					demo_stage = 2
+					song_idx = 0
+					diff_idx = 2  # 切回霓虹热身+困难
+					_build_chart(); _refresh_ready_panel()
+				elif demo_stage == 2 and state_t > 2.8:
+					demo_stage = 3
+					_enter_state("countin")
+		"countin":
+			var spb := float(sections[0]["spb"])
+			countin_t += delta
+			var beat := int(countin_t / spb)
+			if beat != last_count and beat < countin_beats:
+				last_count = beat
+				count_label.text = str(countin_beats - beat)
+				count_label.pivot_offset = count_label.size * 0.5
+				count_label.scale = Vector2.ONE * 1.5
+				var tw := create_tween()
+				tw.tween_property(count_label, "scale", Vector2.ONE, 0.35) \
+					.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+				play_sfx("star", 0.9 + beat * 0.12, -12.0)
+				_beat_pulse(beat)
+			_update_leader(delta, int(sections[0]["bpm"]))
+			_update_notes_ui()
+			if countin_t >= spb * countin_beats:
+				_enter_state("play")
+		"play":
+			song_t += delta
+			_update_play(delta)
+		"result":
+			_update_leader(delta, 90)
+			if demo and state_t > 2.4:
+				get_tree().quit()
+
+func _update_play(delta: float) -> void:
+	var sec_now := _section_at(song_t)
+	var bpm := int(sec_now["bpm"])
+	hud_bpm.text = "%s ♪%d BPM  %d:%02d/%d:%02d" % [sec_now["name"], bpm,
+		int(song_t) / 60, int(song_t) % 60, int(song_dur) / 60, int(song_dur) % 60]
+	# 拍点脉冲：按节拍网格（与音符解耦，稀疏谱面也每拍脉冲）
+	var beat_idx := -1
+	for i in range(beat_times.size()):
+		if song_t >= float(beat_times[i]):
+			beat_idx = i
+		else:
+			break
+	if beat_idx != last_beat and beat_idx >= 0:
+		last_beat = beat_idx
+		_beat_pulse(beat_idx)
+	var sec_idx := sections.find(sec_now)
+	if sec_idx != last_section:
+		_show_popup("%s！" % sec_now["name"], Color(1.0, 0.55, 0.80))
+		flash_rect.color = Color(1, 1, 1, 0.30)
+		var tw := create_tween()
+		tw.tween_property(flash_rect, "color:a", 0.0, 0.5)
+		last_section = sec_idx
+	# 领舞示范：提前 0.12s 起势做下一个音符动作
+	var nn := _next_note()
+	if not nn.is_empty():
+		var idx := notes.find(nn)
+		if idx != leader_note_idx and song_t >= float(nn["time"]) - 0.12:
+			leader_note_idx = idx
+			leader_action = nn["action"]
+			leader_t = 0.0
+			leader_dur = clampf(60.0 / float(nn["bpm"]) * 0.92, 0.42, 0.68)
+		# 大提示提前 1 拍切换到下一个动作（仅领舞模式，第一视角无中央提示）
+		var spb := 60.0 / float(nn["bpm"])
+		if view_mode == "leader" and float(nn["time"]) - song_t <= spb:
+			var info: Dictionary = ACTIONS[nn["action"]]
+			if prompt_label.text != info["label"]:
+				_set_prompt(info["label"], "按 %s · 摄像头直接做" % info["key"], info["color"])
+				prompt_panel.pivot_offset = prompt_panel.size * 0.5
+				prompt_panel.scale = Vector2.ONE * 1.07
+				var tw2 := create_tween()
+				tw2.tween_property(prompt_panel, "scale", Vector2.ONE, 0.28) \
+					.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	# Miss 结算
+	for n in notes:
+		if n["judged"] == "" and song_t > float(n["time"]) + GOOD_WIN:
+			n["judged"] = "miss"
+			n_miss += 1
+			combo = 0
+			_show_popup("没关系，继续！", Color(0.75, 0.85, 1.0))
+			_update_hud()
+	# 演示自动输入：多数 Perfect、一个 Good、一个 Miss 展示反馈
+	if demo:
+		var rel := 0
+		for i in range(notes.size()):
+			if notes[i]["judged"] == "skip":
+				continue
+			if demo_fired.has(i) or notes[i]["judged"] != "":
+				rel += 1
+				continue
+			if rel == 11:
+				rel += 1
+				continue  # 故意 Miss
+			var off := 0.0
+			if rel == 5 and i + 1 < notes.size() \
+					and float(notes[i + 1]["time"]) - float(notes[i]["time"]) > 0.7:
+				off = 0.18  # 故意 Good（间隔够大才延时，避免被下一音符抢判定）
+			if song_t >= float(notes[i]["time"]) + off:
+				demo_fired[i] = true
+				demo_played += 1
+				_do_action(notes[i]["action"])
+			rel += 1
+	_update_leader(delta, bpm)
+	_update_notes_ui()
+	if demo and (demo_played >= 24 or song_t >= demo_seek + 16.0):
+		_enter_state("result")
+	elif song_t >= song_dur + 0.8:
+		_enter_state("result")
+
+func _beat_pulse(beat: int) -> void:
+	if view_mode == "fp":
+		# 踏板/目标圈发光复位（隧道光环保持青/粉身份色，无中央判定圈）
+		for key in fp_pad_mats:
+			if float(fp_pad_flash.get(key, 0.0)) <= 0.0:
+				(fp_pad_mats[key] as ShaderMaterial).set_shader_parameter(
+					"emission_energy", 1.4)
+		for key in fp_hand_mats:
+			if float(fp_hand_flash.get(key, 0.0)) <= 0.0:
+				(fp_hand_mats[key] as ShaderMaterial).set_shader_parameter(
+					"emission_energy", 1.4)
+		return
+	# 节拍环脉冲 + 背景变色 + 边灯轮换
+	arch.scale = Vector3.ONE * 1.07
+	var tw := create_tween()
+	tw.tween_property(arch, "scale", Vector3.ONE, 0.32)
+	var hue := fmod(beat * 0.09, 1.0)
+	arch_mat.albedo_color = Color.from_hsv(hue, 0.65, 1.0, 0.9)
+	for i in range(backdrop_mats.size()):
+		var m: ShaderMaterial = backdrop_mats[i]
+		m.set_shader_parameter("albedo_color",
+			Color.from_hsv(fmod(hue + i * 0.13, 1.0), 0.72, 0.92))
+	for i in range(edge_light_mats.size()):
+		var m2: ShaderMaterial = edge_light_mats[i]
+		var c := Color.from_hsv(fmod(hue + i * 0.08, 1.0), 0.8, 1.0)
+		m2.set_shader_parameter("albedo_color", c)
+		m2.set_shader_parameter("emission_color", c)
+	var sb := ring.get_theme_stylebox("panel") as StyleBoxFlat
+	sb.border_color = Color.from_hsv(hue, 0.6, 1.0)
+
+func _update_notes_ui() -> void:
+	if view_mode == "fp":
+		for node in lane_pool:
+			(node as PanelContainer).visible = false
+		var used := {}
+		for action in fp_pools:
+			used[action] = 0
+			for node in fp_pools[action]:
+				(node as Node3D).visible = false
+		for n in notes:
+			var dt: float = float(n["time"]) - song_t
+			var lead := 60.0 / float(n["bpm"]) * 2.0  # 提前 2 拍从隧道深处飞来
+			if state != "play" or dt > lead or dt < -0.35 or n["judged"] != "":
+				continue
+			var pool: Array = fp_pools[n["action"]]
+			if int(used[n["action"]]) >= pool.size():
+				continue
+			var fp_node: Node3D = pool[int(used[n["action"]])]
+			used[n["action"]] = int(used[n["action"]]) + 1
+			fp_node.visible = true
+			var k := clampf(dt / lead, 0.0, 1.0)
+			var target := _fp_target(n["action"])
+			fp_node.position = Vector3(target.x,
+				target.y + (0.05 * sin(t * 6.0 + float(n["time"]) * 3.0)
+					if not PAD_X.has(n["action"]) else 0.0),
+				lerpf(target.z, -30.0, pow(k, 0.92)))
+			# 脚印方块滑入时与底部大方块内框对齐（scale 1.0 时 1.08m 方块片）
+			fp_node.scale = Vector3.ONE * lerpf(1.0, 0.80, k)
+			if PAD_X.has(n["action"]) and dt <= 60.0 / float(n["bpm"]) * 0.5:
+				(fp_pad_mats[n["action"]] as ShaderMaterial).set_shader_parameter(
+					"emission_energy", 2.2)  # 方块预亮：马上踏这里
+			if n["action"] in HAND_ACTIONS and dt <= 60.0 / float(n["bpm"]) * 0.5:
+				(fp_hand_mats[n["action"]] as ShaderMaterial).set_shader_parameter(
+					"emission_energy", 2.6)  # 目标圈预亮：马上伸手到这里
+			fp_node.rotation = Vector3.ZERO
+			if n["action"] in HAND_ACTIONS:
+				fp_node.rotation.z = t * 1.8  # 球轨道环自旋
+				fp_node.rotation.y = sin(t * 3.0) * 0.30
+		return
+	for action in fp_pools:
+		for node in fp_pools[action]:
+			(node as Node3D).visible = false
+	var vp := get_viewport().get_visible_rect().size
+	var s := maxf(ui_scale, 0.6)
+	var lane_x := vp.x - 150.0 * s
+	var ring_y := vp.y - 170.0 * s
+	var top_y := 110.0 * s
+	var lane_used := 0
+	for node in lane_pool:
+		(node as PanelContainer).visible = false
+	for n in notes:
+		var dt: float = float(n["time"]) - song_t
+		var spb := 60.0 / float(n["bpm"])
+		var lead := spb * 2.0  # 提前 2 拍出现
+		if state != "play" or dt > lead or dt < -0.35 or n["judged"] != "":
+			continue
+		if lane_used >= lane_pool.size():
+			break
+		var node: PanelContainer = lane_pool[lane_used]
+		lane_used += 1
+		var info: Dictionary = ACTIONS[n["action"]]
+		(node.get_theme_stylebox("panel") as StyleBoxFlat).bg_color = info["color"]
+		(node.get_child(0) as Label).text = info["glyph"]
+		node.visible = true
+		var k := clampf(dt / lead, 0.0, 1.0)
+		node.position = Vector2(lane_x - 42 * s, lerpf(ring_y, top_y, k) - 42 * s)
+		node.scale = Vector2.ONE * lerpf(1.12, 0.82, k)
+		node.modulate.a = clampf(1.0 - k * 0.35, 0.6, 1.0)
+	# 判定圈显示下一个动作字
+	var nn := _next_note()
+	ring_label.text = ACTIONS[nn["action"]]["glyph"] if not nn.is_empty() else "♪"
+
+func _update_leader(delta: float, bpm: int) -> void:
+	# 领舞：Idle 底 + 动作叠加；无动作时随节拍律动。左右为镜像示范。
+	var phase := _beat_phase() if state == "play" else fmod(t * bpm / 60.0, 1.0)
+	var bob := absf(sin(phase * PI)) * 0.055
+	var x_off := 0.0
+	var y_off := bob
+	var yaw := 0.0
+	var k := 0.0
+	var action := ""
+	if leader_action != "":
+		leader_t += delta
+		var u := clampf(leader_t / leader_dur, 0.0, 1.0)
+		k = pow(sin(u * PI), 0.8)
+		action = leader_action
+		if leader_t >= leader_dur:
+			leader_action = ""
+			action = ""
+	avatar.play_native("Idle", 0.15)
+	avatar.advance_native(delta * (0.85 + bpm / 300.0))
+	var down_l := Vector3(0.24, -1.0, 0.05)
+	var down_r := Vector3(-0.24, -1.0, 0.05)
+	var sway := sin(phase * TAU) * 0.16
+	var arm_ul := Vector3(0.24, -1.0, sway)
+	var arm_ur := Vector3(-0.24, -1.0, -sway)
+	var arm_ll := Vector3(0.20, -0.75, 0.45)
+	var arm_lr := Vector3(-0.20, -0.75, 0.45)
+	match action:
+		"hand_lu", "hand_ld":
+			# 镜像：玩家左手伸左上/左下，领舞伸屏幕左侧的手（其右手，-X 侧）
+			var up := action == "hand_lu"
+			arm_ur = down_r.lerp(Vector3(-0.78, 0.88, 0.12) if up
+				else Vector3(-0.92, -0.42, 0.25), k)
+			arm_lr = Vector3(-0.70, 0.92, 0.15) if up else Vector3(-0.95, -0.30, 0.35)
+		"hand_ru", "hand_rd":
+			var up2 := action == "hand_ru"
+			arm_ul = down_l.lerp(Vector3(0.78, 0.88, 0.12) if up2
+				else Vector3(0.92, -0.42, 0.25), k)
+			arm_ll = Vector3(0.70, 0.92, 0.15) if up2 else Vector3(0.95, -0.30, 0.35)
+		"step_1", "step_2":
+			# 镜像：玩家踏左侧方块，领舞向屏幕左侧踏（其右腿）
+			x_off = (-0.52 if action == "step_1" else -0.28) * k
+			arm_ul = down_l.lerp(Vector3(0.85, -0.35, 0.10), k)
+			arm_ur = down_r.lerp(Vector3(-0.45, -0.85, 0.30), k)
+			avatar.set_bone_direction("rightUpperLeg",
+				Vector3(-0.12, -1.0, 0.0).lerp(Vector3(-0.58, -0.82, 0.08), k), "rightLowerLeg")
+			avatar.set_bone_direction("rightLowerLeg",
+				Vector3(-0.05, -1.0, 0.0).lerp(Vector3(-0.30, -1.0, -0.10), k), "rightFoot")
+		"step_3", "step_4":
+			x_off = (0.28 if action == "step_3" else 0.52) * k
+			arm_ur = down_r.lerp(Vector3(-0.85, -0.35, 0.10), k)
+			arm_ul = down_l.lerp(Vector3(0.45, -0.85, 0.30), k)
+			avatar.set_bone_direction("leftUpperLeg",
+				Vector3(0.12, -1.0, 0.0).lerp(Vector3(0.58, -0.82, 0.08), k), "leftLowerLeg")
+			avatar.set_bone_direction("leftLowerLeg",
+				Vector3(0.05, -1.0, 0.0).lerp(Vector3(0.30, -1.0, -0.10), k), "leftFoot")
+	avatar.set_arm_directions(arm_ul, arm_ll, arm_ur, arm_lr)
+	avatar.scale = Vector3.ONE * 0.62
+	avatar.position = Vector3(LEADER_X + x_off, LEADER_Y + y_off, 0)
+	avatar.rotation_degrees.y = rad_to_deg(yaw)
+
+
+func _update_fp_hud(delta: float) -> void:
+	# 目标圈命中闪光衰减 + 下一个手部音符的目标圈脉冲
+	var nn0 := _next_note() if state == "play" else {}
+	for key in fp_hand_flash:
+		if float(fp_hand_flash[key]) > 0.0:
+			fp_hand_flash[key] = maxf(0.0, float(fp_hand_flash[key]) - delta * 2.6)
+			(fp_hand_mats[key] as ShaderMaterial).set_shader_parameter(
+				"emission_energy", lerpf(1.4, 3.6, float(fp_hand_flash[key])))
+		var hring2: Node3D = fp_hand_rings[key]
+		if not nn0.is_empty() and nn0["action"] == key \
+				and float(nn0["time"]) - song_t <= 60.0 / float(nn0["bpm"]):
+			var hp := 0.80 * (1.0 + 0.10 * (0.5 + 0.5 * sin(t * 10.0)))
+			if float(fp_hand_flash[key]) <= 0.0:
+				hring2.scale = Vector3.ONE * hp
+		elif float(fp_hand_flash[key]) <= 0.0 and hring2.scale.x > 0.801:
+			hring2.scale = Vector3.ONE * 0.80
+	# 方块命中闪光衰减
+	for key in fp_pad_flash:
+		if float(fp_pad_flash[key]) > 0.0:
+			fp_pad_flash[key] = maxf(0.0, float(fp_pad_flash[key]) - delta * 2.6)
+			(fp_pad_mats[key] as ShaderMaterial).set_shader_parameter(
+				"emission_energy", lerpf(1.4, 3.4, float(fp_pad_flash[key])))
+	# 左右大箭头：下一个动作在该侧且临近时脉冲，命中闪光
+	var nn := _next_note() if state == "play" else {}
+	var near_left := false
+	var near_right := false
+	if not nn.is_empty() and float(nn["time"]) - song_t <= 60.0 / float(nn["bpm"]):
+		near_left = nn["action"] in ["step_1", "step_2", "hand_lu", "hand_ld"]
+		near_right = nn["action"] in ["step_3", "step_4", "hand_ru", "hand_rd"]
+	for side in ["left", "right"]:
+		arrow_flash[side] = maxf(0.0, float(arrow_flash[side]) - delta * 2.8)
+	var pulse := 0.5 + 0.5 * sin(t * 9.0)
+	var la := 0.30 + (0.55 * pulse if near_left else 0.0) + 0.45 * float(arrow_flash["left"])
+	var ra := 0.30 + (0.55 * pulse if near_right else 0.0) + 0.45 * float(arrow_flash["right"])
+	arrow_l.color = Color(0.12, 0.85, 1.0, clampf(la, 0.0, 1.0))
+	arrow_r.color = Color(1.0, 0.28, 0.75, clampf(ra, 0.0, 1.0))
+	var ls := (1.22 if near_left else 1.0) + 0.25 * float(arrow_flash["left"])
+	var rs := (1.22 if near_right else 1.0) + 0.25 * float(arrow_flash["right"])
+	arrow_l.scale = Vector2.ONE * ls * maxf(ui_scale, 0.6)
+	arrow_r.scale = Vector2.ONE * rs * maxf(ui_scale, 0.6)
+	_update_preview()
+
+func _update_preview() -> void:
+	# 真实动作预留区骨骼模拟：跟随当前谱面动作演示（摄像头接入后换真人骨骼流）
+	if preview_panel == null or not preview_panel.visible:
+		return
+	var cx := 98.0
+	var sway := sin(t * 2.2) * 4.0
+	var bob := absf(sin(t * 3.0)) * 5.0
+	var pts := {
+		"head": Vector2(cx + sway, 34 - bob),
+		"neck": Vector2(cx + sway, 54 - bob),
+		"hip": Vector2(cx + sway * 0.6, 118 - bob),
+		"sh_l": Vector2(cx - 34 + sway, 62 - bob),
+		"sh_r": Vector2(cx + 34 + sway, 62 - bob),
+		"el_l": Vector2(cx - 52 + sway, 94 - bob),
+		"el_r": Vector2(cx + 52 + sway, 94 - bob),
+		"wr_l": Vector2(cx - 58 + sway, 126 - bob),
+		"wr_r": Vector2(cx + 58 + sway, 126 - bob),
+		"kn_l": Vector2(cx - 20, 158),
+		"kn_r": Vector2(cx + 20, 158),
+		"ft_l": Vector2(cx - 24, 202),
+		"ft_r": Vector2(cx + 24, 202),
+	}
+	var act := leader_action
+	var k := 0.0
+	if act != "":
+		k = pow(sin(clampf(leader_t / leader_dur, 0.0, 1.0) * PI), 0.8)
+	match act:
+		"hand_lu":
+			pts["el_l"] = pts["el_l"].lerp(Vector2(cx - 56, 34), k)
+			pts["wr_l"] = pts["wr_l"].lerp(Vector2(cx - 66, 4), k)
+		"hand_ld":
+			pts["el_l"] = pts["el_l"].lerp(Vector2(cx - 62, 100), k)
+			pts["wr_l"] = pts["wr_l"].lerp(Vector2(cx - 76, 138), k)
+		"hand_ru":
+			pts["el_r"] = pts["el_r"].lerp(Vector2(cx + 56, 34), k)
+			pts["wr_r"] = pts["wr_r"].lerp(Vector2(cx + 66, 4), k)
+		"hand_rd":
+			pts["el_r"] = pts["el_r"].lerp(Vector2(cx + 62, 100), k)
+			pts["wr_r"] = pts["wr_r"].lerp(Vector2(cx + 76, 138), k)
+		"step_1", "step_2":
+			var reach := 46.0 if act == "step_1" else 26.0
+			pts["ft_l"] = pts["ft_l"].lerp(Vector2(cx - 24 - reach, 196), k)
+			pts["kn_l"] = pts["kn_l"].lerp(Vector2(cx - 20 - reach * 0.7, 150), k)
+			pts["hip"] = pts["hip"].lerp(Vector2(cx - reach * 0.35, 116), k)
+		"step_3", "step_4":
+			var reach2 := 26.0 if act == "step_3" else 46.0
+			pts["ft_r"] = pts["ft_r"].lerp(Vector2(cx + 24 + reach2, 196), k)
+			pts["kn_r"] = pts["kn_r"].lerp(Vector2(cx + 20 + reach2 * 0.7, 150), k)
+			pts["hip"] = pts["hip"].lerp(Vector2(cx + reach2 * 0.35, 116), k)
+	for rec in skel_lines:
+		(rec["line"] as Line2D).points = PackedVector2Array([pts[rec["a"]], pts[rec["b"]]])
+	for rec in skel_joints:
+		(rec["dot"] as Polygon2D).position = pts[rec["name"]]

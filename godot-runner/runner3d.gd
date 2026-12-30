@@ -37,18 +37,46 @@ var ui_body: Label
 var ui_hint: Label
 var ui_count: Label
 var sel_idx := 0
-const MODELS := ["活力少女", "Fumiriya", "机器人", "雪人", "Q版少女"]
-const MODEL_PATHS := ["res://assets/AvatarSample_A.vrm", "res://assets/Fumiriya.vrm",
+# 角色组（2026-12-29 v21）：KayKit 为默认主角组（与低多边形背景同风格），
+# Quaternius 现代装补充，VRM/机器人/雪人保留可选
+const MODELS := ["游侠", "骑士", "休闲女孩", "休闲男孩", "活力少女", "Fumiriya", "机器人", "雪人", "Q版少女"]
+const MODEL_PATHS := ["res://assets/characters/KayKit_Rogue.glb",
+	"res://assets/characters/KayKit_Knight.glb",
+	"res://assets/characters/Casual_Female.gltf",
+	"res://assets/characters/Casual_Male.gltf",
+	"res://assets/AvatarSample_A.vrm", "res://assets/Fumiriya.vrm",
 	"res://assets/Robot.glb", "res://assets/Yeti.gltf", "res://assets/AvatarSample_A.vrm"]
-const MODEL_NOTES := ["", "CC0 · VRoid Project", "CC0 · Quaternius", "CC0 · Quaternius", "比例演示"]
-# 模型原生身高不一（机器人约3m/雪人约2.1m），缩放至与 VRM 相近占屏
-const MODEL_SCALES := [Vector3.ONE, Vector3.ONE, Vector3.ONE * 0.42,
+const MODEL_NOTES := ["CC0 · KayKit", "CC0 · KayKit", "CC0 · Quaternius", "CC0 · Quaternius",
+	"", "CC0 · VRoid Project", "CC0 · Quaternius", "CC0 · Quaternius", "比例演示"]
+# 模型原生身高不一（KayKit/Quaternius 约3.3m/机器人约3m/雪人约2.1m），缩放至约1.6m占屏
+const MODEL_SCALES := [Vector3.ONE * 0.62, Vector3.ONE * 0.62,
+	Vector3.ONE * 0.505, Vector3.ONE * 0.487,
+	Vector3.ONE, Vector3.ONE, Vector3.ONE * 0.42,
 	Vector3.ONE * 0.68, Vector3(1.15, 0.95, 1.15)]
 # 非 VRM 描边宽度（本地单位；机器人网格厘米级）
-const MODEL_OUTLINE := [0.0, 0.0, 0.00012, 0.012, 0.0]
-const MODEL_HIPS_SCALE := [1.0, 1.0, 0.01, 1.0, 1.0]
-# 机器人/雪人骨骼与 VRM 动捕片段约定不同，改用模型自带动画
-const MODEL_NATIVE := [false, false, true, true, false]
+const MODEL_OUTLINE := [0.018, 0.018, 0.022, 0.022, 0.0, 0.0, 0.00012, 0.012, 0.0]
+const MODEL_HIPS_SCALE := [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.01, 1.0, 1.0]
+# 非 VRM 骨骼与动捕片段约定不同，改用模型自带动画 + 程序叠加
+const MODEL_NATIVE := [true, true, true, true, false, false, true, true, false]
+# native 模型脚底偏移（缩放后米）：KayKit 原点在脚下约0.16m
+const MODEL_Y_OFFSET := [0.16, 0.16, 0.01, 0.01, 0.0, 0.0, 0.0, 0.0, 0.0]
+const Q_IDX := 8  # Q版少女下标
+# native 动作映射：跑/跳/出拳/摘星用自带 clip，蹲无 clip 的程序叠加（squat=""）
+const MODEL_ANIMS := [
+	{"idle": "Idle", "run": "Running_A", "jump": "Jump_Full_Short",
+		"punch": "Unarmed_Melee_Attack_Punch_A", "star": "Cheer", "squat": ""},
+	{"idle": "Idle", "run": "Running_A", "jump": "Jump_Full_Short",
+		"punch": "Unarmed_Melee_Attack_Punch_A", "star": "Cheer", "squat": ""},
+	{"idle": "Idle", "run": "Run", "jump": "Jump", "punch": "Punch",
+		"star": "Victory", "squat": ""},
+	{"idle": "Idle", "run": "Run", "jump": "Jump", "punch": "Punch",
+		"star": "Victory", "squat": ""},
+	{}, {},
+	{"idle": "Idle", "run": "Running", "jump": "Jump", "punch": "Punch",
+		"star": "Wave", "squat": ""},
+	{"idle": "Idle", "run": "Run", "jump": "Jump", "punch": "Punch",
+		"star": "Wave", "squat": "Duck"},
+	{}]
 var sel2_idx := -1  # 双人 P2 角色，-1=自动取下一人物
 const SFX := {"success": "res://assets/audio/success.ogg",
 	"fail": "res://assets/audio/fail.ogg", "hit": "res://assets/audio/hit.ogg",
@@ -183,6 +211,10 @@ var tutorial_panel: PanelContainer
 var tutorial_body: Label
 var record_v20 := false
 var v20_stage := 0
+# 游戏选择（v22）：大厅 G 切换跑酷/律动跟练，static 跨场景保留选择
+static var game_choice := "runner"  # runner / rhythm
+var record_v22 := false
+var v22_stage := 0
 var v20_t := 0.0
 var v20_last_ms := 0
 
@@ -649,10 +681,10 @@ func _apply_idle_pose(delta: float) -> void:
 	pose["bones"] = bones
 	avatar.apply_clip_pose(pose)
 	# 大腿略外分、小腿回收，脚距约一拳宽，不并脚僵立也不交叉
-	avatar.set_bone_direction("leftUpperLeg", Vector3(0.10, -1.0, 0.0))
-	avatar.set_bone_direction("rightUpperLeg", Vector3(-0.10, -1.0, 0.0))
-	avatar.set_bone_direction("leftLowerLeg", Vector3(-0.035, -1.0, 0.0))
-	avatar.set_bone_direction("rightLowerLeg", Vector3(0.035, -1.0, 0.0))
+	avatar.set_bone_direction("leftUpperLeg", Vector3(0.10, -1.0, 0.0), "leftLowerLeg")
+	avatar.set_bone_direction("rightUpperLeg", Vector3(-0.10, -1.0, 0.0), "rightLowerLeg")
+	avatar.set_bone_direction("leftLowerLeg", Vector3(-0.035, -1.0, 0.0), "leftFoot")
+	avatar.set_bone_direction("rightLowerLeg", Vector3(0.035, -1.0, 0.0), "rightFoot")
 	# 手臂同步改自然下垂（idle 片段原手臂前伸偏僵），只留呼吸微摆
 	var sway := sin(t * 1.4) * 0.03
 	avatar.set_arm_directions(
@@ -710,6 +742,13 @@ func _ready() -> void:
 		elif arg == "--record-v20":
 			demo = true
 			record_v20 = true
+		elif arg == "--rhythm" and not embedded:
+			game_choice = "rhythm"
+			get_tree().change_scene_to_file.call_deferred("res://rhythm.tscn")
+			return
+		elif arg in ["--record-v22", "--record-v23", "--record-v24", "--record-v25", "--record-v26", "--record-v27"] and not embedded:
+			demo = true  # 绕过首次引导；流程由 _v22_tick 驱动
+			record_v22 = true
 		elif arg.begins_with("--shot="):
 			shot_path = arg.trim_prefix("--shot=")
 		elif arg.begins_with("--shot-frame="):
@@ -1659,11 +1698,19 @@ func _build_hud() -> void:
 func _load_avatar_model() -> void:
 	avatar.outline_width = 0.0 if embedded else MODEL_OUTLINE[sel_idx]
 	avatar.hips_scale = MODEL_HIPS_SCALE[sel_idx]
-	avatar.head_scale = 1.9 if sel_idx == 4 else 1.0
-	avatar.limb_scale = 0.72 if sel_idx == 4 else 1.0
-	ground_clamp = 0.35 if sel_idx == 4 else 0.12
+	avatar.head_scale = 1.9 if sel_idx == Q_IDX else 1.0
+	avatar.limb_scale = 0.72 if sel_idx == Q_IDX else 1.0
+	ground_clamp = 0.35 if sel_idx == Q_IDX else 0.12
+	# Quaternius Casual 材质校正为运动配色（镜像文件材质色压暗）
+	avatar.material_palette = {}
+	if sel_idx in [2, 3]:
+		avatar.material_palette = {"Skin": Color(0.96, 0.76, 0.62),
+			"Hair": Color(0.32, 0.20, 0.14),
+			"Shirt": Color(0.98, 0.45, 0.42) if sel_idx == 2 else Color(0.20, 0.62, 0.72),
+			"Pants": Color(0.25, 0.32, 0.55), "Belt": Color(0.45, 0.30, 0.18)}
 	avatar.load_model(MODEL_PATHS[sel_idx])
 	avatar.scale = MODEL_SCALES[sel_idx]
+	avatar.position.y = MODEL_Y_OFFSET[sel_idx]
 	if avatar.clips.is_empty():
 		avatar.load_clips("res://assets/anim_clips.json")
 	avatar.sharpen_materials()
@@ -1747,6 +1794,16 @@ func _process(delta: float) -> void:
 	_dev_observe(delta)
 	if record_v20 and not embedded:
 		_v20_tick()
+	if record_v22 and not embedded and state == "lobby":
+		# v22 录制：大厅展示游戏选择 -> 切到律动 -> 进入律动场景自动演示
+		if v22_stage == 0 and state_t > 0.9:
+			v22_stage = 1
+			game_choice = "rhythm"
+			_refresh_lobby_text()
+		elif v22_stage == 1 and state_t > 1.8:
+			v22_stage = 2
+			get_tree().change_scene_to_file("res://rhythm.tscn")
+			return
 	if paused_game:
 		return  # 时间已冻结（time_scale=0），只等菜单输入
 	if two_p_layer != null:
@@ -1769,7 +1826,7 @@ func _process(delta: float) -> void:
 			cam.position = Vector3(0, 1.9, 6.4)
 			cam.rotation_degrees = Vector3(-6, 0, 0)
 			if MODEL_NATIVE[sel_idx]:
-				avatar.play_native("Idle", 0.0)
+				avatar.play_native(_native_anim("idle"), 0.0)
 				avatar.advance_native(0.4)
 			else:
 				_apply_idle_pose(0.0)
@@ -1818,9 +1875,9 @@ func _process(delta: float) -> void:
 			if action_name != "":
 				_update_avatar(delta)
 			elif MODEL_NATIVE[sel_idx]:
-				avatar.play_native("Idle")
+				avatar.play_native(_native_anim("idle"))
 				avatar.advance_native(delta)
-				avatar.position.y = 0.0
+				avatar.position.y = MODEL_Y_OFFSET[sel_idx]
 			else:
 				_apply_idle_pose(delta)
 			if tutorial_wait > 0.0:
@@ -1836,9 +1893,9 @@ func _process(delta: float) -> void:
 			return
 		# 非游戏状态：人物待机呼吸/轻摆，场景静止；下半身修正为自然站立
 		if MODEL_NATIVE[sel_idx]:
-			avatar.play_native("Idle")
+			avatar.play_native(_native_anim("idle"))
 			avatar.advance_native(delta)
-			avatar.position.y = 0.0
+			avatar.position.y = MODEL_Y_OFFSET[sel_idx]
 		else:
 			_apply_idle_pose(delta)
 		if state == "countdown":
@@ -1856,7 +1913,7 @@ func _process(delta: float) -> void:
 				tw.tween_property(ui_count, "modulate:a", 1.0, 0.18)
 			if state_t >= 3.6:
 				_enter_state("play")
-		if demo and not embedded:
+		if demo and not embedded and not record_v22:
 			if state == "lobby" and state_t > 2.2:
 				_enter_state("select")
 			elif state == "select" and state_t > 2.0:
@@ -2055,33 +2112,38 @@ func _jump_hips_curve(u: float) -> float:
 	else:
 		return -0.15 * sin((u - 0.85) / 0.15 * PI)
 
+func _native_anim(key: String) -> String:
+	return str(MODEL_ANIMS[sel_idx].get(key, "Idle"))
+
 func _update_native_avatar(delta: float) -> void:
-	# 机器人/雪人：自带动画为主（跑/跳/出拳/挥手摘星/雪人蹲），
-	# 单脚平衡叠加侧平举、高抬腿加速跑、机器人蹲用卡通压扁
-	var base := "Running" if sel_idx == 2 else "Run"
+	# native 角色（KayKit/Quaternius/机器人/雪人）：自带动画为主，
+	# 蹲（无 clip）/摘星左右/单脚/高抬腿程序叠加；判定/计分与 VRM 一致
+	var base := _native_anim("run")
 	var speed := 1.15
 	var squash := 1.0
+	var k := 0.0
 	if action_name != "":
 		action_t += delta
 		var u: float = clampf(action_t / 0.95, 0.0, 1.0)
-		var k := _action_envelope(u)
+		k = _action_envelope(u)
 		match action_name:
 			"mudpit":
-				avatar.play_native("Jump")
+				avatar.play_native(_native_anim("jump"))
 				speed = 1.6
 			"brick":
-				avatar.play_native("Punch")
+				avatar.play_native(_native_anim("punch"))
 				speed = 1.5
 			"star_left", "star_right":
-				avatar.play_native("Wave")
+				avatar.play_native(_native_anim("star"))
 				speed = 1.4
 			"bar":
-				if sel_idx == 3:
-					avatar.play_native("Duck")
+				if _native_anim("squat") != "":
+					avatar.play_native(_native_anim("squat"))
 					speed = 1.3
 				else:
 					avatar.play_native(base)
-					squash = 1.0 - 0.24 * k
+					speed = 0.55
+					squash = 1.0 - 0.20 * k
 			"beam":
 				avatar.play_native(base)
 				speed = 0.45
@@ -2096,14 +2158,64 @@ func _update_native_avatar(delta: float) -> void:
 		avatar.seek_native(0.45)
 	else:
 		avatar.advance_native(delta * speed)
-	if action_name == "beam":
-		var kk := _action_envelope(clampf(action_t / 0.95, 0.0, 1.0))
+	# 程序叠加（在 native 动画姿态之上）
+	if action_name == "star_left" or action_name == "star_right":
+		# 摘星左右区分：目标手上举、另一手下垂（自带 clip 双手同举）
+		var up := Vector3(0.72, 0.92, 0.12)  # Q版手臂短，斜上举才不被头/兜帽挡住
+		var down := Vector3(0.22, -1.0, 0.0)
+		if action_name == "star_left":
+			avatar.set_arm_directions(
+				down.lerp(up, k), Vector3(0.18, -0.6, 0.2).lerp(Vector3(0.62, 0.95, 0.15), k),
+				Vector3(-0.22, -1.0, 0.0), Vector3(-0.18, -0.6, 0.2))
+		else:
+			avatar.set_arm_directions(
+				Vector3(0.22, -1.0, 0.0), Vector3(0.18, -0.6, 0.2),
+				Vector3(-0.22, -1.0, 0.0).lerp(Vector3(-0.72, 0.92, 0.12), k),
+				Vector3(-0.18, -0.6, 0.2).lerp(Vector3(-0.62, 0.95, 0.15), k))
+	elif action_name == "beam":
 		avatar.set_arm_directions(
-			Vector3(1.0, -0.12, 0.05).lerp(Vector3(0.22, -1.0, 0.0), 1.0 - kk),
+			Vector3(1.0, -0.12, 0.05).lerp(Vector3(0.22, -1.0, 0.0), 1.0 - k),
 			Vector3(1.0, -0.05, 0.1), Vector3(-1.0, -0.12, 0.05), Vector3(-1.0, -0.05, 0.1))
+		avatar.set_bone_direction("leftUpperLeg",
+			Vector3(0.12, -1.0, 0.0).lerp(Vector3(0.15, -0.15, 1.0), k), "leftLowerLeg")
+		avatar.set_bone_direction("leftLowerLeg",
+			Vector3(0.05, -1.0, 0.0).lerp(Vector3(0.08, -1.0, -0.15), k), "leftFoot")
+	elif action_name == "bar" and _native_anim("squat") == "":
+		# 蹲叠加：屈膝屈髋+躯干前倾+双臂前伸（配合压扁）
+		avatar.set_bone_direction("leftUpperLeg",
+			Vector3(0.12, -1.0, 0.0).lerp(Vector3(0.18, -0.55, 0.85), k), "leftLowerLeg")
+		avatar.set_bone_direction("rightUpperLeg",
+			Vector3(-0.12, -1.0, 0.0).lerp(Vector3(-0.18, -0.55, 0.85), k), "rightLowerLeg")
+		avatar.set_bone_direction("leftLowerLeg",
+			Vector3(0.05, -1.0, 0.0).lerp(Vector3(0.08, -1.0, -0.30), k), "leftFoot")
+		avatar.set_bone_direction("rightLowerLeg",
+			Vector3(-0.05, -1.0, 0.0).lerp(Vector3(-0.08, -1.0, -0.30), k), "rightFoot")
+		avatar.set_bone_direction("spine",
+			Vector3(0, 1.0, 0.0).lerp(Vector3(0, 1.0, 0.30), k), "chest")
+		avatar.set_arm_directions(
+			Vector3(0.22, -1.0, 0.0).lerp(Vector3(0.62, -0.62, 0.72), k),
+			Vector3(0.5, -0.55, 0.8), Vector3(-0.22, -1.0, 0.0).lerp(Vector3(-0.62, -0.62, 0.72), k),
+			Vector3(-0.5, -0.55, 0.8))
+	elif action_name == "puddle":
+		# 高抬腿叠加：下肢快速交替提膝（加速跑之上）
+		var hk := sin(t * 17.0)
+		var lift_l := maxf(0.0, hk) * k
+		var lift_r := maxf(0.0, -hk) * k
+		avatar.set_bone_direction("leftUpperLeg",
+			Vector3(0.12, -1.0, 0.1).lerp(Vector3(0.15, -0.10, 1.0), lift_l), "leftLowerLeg")
+		avatar.set_bone_direction("rightUpperLeg",
+			Vector3(-0.12, -1.0, 0.1).lerp(Vector3(-0.15, -0.10, 1.0), lift_r), "rightLowerLeg")
+		avatar.set_bone_direction("leftLowerLeg",
+			Vector3(0.05, -1.0, -0.1).lerp(Vector3(0.08, -1.0, -0.35), lift_l), "leftFoot")
+		avatar.set_bone_direction("rightLowerLeg",
+			Vector3(-0.05, -1.0, -0.1).lerp(Vector3(-0.08, -1.0, -0.35), lift_r), "rightFoot")
+	elif glide_t > 0.0 and action_name == "":
+		avatar.set_arm_directions(
+			Vector3(0.95, -0.25, -0.25), Vector3(0.95, -0.2, -0.1),
+			Vector3(-0.95, -0.25, -0.25), Vector3(-0.95, -0.2, -0.1))
 	avatar.scale = MODEL_SCALES[sel_idx]
 	avatar.scale.y *= squash
-	avatar.position.y = 0.0
+	avatar.position.y = MODEL_Y_OFFSET[sel_idx]
 	if blob_shadow != null:
 		(blob_shadow.material_override as StandardMaterial3D).albedo_color.a = 0.6
 	for fb in foot_blobs:
@@ -2375,14 +2487,15 @@ func _build_flow_ui() -> void:
 	tutorial_panel.add_child(tutorial_body)
 
 func _refresh_lobby_text() -> void:
-	ui_title.text = "体感跑酷"
-	ui_body.text = "跟着障碍做动作\n蹲 · 跳 · 举手 · 出拳\n\n模式：%s · 主题：%s\n画质：%s · 半速：%s\n最佳成绩  ★ %d   %dm" % [
+	ui_title.text = "体感游戏"
+	ui_body.text = "跟着障碍做动作\n蹲 · 跳 · 举手 · 出拳\n\n游戏：%s\n模式：%s · 主题：%s\n画质：%s · 半速：%s\n最佳成绩  ★ %d   %dm" % [
+		"音乐律动跟练" if game_choice == "rhythm" else "体感跑酷",
 		"双人分屏" if mode_2p else "单人",
 		"未来赛道" if _is_future() else "田园",
 		QUALITY_NAMES[quality],
 		"开" if dev_slow else "关",
 		int(best.get("score",0)), int(best.get("dist",0))]
-	ui_hint.text = "回车开始 · O设置 · H新手引导\n1单人 2双人 · T主题 · F10画质 · F9半速\nW跳 S蹲 Q左手 E右手\nF出拳 R单脚 T高抬腿"
+	ui_hint.text = "回车开始 · G切换游戏 · O设置 · H新手引导\n1单人 2双人 · T主题 · F10画质 · F9半速\nW跳 S蹲 Q左手 E右手\nF出拳 R单脚 T高抬腿"
 
 func _layout_ui_panel(left_side: bool) -> void:
 	# 大厅/选人：面板靠左，右侧留给 Avatar（原居中 0.94 不透明面板把人物整个挡住）；
@@ -2453,7 +2566,9 @@ func _enter_state(st: String) -> void:
 		hud_next.text = "下一个：跑步"
 		hud_next_panel.offset_left = -18.0 - hud_next_panel.get_minimum_size().x
 		hud_next_panel.offset_right = -18.0
-	elif st == "result":
+	if blob_shadow != null and st in ["lobby", "select", "countdown", "tutorial"]:
+		blob_shadow.position.x = avatar.position.x
+	if st == "result":
 		if embedded:
 			if dust != null:
 				dust.emitting = false
@@ -2686,6 +2801,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if state == "lobby":
 		match kc:
+			KEY_G:
+				game_choice = "rhythm" if game_choice == "runner" else "runner"
+				_refresh_lobby_text()
+				return
 			KEY_1:
 				mode_2p = false
 				_enter_state("lobby")
@@ -2711,7 +2830,11 @@ func _unhandled_input(event: InputEvent) -> void:
 				return
 	if event.is_action_pressed("ui_accept"):
 		match state:
-			"lobby": _enter_state("select")
+			"lobby":
+				if game_choice == "rhythm":
+					get_tree().change_scene_to_file("res://rhythm.tscn")
+				else:
+					_enter_state("select")
 			"select":
 				if mode_2p:
 					_start_two_player()

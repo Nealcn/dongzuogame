@@ -18,23 +18,23 @@ const ALIASES := {
 	"chest": ["chest", "Chest", "J_Bip_C_Chest", "Torso"],
 	"neck": ["neck", "Neck", "J_Bip_C_Neck"],
 	"head": ["head", "Head", "J_Bip_C_Head"],
-	"leftUpperArm": ["leftUpperArm", "LeftUpperArm", "J_Bip_L_UpperArm", "UpperArm.L"],
-	"rightUpperArm": ["rightUpperArm", "RightUpperArm", "J_Bip_R_UpperArm", "UpperArm.R"],
-	"leftLowerArm": ["leftLowerArm", "LeftLowerArm", "J_Bip_L_LowerArm", "LowerArm.L"],
-	"rightLowerArm": ["rightLowerArm", "RightLowerArm", "J_Bip_R_LowerArm", "LowerArm.R"],
-	"leftHand": ["leftHand", "LeftHand", "J_Bip_L_Hand", "Palm1.L", "Middle1.L"],
-	"rightHand": ["rightHand", "RightHand", "J_Bip_R_Hand", "Palm1.R", "Middle1.R"],
-	"leftUpperLeg": ["leftUpperLeg", "LeftUpperLeg", "J_Bip_L_UpperLeg", "UpperLeg.L"],
-	"rightUpperLeg": ["rightUpperLeg", "RightUpperLeg", "J_Bip_R_UpperLeg", "UpperLeg.R"],
-	"leftLowerLeg": ["leftLowerLeg", "LeftLowerLeg", "J_Bip_L_LowerLeg", "LowerLeg.L"],
-	"rightLowerLeg": ["rightLowerLeg", "RightLowerLeg", "J_Bip_R_LowerLeg", "LowerLeg.R"],
-	"leftFoot": ["leftFoot", "LeftFoot", "J_Bip_L_Foot", "Foot.L"],
-	"rightFoot": ["rightFoot", "RightFoot", "J_Bip_R_Foot", "Foot.R"],
+	"leftUpperArm": ["leftUpperArm", "LeftUpperArm", "J_Bip_L_UpperArm", "UpperArm.L", "upperarm.l"],
+	"rightUpperArm": ["rightUpperArm", "RightUpperArm", "J_Bip_R_UpperArm", "UpperArm.R", "upperarm.r"],
+	"leftLowerArm": ["leftLowerArm", "LeftLowerArm", "J_Bip_L_LowerArm", "LowerArm.L", "lowerarm.l"],
+	"rightLowerArm": ["rightLowerArm", "RightLowerArm", "J_Bip_R_LowerArm", "LowerArm.R", "lowerarm.r"],
+	"leftHand": ["leftHand", "LeftHand", "J_Bip_L_Hand", "Palm1.L", "Middle1.L", "hand.l", "Fist.L"],
+	"rightHand": ["rightHand", "RightHand", "J_Bip_R_Hand", "Palm1.R", "Middle1.R", "hand.r", "Fist.R"],
+	"leftUpperLeg": ["leftUpperLeg", "LeftUpperLeg", "J_Bip_L_UpperLeg", "UpperLeg.L", "upperleg.l"],
+	"rightUpperLeg": ["rightUpperLeg", "RightUpperLeg", "J_Bip_R_UpperLeg", "UpperLeg.R", "upperleg.r"],
+	"leftLowerLeg": ["leftLowerLeg", "LeftLowerLeg", "J_Bip_L_LowerLeg", "LowerLeg.L", "lowerleg.l"],
+	"rightLowerLeg": ["rightLowerLeg", "RightLowerLeg", "J_Bip_R_LowerLeg", "LowerLeg.R", "lowerleg.r"],
+	"leftFoot": ["leftFoot", "LeftFoot", "J_Bip_L_Foot", "Foot.L", "foot.l"],
+	"rightFoot": ["rightFoot", "RightFoot", "J_Bip_R_Foot", "Foot.R", "foot.r"],
 	"upperChest": ["upperChest", "UpperChest", "J_Bip_C_UpperChest"],
 	"leftShoulder": ["leftShoulder", "LeftShoulder", "J_Bip_L_Shoulder", "Shoulder.L"],
 	"rightShoulder": ["rightShoulder", "RightShoulder", "J_Bip_R_Shoulder", "Shoulder.R"],
-	"leftToes": ["leftToes", "LeftToes", "J_Bip_L_ToeBase"],
-	"rightToes": ["rightToes", "RightToes", "J_Bip_R_ToeBase"],
+	"leftToes": ["leftToes", "LeftToes", "J_Bip_L_ToeBase", "toes.l"],
+	"rightToes": ["rightToes", "RightToes", "J_Bip_R_ToeBase", "toes.r"],
 }
 
 func load_model(path: String) -> bool:
@@ -43,6 +43,7 @@ func load_model(path: String) -> bool:
 		remove_child(c)
 		c.queue_free()
 	skeleton = null
+	_toon_cache.clear()
 	bone_idx.clear()
 	rest_pose.clear()
 	var inst: Node = null
@@ -59,12 +60,13 @@ func load_model(path: String) -> bool:
 			return false
 		inst = doc.generate_scene(state)
 	add_child(inst)
+	_hide_weapons(inst)
 	native_player = _find_anim_player(inst)
 	if native_player != null:
 		native_player.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
 		for anim_name in native_player.get_animation_list():
 			var anim := native_player.get_animation(anim_name)
-			if anim_name in ["Idle", "Running", "Run", "Walking", "Walk"]:
+			if anim_name in ["Idle", "Running", "Run", "Walking", "Walk", "Running_A", "Running_B", "Cheer", "Victory", "Wave"]:
 				anim.loop_mode = Animation.LOOP_LINEAR
 		print("Avatar native anims: ", native_player.get_animation_list())
 	skeleton = _find_skeleton(inst)
@@ -86,6 +88,15 @@ func load_model(path: String) -> bool:
 		all_names.append(skeleton.get_bone_name(i))
 	print("Avatar all bones (", all_names.size(), "): ", all_names)
 	return true
+
+## KayKit 武器/盾牌是独立节点，健身游戏藏掉（披风/头盔保留）
+const HIDE_KEYS := ["Sword", "Shield", "Knife", "Crossbow", "Throwable"]
+func _hide_weapons(n: Node) -> void:
+	for key in HIDE_KEYS:
+		if key in n.name and n is Node3D:
+			(n as Node3D).visible = false
+	for c in n.get_children():
+		_hide_weapons(c)
 
 func _find_anim_player(n: Node) -> AnimationPlayer:
 	if n is AnimationPlayer:
@@ -135,7 +146,7 @@ func set_pose(pose: Dictionary) -> void:
 
 ## 按目标方向摆骨骼（模型空间，+Z 为人物前方，+Y 上，左手边 +X）。
 ## dir 为肢体指向（骨骼 Y 轴方向）。在 set_pose 之后调用，父骨骼姿态会被考虑。
-func set_bone_direction(std_name: String, dir: Vector3) -> void:
+func set_bone_direction(std_name: String, dir: Vector3, child_std := "") -> void:
 	if skeleton == null or not bone_idx.has(std_name):
 		return
 	var i: int = bone_idx[std_name]
@@ -150,7 +161,14 @@ func set_bone_direction(std_name: String, dir: Vector3) -> void:
 		parent_rest_global = skeleton.get_bone_global_rest(parent)
 	var delta := parent_global.basis * parent_rest_global.basis.inverse()
 	var base_global_basis := delta * rest_global.basis
+	# 肢体方向取「本骨骼 -> 子骨骼」rest 向量：KayKit/Quaternius 骨骼 Y 轴
+	# 不是肢体方向，旧假设（basis.y）会让叠加动作歪到侧面
 	var cur_dir := base_global_basis.y.normalized()
+	if child_std != "" and bone_idx.has(child_std):
+		var child_rest := skeleton.get_bone_global_rest(bone_idx[child_std]).origin
+		var limb := child_rest - rest_global.origin
+		if limb.length() > 0.001:
+			cur_dir = (delta * limb).normalized()
 	var target := dir.normalized()
 	var q := Quaternion(cur_dir, target)
 	var new_global_basis := Basis(q) * base_global_basis
@@ -159,10 +177,10 @@ func set_bone_direction(std_name: String, dir: Vector3) -> void:
 
 func set_arm_directions(upper_l: Vector3, lower_l: Vector3,
 		upper_r: Vector3, lower_r: Vector3) -> void:
-	set_bone_direction("leftUpperArm", upper_l)
-	set_bone_direction("leftLowerArm", lower_l)
-	set_bone_direction("rightUpperArm", upper_r)
-	set_bone_direction("rightLowerArm", lower_r)
+	set_bone_direction("leftUpperArm", upper_l, "leftLowerArm")
+	set_bone_direction("leftLowerArm", lower_l, "leftHand")
+	set_bone_direction("rightUpperArm", upper_r, "rightLowerArm")
+	set_bone_direction("rightLowerArm", lower_r, "rightHand")
 
 # --- 动捕动画片段（离线重定向烘焙，见 tools/retarget_ual.py） ---
 var clips := {}
@@ -272,6 +290,8 @@ func apply_proportions() -> void:
 		if bone_idx.has(std_name):
 			skeleton.set_bone_pose_scale(bone_idx[std_name], Vector3.ONE * limb_scale)
 var _toon_cache := {}
+## 材质名 -> 覆盖色（Quaternius Casual 镜像文件材质色压暗，接入时校正为运动配色）
+var material_palette := {}
 var _white_outline: GradientTexture2D = null
 
 func _white_outline_tex() -> GradientTexture2D:
@@ -306,7 +326,8 @@ func _toonify(sm: StandardMaterial3D) -> ShaderMaterial:
 		return _toon_cache[sm.get_instance_id()]
 	var m := ShaderMaterial.new()
 	m.shader = TOON_SHADER
-	m.set_shader_parameter("albedo_color", sm.albedo_color)
+	m.set_shader_parameter("albedo_color",
+		material_palette.get(sm.resource_name, sm.albedo_color))
 	if sm.albedo_texture != null:
 		m.set_shader_parameter("albedo_texture", sm.albedo_texture)
 		m.set_shader_parameter("use_texture", 1.0)

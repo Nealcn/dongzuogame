@@ -146,3 +146,18 @@
 - 新手引导：首次进入（tutorial_done=false 且非演示）自动进入；大厅按 H 或设置内可重进。逐个练七个判定动作（跳/蹲/左手/右手/出拳/单脚/高抬腿），当前障碍展示在人物前方，提示条显示动作+按键+要领，成功有飘字/粒子/音效反馈后自动下一项，错动作提示重试；Esc 跳过。全部练完标记 tutorial_done 并进选人。键盘版先行，文案预留摄像头版（「直接做这个动作」）。
 - 状态机扩展：`tutorial` 为独立状态，不计分不扣命，判定不走正式窗口；正式判定规则（§3-§6）不变。
 - 演示：`--record-v20` 自动走设置→引导→游戏→暂停→继续。
+
+## 15. KayKit + Quaternius 角色组（2026-12-29 v21）
+
+- 角色共 9 个，选人 ←→ 切换，双人 P2 自动取下一人物：游侠 / 骑士（KayKit Adventurers，CC0，藏武器盾牌）为默认主角组，休闲女孩 / 休闲男孩（Quaternius Ultimate Animated Character，CC0，材质校正为运动配色）补充，活力少女 / Fumiriya / 机器人 / 雪人 / Q版少女保留可选。默认 sel_idx=0 游侠，双人默认游侠 vs 骑士。
+- native 角色动作映射（MODEL_ANIMS）：跑/跳/出拳/摘星用模型自带 clip（KayKit Running_A/Jump_Full_Short/Unarmed_Melee_Attack_Punch_A/Cheer；Quaternius Run/Jump/Punch/Victory）；蹲无专用 clip，程序叠加屈膝屈髋+躯干前倾+双臂前伸+压扁（雪人用 Duck）；摘星左右靠手臂方向叠加区分（斜上举，防 Q 版短臂被头挡）；单脚=慢跑+侧平举+提膝叠加；高抬腿=加速跑+交替提膝叠加。判定/计分与 VRM 一致。
+- 骨骼别名：KayKit 小写骨骼（upperarm.l 等）与 Quaternius Fist.L/R 已加入 avatar.gd ALIASES，真人镜像骨骼流可映射；set_bone_direction 改用子骨骼方向计算肢体朝向（KayKit/Quaternius 骨骼 Y 轴非肢体方向）。
+- 缩放/触地：KayKit x0.62、脚底偏移 0.16m；Quaternius 女 x0.505/男 x0.487、偏移 0.01m；统一约 1.6m 占屏。toon 描边本地宽度 KayKit 0.018、Quaternius 0.022。
+- 许可证：assets/LICENSE-KayKit.txt、assets/LICENSE-Quaternius-Casual.txt（Quaternius 文件经 GitHub 镜像取得、官方包 CC0，材质压暗已在代码校正，正式发布前建议官方包复核）。
+
+## 16. 游戏选择与音乐律动跟练（2026-12-30 v22）
+
+- 大厅按 G 切换游戏（体感跑酷 / 音乐律动跟练），回车进入所选游戏；选择跨场景保留，
+  律动 Esc 回大厅后仍停留在律动选项。命令行 `--rhythm` 直达律动，`--record-v22` 录制演示。
+- 律动为独立场景 rhythm.tscn，复用 Avatar 领舞（KayKit 游侠默认）与感知事件路由；
+  规则细节见 RULES-rhythm.md（BPM 三段递增、七动作、Perfect/Good/Miss 儿童宽松窗）。
