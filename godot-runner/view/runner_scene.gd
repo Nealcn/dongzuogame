@@ -87,6 +87,7 @@ const MODEL_OUTLINE := RunnerData.MODEL_OUTLINE
 const MODEL_HIPS_SCALE := RunnerData.MODEL_HIPS_SCALE
 const MODEL_NATIVE := RunnerData.MODEL_NATIVE
 const MODEL_Y_OFFSET := RunnerData.MODEL_Y_OFFSET
+const MODEL_ANKLE_Y := RunnerData.MODEL_ANKLE_Y
 const Q_IDX := RunnerData.Q_IDX
 const MODEL_ANIMS := RunnerData.MODEL_ANIMS
 var sel2_idx := -1  # 双人 P2 角色，-1=自动取下一人物
@@ -97,6 +98,7 @@ const SFX := {"success": "res://assets/audio/success.ogg",
 	"star": "res://assets/audio/star.ogg", "combo": "res://assets/audio/combo.ogg",
 	"milestone": "res://assets/audio/milestone.ogg"}
 var freeze_pose := ""
+var freeze_z := -6.0
 var freeze_frames := 0
 var debug_arm := 999.0
 var debug_elbow := 999.0
@@ -516,6 +518,8 @@ func _ready() -> void:
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--pose="):
 			freeze_pose = arg.trim_prefix("--pose=")
+		elif arg.begins_with("--freeze-z="):
+			freeze_z = float(arg.trim_prefix("--freeze-z="))
 		elif arg.begins_with("--arm="):
 			debug_arm = float(arg.trim_prefix("--arm="))
 		elif arg.begins_with("--elbow="):
@@ -652,7 +656,7 @@ func _ready() -> void:
 	_apply_shadow_quality()
 	cam = Camera3D.new()
 	cam.position = _cam_play_pos()
-	cam.rotation_degrees = Vector3(-14, 0, 0)
+	cam.rotation_degrees = Vector3(_cam_play_pitch(), 0, 0)
 	cam.fov = 62 if split_view else 58
 	# 近裁剪从默认 0.05 提到 0.2（相机离最近物体 2.7m 以上），24 位深度精度提升 4 倍；
 	# 远裁剪收到 260m：场景最远道具 ~165m，深度精度再提一档，远处路缘/虚线不再 z-fighting
@@ -668,24 +672,24 @@ func _ready() -> void:
 		seg.position.z = 6.0 - i * 4.0
 		add_child(seg)
 		if future:
-			_batch_box(seg, Vector3(3.4, 0.09, 4.0), Vector3.ZERO,
+			_batch_box(seg, Vector3(3.4, 0.09, 4.0), Vector3(0, -0.045, 0),  # 路面顶 y=0，与鞋底基准一致
 				mat(PALETTE["slate"] if i % 2 == 0 else Color(0.22, 0.27, 0.38), 0.0, Color(0,0,0), null, 0.0, "slate"))
-			_batch_box(seg, Vector3(0.16, 0.1, 4.0), Vector3(-1.62, 0, 0), mat(Color(0.98, 0.78, 0.12)))
-			_batch_box(seg, Vector3(0.16, 0.1, 4.0), Vector3(1.62, 0, 0), mat(Color(0.98, 0.78, 0.12)))
+			_batch_box(seg, Vector3(0.16, 0.1, 4.0), Vector3(-1.62, -0.05, 0), mat(Color(0.98, 0.78, 0.12)))
+			_batch_box(seg, Vector3(0.16, 0.1, 4.0), Vector3(1.62, -0.05, 0), mat(Color(0.98, 0.78, 0.12)))
 			var gm := mat(Color(0.15, 0.6, 1.0), 0.0, Color(0.1, 0.55, 1.0))
-			_batch_box(seg, Vector3(0.07, 0.11, 4.0), Vector3(-1.86, 0, 0), gm)
-			_batch_box(seg, Vector3(0.07, 0.11, 4.0), Vector3(1.86, 0, 0), gm)
+			_batch_box(seg, Vector3(0.07, 0.11, 4.0), Vector3(-1.86, -0.055, 0), gm)
+			_batch_box(seg, Vector3(0.07, 0.11, 4.0), Vector3(1.86, -0.055, 0), gm)
 			if i % 2 == 0:
-				_batch_box(seg, Vector3(0.14, 0.1, 1.6), Vector3(0, 0.01, 0), mat(Color(0.62, 0.68, 0.78)))
+				_batch_box(seg, Vector3(0.14, 0.1, 1.6), Vector3(0, -0.04, 0), mat(Color(0.62, 0.68, 0.78)))
 		else:
-			_batch_box(seg, Vector3(3.4, 0.09, 4.0), Vector3.ZERO,
+			_batch_box(seg, Vector3(3.4, 0.09, 4.0), Vector3(0, -0.045, 0),  # 路面顶 y=0，与鞋底基准一致
 				mat(PALETTE["dirt"] if i % 2 == 0 else PALETTE["dirt_dark"], 0.0, Color(0,0,0), null, 0.0, "dirt"))
-			_batch_box(seg, Vector3(0.18, 0.1, 4.0), Vector3(-1.78, 0, 0),
+			_batch_box(seg, Vector3(0.18, 0.1, 4.0), Vector3(-1.78, -0.05, 0),
 				mat(PALETTE["cream"], 0.0, Color(0,0,0), null, 0.0, "dirt"))
-			_batch_box(seg, Vector3(0.18, 0.1, 4.0), Vector3(1.78, 0, 0),
+			_batch_box(seg, Vector3(0.18, 0.1, 4.0), Vector3(1.78, -0.05, 0),
 				mat(PALETTE["cream"], 0.0, Color(0,0,0), null, 0.0, "dirt"))
 			if i % 2 == 0:
-				_batch_box(seg, Vector3(0.16, 0.1, 1.6), Vector3(0, 0.01, 0), mat(Color(0.9, 0.88, 0.82)))
+				_batch_box(seg, Vector3(0.16, 0.1, 1.6), Vector3(0, -0.04, 0), mat(Color(0.9, 0.88, 0.82)))
 		movers.append(seg)
 	if split_view:
 		_build_median()
@@ -814,7 +818,7 @@ func _ready() -> void:
 	bm.no_depth_test = false
 	blob.material_override = bm
 	blob.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	blob.position = Vector3(0, 0.06, 2.4)
+	blob.position = Vector3(0, 0.015, 2.4)
 	add_child(blob)
 	# 玩家色脚下光环（v29）：P1 蓝 / P2 橙，与 HUD 强调色同色
 	player_ring = MeshInstance3D.new()
@@ -826,7 +830,7 @@ func _ready() -> void:
 	player_ring.mesh = rtm
 	player_ring.material_override = mat(_player_accent(), 0.0, _player_accent() * 0.55)
 	player_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	player_ring.position = Vector3(0, 0.07, 2.4)
+	player_ring.position = Vector3(0, 0.025, 2.4)
 	add_child(player_ring)
 	# 双脚 AO 暗斑：跟随脚掌投影，脚越低越实——扎地感主要来源
 	for fi in range(2):
@@ -836,10 +840,10 @@ func _ready() -> void:
 		fb.mesh = fpm
 		fb.material_override = bm.duplicate()
 		fb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		fb.position = Vector3(-0.18 + fi * 0.36, 0.065, 2.4)
+		fb.position = Vector3(-0.18 + fi * 0.36, 0.02, 2.4)
 		add_child(fb)
 		foot_blobs.append(fb)
-	glide_board = box(self, Vector3(0.85, 0.08, 1.75), Vector3(0, 0.1, 2.4),
+	glide_board = box(self, Vector3(0.85, 0.08, 1.75), Vector3(0, 0.04, 2.4),
 		Color(0.3, 0.85, 0.95), 0.02)
 	glide_board.visible = false
 	call("_build_dust")
@@ -887,7 +891,12 @@ func _ready() -> void:
 
 func _cam_play_pos() -> Vector3:
 	# 分屏半宽画面：镜头拉远 + FOV 加大，保证障碍与人物完整入画
-	return Vector3(0, 2.55, 5.6) if split_view else Vector3(0, 2.45, 5.15)
+	# 脚贴地修复：旧机位 (2.45,5.15) 人物 z=2.4 时脚底投影贴画面底边，
+	# 前方路面遮住小腿以下（"脚在地面下面"）；后移上抬让脚底落在画面约 85% 高
+	return Vector3(0, 2.75, 6.5) if split_view else Vector3(0, 2.60, 6.10)
+
+func _cam_play_pitch() -> float:
+	return -15.0
 
 func _player_accent() -> Color:
 	# P1 柔和蓝 / P2 柔和橙，与奶油色场景协调
@@ -1207,17 +1216,17 @@ func _spawn_obstacle(kind: String, z: float) -> void:
 	var fut := _is_future()
 	match kind:
 		"mudpit":  # 污泥坑：宽深棕泥+气泡，跳过去（区别于高抬腿浅水洼）；未来=品红能量坑
-			var mud := cyl(ob, 1.55, 0.09, Vector3(0, 0.05, 0), Color(0.55, 0.12, 0.55) if fut else Color(0.40, 0.27, 0.15), 0.0, "mud")
+			var mud := cyl(ob, 1.55, 0.09, Vector3(0, -0.025, 0), Color(0.55, 0.12, 0.55) if fut else Color(0.40, 0.27, 0.15), 0.0, "mud")
 			mud.scale = Vector3(1.25, 1, 1.05)
-			var mud2 := cyl(ob, 1.15, 0.1, Vector3(0.15, 0.06, 0.1), Color(0.82, 0.32, 0.82) if fut else Color(0.50, 0.36, 0.20), 0.0, "mud")
+			var mud2 := cyl(ob, 1.15, 0.1, Vector3(0.15, -0.02, 0.1), Color(0.82, 0.32, 0.82) if fut else Color(0.50, 0.36, 0.20), 0.0, "mud")
 			mud2.scale = Vector3(1.2, 1, 0.95)
 			for j in range(7):
 				ball(ob, rng.randf_range(0.09, 0.2),
-					Vector3(rng.randf_range(-1.4, 1.4), 0.1, rng.randf_range(-1.1, 1.1)),
+					Vector3(rng.randf_range(-1.4, 1.4), 0.03, rng.randf_range(-1.1, 1.1)),
 					Color(0.95, 0.62, 0.95) if fut else Color(0.55, 0.4, 0.24))
 			for j in range(10):  # 泥边石块
 				var a := j * TAU / 10
-				ball(ob, 0.16, Vector3(cos(a) * 1.95, 0.08, sin(a) * 1.6),
+				ball(ob, 0.16, Vector3(cos(a) * 1.95, 0.02, sin(a) * 1.6),
 					Color(0.55, 0.45, 0.6) if fut else Color(0.5, 0.42, 0.34), 0.015)
 			# 水光圈：环状放在泥坑外沿（不再叠在泥面上，避免半透明排序闪烁）
 			var sheen := MeshInstance3D.new()
@@ -1228,21 +1237,21 @@ func _spawn_obstacle(kind: String, z: float) -> void:
 			tm.ring_segments = 6
 			sheen.mesh = tm
 			sheen.material_override = mat(Color(0.95, 0.55, 0.95, 0.55) if fut else Color(0.4, 0.68, 0.98, 0.5))
-			sheen.position = Vector3(0, 0.09, 0)
+			sheen.position = Vector3(0, 0.025, 0)
 			sheen.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			ob.add_child(sheen)
 		"bar":
-			var b := cyl(ob, 0.13, 3.0, Vector3(0, 1.72, 0),
+			var b := cyl(ob, 0.13, 3.0, Vector3(0, 1.86, 0),
 				Color(1.0, 0.3, 0.45) if fut else Color(0.9, 0.26, 0.22), 0.02)
 			if fut:  # 能量横杆：自发光
 				b.material_override = mat(Color(1.0, 0.3, 0.45), 0.0, Color(1.0, 0.2, 0.4))
 			b.rotation_degrees.z = 90
 			for j in range(4):
-				var ring := cyl(ob, 0.145, 0.32, Vector3(-1.05 + j * 0.7, 1.72, 0),
+				var ring := cyl(ob, 0.145, 0.32, Vector3(-1.05 + j * 0.7, 1.86, 0),
 					Color(0.97, 0.95, 0.9), 0.015)
 				ring.rotation_degrees.z = 90
-			cyl(ob, 0.09, 1.85, Vector3(-1.42, 0.92, 0), Color(0.5, 0.36, 0.24), 0.015)
-			cyl(ob, 0.09, 1.85, Vector3(1.42, 0.92, 0), Color(0.5, 0.36, 0.24), 0.015)
+			cyl(ob, 0.09, 1.95, Vector3(-1.42, 0.97, 0), Color(0.5, 0.36, 0.24), 0.015)
+			cyl(ob, 0.09, 1.95, Vector3(1.42, 0.97, 0), Color(0.5, 0.36, 0.24), 0.015)
 		"brick":
 			# 紫砖主体（v28 拳=紫，与跳=橙区分；编码色两主题一致 RULES §11），
 			# 未来全息感靠自发光 + 蓝色网格线
@@ -1265,7 +1274,7 @@ func _spawn_obstacle(kind: String, z: float) -> void:
 			dot.rotation_degrees.x = 90
 		"star_left", "star_right":
 			var st := Node3D.new()
-			st.position = Vector3(-1.05 if kind == "star_left" else 1.05, 2.35, 0)
+			st.position = Vector3(-0.85 if kind == "star_left" else 0.85, 2.05, 0)  # 手能摘到的高度/横距
 			st.name = "StarSpin"
 			ob.add_child(st)
 			star_spins.append(st)  # 缓存引用，热路径不再 get_meta/get_node_or_null
@@ -1285,18 +1294,20 @@ func _spawn_obstacle(kind: String, z: float) -> void:
 					Color(0.05, 0.7, 0.65))
 			box(ob, Vector3(0.7, 0.55, 0.5), Vector3(0, 0.28, -1.9), Color(0.16, 0.56, 0.54), 0.02)
 			box(ob, Vector3(0.7, 0.55, 0.5), Vector3(0, 0.28, 1.9), Color(0.16, 0.56, 0.54), 0.02)
-			box(ob, Vector3(3.2, 0.06, 5.2), Vector3(0, 0.05, 0),
+			box(ob, Vector3(3.2, 0.06, 5.2), Vector3(0, -0.02, 0),
 				Color(0.3, 0.62, 0.88, 0.75))
 		"puddle":
-			var p := cyl(ob, 1.35, 0.07, Vector3(0, 0.05, 0), Color(0.22, 0.62, 1.0, 0.82), 0.0, "water")
+			var p := cyl(ob, 1.35, 0.07, Vector3(0, -0.015, 0), Color(0.22, 0.62, 1.0, 0.82), 0.0, "water")
 			p.scale = Vector3(1.15, 1, 0.72)
-			var p2 := cyl(ob, 0.7, 0.08, Vector3(-0.35, 0.06, 0.15), Color(0.62, 0.84, 0.96))
+			var p2 := cyl(ob, 0.7, 0.08, Vector3(-0.35, -0.01, 0.15), Color(0.62, 0.84, 0.96))
 			p2.scale = Vector3(1.2, 1, 0.6)
+	# 本体节点（色垫/徽章/标签之前）：结算后隐藏，避免砖墙/金星/平衡木穿过人物
+	ob.set_meta("body_nodes", ob.get_children())
 	# 地面动作色垫（v29）：障碍下方整块动作色，远处先读颜色再读形状
 	var pad_len := 5.4 if kind == "beam" else 2.6
 	var pad_x := -1.05 if kind == "star_left" else (1.05 if kind == "star_right" else 0.0)
 	var pad_w := 1.7 if kind in ["star_left", "star_right"] else 3.3
-	var pad := box(ob, Vector3(pad_w, 0.045, pad_len), Vector3(pad_x, 0.035, 0),
+	var pad := box(ob, Vector3(pad_w, 0.045, pad_len), Vector3(pad_x, -0.0175, 0),  # 色垫顶 y=0.005，脚踩过不沉
 		_kind_color(kind))
 	pad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	# 单字圆形徽章（v29）：动作色圆盘 + 白字，billboard 朝向玩家
@@ -1373,6 +1384,7 @@ func _load_avatar_model() -> void:
 			"Pants": Color(0.25, 0.32, 0.55), "Belt": Color(0.45, 0.30, 0.18)}
 	avatar.load_model(MODEL_PATHS[sel_idx])
 	avatar.scale = MODEL_SCALES[sel_idx]
+	ground_offset = 0.0  # 触地修正逐角色独立，切换不串
 	avatar.position.y = MODEL_Y_OFFSET[sel_idx]
 	if avatar.clips.is_empty():
 		avatar.load_clips("res://assets/anim_clips.json")

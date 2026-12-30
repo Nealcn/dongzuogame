@@ -110,7 +110,7 @@ var edge_light_mats: Array = []
 var floaters: Array = []
 var burst: CPUParticles3D
 const LEADER_X := -0.78
-const LEADER_Y := 0.34  # 舞台台面高 0.18 + KayKit 脚底偏移 0.16
+const LEADER_Y := 0.39  # 舞台内盘顶 0.225 + KayKit 脚底偏移 0.16（旧 0.34 脚沉内盘 4.5cm）
 var leader_action := ""
 var leader_t := 0.0
 var leader_dur := 0.55
@@ -691,9 +691,9 @@ func _fp_color(action: String) -> Color:
 
 func _fp_target(action: String) -> Vector3:
 	if PAD_X.has(action):
-		return Vector3(PAD_X[action], 0.16, 2.05)
+		return Vector3(PAD_X[action], 0.20, 2.05)  # 方块片底 0.155 在边框顶 0.14 之上，不穿框
 	if HAND_POS.has(action):
-		return HAND_POS[action]
+		return HAND_POS[action] + Vector3(0, 0, 0.18)  # 球停在目标圈前方，轨道环不穿圈面
 	return Vector3(0, 1.5, 1.9)
 
 func _build_fp_note(action: String) -> Node3D:

@@ -26,6 +26,9 @@ const MODEL_HIPS_SCALE := [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.01, 1.0, 1.0]
 const MODEL_NATIVE := [true, true, true, true, false, false, true, true, false]
 # native 模型脚底偏移（缩放后米）：KayKit 原点在脚下约0.16m
 const MODEL_Y_OFFSET := [0.16, 0.16, 0.01, 0.01, 0.0, 0.0, 0.0, 0.0, 0.0]
+# 鞋底贴路面顶（y=0）时最低脚踝骨的世界 y（tools/dev/ground_probe.gd 实测 idle）：
+# KayKit 脚踝骨在靴筒高处、Quaternius 脚骨近鞋底，不能共用一个 ankle 常量
+const MODEL_ANKLE_Y := [0.250, 0.250, 0.021, 0.021, 0.090, 0.090, 0.010, 0.028, 0.090]
 const Q_IDX := 8  # Q版少女下标
 # native 动作映射：跑/跳/出拳/摘星用自带 clip，蹲无 clip 的程序叠加（squat=""）
 const MODEL_ANIMS := [

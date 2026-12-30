@@ -339,7 +339,7 @@ func _enter_state(st: String) -> void:
 		avatar.position.x = 0.0
 		avatar.rotation_degrees.y = 180.0
 		cam.position = call("_cam_play_pos")
-		cam.rotation_degrees = Vector3(-14, 0, 0)
+		cam.rotation_degrees = Vector3(_cam_play_pitch(), 0, 0)
 		_tutorial_refresh()
 	elif st == "lobby":
 		avatar.position.x = 1.15  # 让出左半屏的面板，人物站右侧
@@ -358,7 +358,7 @@ func _enter_state(st: String) -> void:
 		avatar.position.x = 0.0
 		avatar.rotation_degrees.y = 180.0
 		cam.position = call("_cam_play_pos")
-		cam.rotation_degrees = Vector3(-14, 0, 0)
+		cam.rotation_degrees = Vector3(_cam_play_pitch(), 0, 0)
 		call("_reset_run")
 		# 倒计时阶段 HUD 已显示：给占位文字，避免空面板缩成一条竖条
 		hud_score.text = "★ 0"

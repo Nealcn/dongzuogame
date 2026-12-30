@@ -170,11 +170,16 @@ func _process(delta: float) -> void:
 		if freeze_frames == 0:
 			ui_panel.visible = false
 		if freeze_frames == 0 and not debug_side:
+			avatar.position.x = 0.0  # 冻结审计居中（大厅 x=1.15 让面板）
 			avatar.rotation_degrees.y = 180.0
-			cam.position = Vector3(0, 2.45, 5.15)
-			cam.rotation_degrees = Vector3(-14, 0, 0)
+			cam.position = _cam_play_pos()
+			cam.rotation_degrees = Vector3(_cam_play_pitch(), 0, 0)
 			for i in range(obstacles.size()):
-				obstacles[i].position.z = -6.0 - i * 13.0
+				obstacles[i].position.z = -30.0 - i * 13.0
+			for ob in obstacles:  # 审计截图：同 kind 障碍摆到 freeze_z（默认 -6，--freeze-z 贴近人物）
+				if ob.get_meta("kind") == freeze_pose:
+					ob.position.z = freeze_z
+					break
 		if debug_side:
 			avatar.rotation_degrees.y = 90.0
 		t = 0.09
@@ -233,6 +238,7 @@ func _process(delta: float) -> void:
 				avatar.play_native(_native_anim("idle"))
 				avatar.advance_native(delta)
 				avatar.position.y = MODEL_Y_OFFSET[sel_idx]
+				_ground_avatar(delta, true)
 			else:
 				_apply_idle_pose(delta)
 			if tutorial_wait > 0.0:
@@ -251,6 +257,7 @@ func _process(delta: float) -> void:
 			avatar.play_native(_native_anim("idle"))
 			avatar.advance_native(delta)
 			avatar.position.y = MODEL_Y_OFFSET[sel_idx]
+			_ground_avatar(delta, true)
 		else:
 			_apply_idle_pose(delta)
 		if state == "countdown":
@@ -305,6 +312,8 @@ func _process(delta: float) -> void:
 				continue
 			m.position.z -= _mover_wrap[i]
 			if _mover_is_ob[i] == 1:
+				for bn in m.get_meta("body_nodes", []):
+					(bn as Node3D).visible = true
 				m.set_meta("done", false)
 				m.set_meta("triggered", false)
 				m.set_meta("cleared", false)
@@ -323,6 +332,14 @@ func _process(delta: float) -> void:
 		if not ob.get_meta("done") and (next_ob == null or ob.position.z > next_ob.position.z):
 			next_ob = ob
 	for ob in obstacles:
+		# 穿模修复：砖墙/金星/失败平衡木在贴近人物（z>2.0，人物 z=2.4）时消失，
+		# 不穿过人物与镜头；平衡木成功则人物在木上通过不隐藏
+		if ob.position.z > 2.0:
+			var ob_kind: String = ob.get_meta("kind")
+			if ob_kind in ["brick", "star_left", "star_right"] or \
+					(ob_kind == "beam" and not ob.get_meta("cleared", false) and glide_t <= 0.0):
+				for bn in ob.get_meta("body_nodes", []):
+					(bn as Node3D).visible = false
 		if ob.get_meta("done"):
 			continue
 		var z: float = ob.position.z
@@ -551,10 +568,9 @@ func _update_native_avatar(delta: float) -> void:
 	avatar.scale = MODEL_SCALES[sel_idx]
 	avatar.scale.y *= squash
 	avatar.position.y = MODEL_Y_OFFSET[sel_idx]
-	if blob_shadow != null:
-		(blob_shadow.material_override as StandardMaterial3D).albedo_color.a = 0.6
 	for fb in foot_blobs:
-		fb.visible = false
+		fb.visible = true
+	_ground_avatar(delta, true)  # native 动画自带地面，只防穿地不拉回腾空
 	# 落脚扬尘与步频同相位
 	if dust != null and state == "play":
 		var phase := int(t * 1.42 * 2.0)
@@ -674,29 +690,42 @@ func _update_avatar(delta: float) -> void:
 	avatar.apply_proportions()
 	_ground_avatar(delta)
 
-func _ground_avatar(delta: float) -> void:
-	# 触地校正（IK-lite）：最低脚踝对齐地面高度，防穿地/漂浮；
-	# 双脚 AO 跟随脚掌、接触阴影随腾空高度变淡变小（扎实感）
+func _ground_avatar(delta: float, anti_penetration_only := false) -> void:
+	# 触地校正（IK-lite）：最低脚踝对齐该角色鞋底贴地时的脚踝高度
+	# （MODEL_ANKLE_Y 逐角色实测，路面顶 y=0），防穿地/漂浮；
+	# 双脚 AO 跟随脚掌、接触阴影随腾空高度变淡变小（扎实感）。
+	# ground_offset 是相对 MODEL_Y_OFFSET 的修正量——旧版直接写
+	# avatar.position.y = ground_offset 把模型偏移覆盖掉，KayKit 沉 0.16m。
 	if avatar == null or avatar.skeleton == null:
 		return
 	var fl: Vector3 = avatar.foot_world_pos("left")
 	var fr: Vector3 = avatar.foot_world_pos("right")
 	var min_y := minf(fl.y, fr.y)
-	var ankle := 0.09
+	var ankle: float = MODEL_ANKLE_Y[sel_idx]
 	var target := ground_offset
-	if action_name == "mudpit":
-		# 跳跃只防穿地，不把腾空拉回来
-		if min_y < ankle:
-			target = ground_offset + (ankle - min_y)
+	if anti_penetration_only or action_name == "mudpit":
+		# native 动画/跳跃只防穿地，不把腾空拉回来；无穿地时回落到基准
+		target = ground_offset + (ankle - min_y) if min_y < ankle else 0.0
 	else:
 		target = ground_offset + clampf(ankle - min_y, -ground_clamp, ground_clamp)
 	target = clampf(target, -0.2, ground_clamp + 0.05)
 	ground_offset = lerpf(ground_offset, target, clampf(delta * 14.0, 0.0, 1.0)) if delta > 0.0 else target
-	avatar.position.y = ground_offset
+	# 平衡木/滑行板承托：人物站到木顶（0.69）/板面（0.08）上，不穿身不沉脚
+	var lift := 0.08 if glide_t > 0.0 else 0.0
+	for ob in obstacles:
+		if ob.get_meta("kind") == "beam" and (ob.get_meta("cleared", false) or action_name == "beam"):
+			var bz: float = ob.position.z
+			if bz > -1.4 and bz < 6.0:
+				var up := smoothstep(-1.4, 0.3, bz)
+				var down := 1.0 - smoothstep(4.9, 6.0, bz)
+				lift = maxf(lift, 0.69 * minf(up, down))
+	avatar.position.y = MODEL_Y_OFFSET[sel_idx] + ground_offset + lift
 	# 接触阴影：腾空越高越淡越大（物理直觉），落地最实
 	var air: float = clampf((min_y - ankle) / 0.55, 0.0, 1.0)
 	if player_ring != null:
 		player_ring.position.x = avatar.position.x
+	if blob_shadow != null:
+		blob_shadow.position.x = avatar.position.x
 		var rp: float = 1.0 + sin(t * 4.2) * 0.045  # 呼吸脉冲
 		player_ring.scale = Vector3(rp, 1.0, rp)
 	if blob_shadow != null:
@@ -704,17 +733,17 @@ func _ground_avatar(delta: float) -> void:
 		blob_shadow.scale = Vector3(bs, 1.0, bs)
 		var bm := blob_shadow.material_override as StandardMaterial3D
 		if bm != null:
-			bm.albedo_color.a = lerpf(0.72, 0.3, air) * shadow_alpha_scale
+			bm.albedo_color.a = lerpf(0.48, 0.20, air) * shadow_alpha_scale
 	for i in range(foot_blobs.size()):
 		var fp := fl if i == 0 else fr
 		var fb := foot_blobs[i] as MeshInstance3D
-		fb.position = Vector3(fp.x, 0.065, fp.z)
+		fb.position = Vector3(fp.x, 0.02, fp.z)
 		var fh: float = clampf((fp.y - ankle) / 0.4, 0.0, 1.0)
 		var fs: float = 1.0 + fh * 0.8
 		fb.scale = Vector3(fs, 1.0, fs)
 		var fm := fb.material_override as StandardMaterial3D
 		if fm != null:
-			fm.albedo_color.a = lerpf(0.62, 0.12, fh) * shadow_alpha_scale
+			fm.albedo_color.a = lerpf(0.42, 0.10, fh) * shadow_alpha_scale
 	# 落脚扬尘与步频同相位：每半周期一次（旧版持续喷，像拖烟）
 	if dust != null and state == "play":
 		var phase := int(t * 1.42 * 2.0)
@@ -745,6 +774,8 @@ func _reset_run() -> void:
 		ob.set_meta("done", false)
 		ob.set_meta("triggered", false)
 		ob.set_meta("cleared", false)
+		for bn in ob.get_meta("body_nodes", []):
+			(bn as Node3D).visible = true
 
 func _do_action(kind: String, t_event_game := -1.0, amplitude := 1.0) -> void:
 	action_name = kind

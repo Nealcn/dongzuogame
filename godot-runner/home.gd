@@ -53,6 +53,10 @@ func _ready() -> void:
 			focus = clampi(int(a.trim_prefix("--shot-focus=")), 0, 3)
 		elif a == "--record-v31":
 			record_v31 = true
+		elif a == "--record-latest":
+			# 全流程录制驱动挂 root，跨场景存活（tools/dev/record_latest.gd）
+			var driver: Node = load("res://tools/dev/record_latest.gd").new()
+			get_tree().root.add_child.call_deferred(driver)
 		elif a.begins_with("--shot-page="):
 			page = a.trim_prefix("--shot-page=")
 		elif a == "--demo-profile":
