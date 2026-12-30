@@ -8,6 +8,9 @@ const JudgementSystemScript := preload("res://logic/judgement_system.gd")
 var session := RunSessionScript.new()
 var t := 0.0
 var movers: Array = []
+var rng := RandomNumberGenerator.new()  # 场景随机种子（阶段5）：--seed=N 复现路边景物
+var _batch_pending: Dictionary = {}  # material -> [{anchor,size,offset}]
+var _batches: Array = []  # [{mm, items}]
 var obstacles: Array = []
 var avatar: Avatar
 var perception: PerceptionClient
@@ -726,6 +729,7 @@ func _apply_idle_pose(delta: float) -> void:
 	_ground_avatar(delta)
 
 func _ready() -> void:
+	rng.seed = 20261230  # 默认固定种子，--seed 覆盖（解析在下方参数循环，场景构建在其后）
 	# 规则层信号 -> 表现反馈（飘字/粒子/音效/震屏），规则不反向依赖表现
 	session.milestone_reached.connect(_on_milestone_reached)
 	session.obstacle_resolved.connect(_on_obstacle_resolved)
@@ -762,6 +766,8 @@ func _ready() -> void:
 			fxshot = true
 		elif arg.begins_with("--theme="):
 			theme_choice = arg.trim_prefix("--theme=")
+		elif arg.begins_with("--seed="):
+			rng.seed = int(arg.trim_prefix("--seed="))
 		elif arg == "--demo2p":
 			demo = true
 			mode_2p = true
@@ -881,28 +887,25 @@ func _ready() -> void:
 		var seg := Node3D.new()
 		seg.position.z = 6.0 - i * 4.0
 		add_child(seg)
-		if future:  # 深板岩赛道 + 黄边线 + 蓝色发光导引线（原灰白路面在辉光阈值下整条过曝）
-			box(seg, Vector3(3.4, 0.09, 4.0), Vector3(0, 0, 0),
-				PALETTE["slate"] if i % 2 == 0 else Color(0.22, 0.27, 0.38),
-				0.0, "slate")
-			box(seg, Vector3(0.16, 0.1, 4.0), Vector3(-1.62, 0, 0), Color(0.98, 0.78, 0.12))
-			box(seg, Vector3(0.16, 0.1, 4.0), Vector3(1.62, 0, 0), Color(0.98, 0.78, 0.12))
-			var gl := box(seg, Vector3(0.07, 0.11, 4.0), Vector3(-1.86, 0, 0),
-				Color(0.15, 0.6, 1.0))
-			gl.material_override = mat(Color(0.15, 0.6, 1.0), 0.0, Color(0.1, 0.55, 1.0))
-			var gr := box(seg, Vector3(0.07, 0.11, 4.0), Vector3(1.86, 0, 0),
-				Color(0.15, 0.6, 1.0))
-			gr.material_override = gl.material_override
+		if future:
+			_batch_box(seg, Vector3(3.4, 0.09, 4.0), Vector3.ZERO,
+				mat(PALETTE["slate"] if i % 2 == 0 else Color(0.22, 0.27, 0.38), 0.0, Color(0,0,0), null, 0.0, "slate"))
+			_batch_box(seg, Vector3(0.16, 0.1, 4.0), Vector3(-1.62, 0, 0), mat(Color(0.98, 0.78, 0.12)))
+			_batch_box(seg, Vector3(0.16, 0.1, 4.0), Vector3(1.62, 0, 0), mat(Color(0.98, 0.78, 0.12)))
+			var gm := mat(Color(0.15, 0.6, 1.0), 0.0, Color(0.1, 0.55, 1.0))
+			_batch_box(seg, Vector3(0.07, 0.11, 4.0), Vector3(-1.86, 0, 0), gm)
+			_batch_box(seg, Vector3(0.07, 0.11, 4.0), Vector3(1.86, 0, 0), gm)
 			if i % 2 == 0:
-				box(seg, Vector3(0.14, 0.1, 1.6), Vector3(0, 0.01, 0), Color(0.62, 0.68, 0.78))
+				_batch_box(seg, Vector3(0.14, 0.1, 1.6), Vector3(0, 0.01, 0), mat(Color(0.62, 0.68, 0.78)))
 		else:
-			box(seg, Vector3(3.4, 0.09, 4.0), Vector3(0, 0, 0),
-				PALETTE["dirt"] if i % 2 == 0 else PALETTE["dirt_dark"], 0.0, "dirt")
-			box(seg, Vector3(0.18, 0.1, 4.0), Vector3(-1.78, 0, 0), PALETTE["cream"], 0.0, "dirt")
-			box(seg, Vector3(0.18, 0.1, 4.0), Vector3(1.78, 0, 0), PALETTE["cream"], 0.0, "dirt")
+			_batch_box(seg, Vector3(3.4, 0.09, 4.0), Vector3.ZERO,
+				mat(PALETTE["dirt"] if i % 2 == 0 else PALETTE["dirt_dark"], 0.0, Color(0,0,0), null, 0.0, "dirt"))
+			_batch_box(seg, Vector3(0.18, 0.1, 4.0), Vector3(-1.78, 0, 0),
+				mat(PALETTE["cream"], 0.0, Color(0,0,0), null, 0.0, "dirt"))
+			_batch_box(seg, Vector3(0.18, 0.1, 4.0), Vector3(1.78, 0, 0),
+				mat(PALETTE["cream"], 0.0, Color(0,0,0), null, 0.0, "dirt"))
 			if i % 2 == 0:
-				box(seg, Vector3(0.16, 0.1, 1.6), Vector3(0, 0.01, 0), Color(0.9, 0.88, 0.82))
-		_set_view_range(seg)
+				_batch_box(seg, Vector3(0.16, 0.1, 1.6), Vector3(0, 0.01, 0), mat(Color(0.9, 0.88, 0.82)))
 		movers.append(seg)
 	if split_view:
 		_build_median()
@@ -922,10 +925,10 @@ func _ready() -> void:
 		for side in [-1, 1]:
 			var tr := Node3D.new()
 			var kind := (i + (0 if side < 0 else 2)) % 5
-			var x: float = side * randf_range(3.1, 5.2)
+			var x: float = side * rng.randf_range(3.1, 5.2)
 			if kind == 3:
-				x = side * randf_range(7.5, 10.5)
-			tr.position = Vector3(x, 0, 4.0 - i * 5.6 - randf_range(0, 2.5))
+				x = side * rng.randf_range(7.5, 10.5)
+			tr.position = Vector3(x, 0, 4.0 - i * 5.6 - rng.randf_range(0, 2.5))
 			add_child(tr)
 			var put := func(name: String, sc: float, off := Vector3.ZERO, ry := 0.0) -> void:
 				var inst: Node3D = prop_scenes[name].instantiate()
@@ -937,11 +940,11 @@ func _ready() -> void:
 			match kind:
 				0:  # 阔叶树：原生高 7-9.4m，缩放至约 3.6-4.4m
 					put.call(["tree1", "tree2", "tree3", "tree4"][i % 4],
-						randf_range(0.44, 0.54), Vector3.ZERO, randf_range(0, 360))
+						rng.randf_range(0.44, 0.54), Vector3.ZERO, rng.randf_range(0, 360))
 					put.call("grass", 0.55, Vector3(-side * 1.1, 0, 0.8))
 				1:  # 松树
 					put.call("pine1" if i % 2 == 0 else "pine2",
-						randf_range(0.46, 0.56), Vector3.ZERO, randf_range(0, 360))
+						rng.randf_range(0.46, 0.56), Vector3.ZERO, rng.randf_range(0, 360))
 					put.call("mushroom", 1.7, Vector3(0.8, 0, 0.5))
 				2:  # 灌木花丛
 					put.call("bush", 1.15)
@@ -958,7 +961,7 @@ func _ready() -> void:
 					put.call("bush", 0.95, Vector3(-side * 2.2, 0, 1.9))
 				4:  # 岩石组
 					put.call("rock1" if i % 2 == 0 else "rock2",
-						randf_range(0.62, 0.85), Vector3.ZERO, randf_range(0, 360))
+						rng.randf_range(0.62, 0.85), Vector3.ZERO, rng.randf_range(0, 360))
 					put.call("bush", 1.0, Vector3(1.1, 0, 0.5))
 					put.call("grass", 0.55, Vector3(-0.9, 0, 0.7))
 			movers.append(tr)
@@ -967,6 +970,7 @@ func _ready() -> void:
 		_build_city_skyline()
 	if not future:
 		_build_hills_clouds()  # v29：三层剪影山 + 扁底云（替圆锥山/球云）
+	_finalize_batches()  # 路面/绿化带/立柱合批（阶段5）
 	# --- 障碍 ---
 	for i in range(8):
 		_spawn_obstacle(KINDS[i % KINDS.size()], -26.0 - i * 19.0)
@@ -1113,20 +1117,17 @@ func _build_median() -> void:
 		seg.position.z = 4.0 - i * 4.0
 		seg.set_meta("wrap", 132.0)
 		add_child(seg)
-		var hedge := box(seg, Vector3(0.62, 0.52, 3.92), Vector3(inner * 2.42, 0.27, 0),
-			Color(0.32, 0.58, 0.34) if i % 2 == 0 else Color(0.38, 0.64, 0.36))
-		hedge.visibility_range_end = 85.0
-		var top := box(seg, Vector3(0.5, 0.14, 3.92), Vector3(inner * 2.42, 0.58, 0),
-			Color(0.45, 0.7, 0.4) if i % 2 == 0 else Color(0.5, 0.74, 0.42))
-		top.visibility_range_end = 85.0
+		_batch_box(seg, Vector3(0.62, 0.52, 3.92), Vector3(inner * 2.42, 0.27, 0),
+			mat(Color(0.32, 0.58, 0.34) if i % 2 == 0 else Color(0.38, 0.64, 0.36)))
+		_batch_box(seg, Vector3(0.5, 0.14, 3.92), Vector3(inner * 2.42, 0.58, 0),
+			mat(Color(0.45, 0.7, 0.4) if i % 2 == 0 else Color(0.5, 0.74, 0.42)))
 		if i % 4 == 0:
 			# 彩旗杆：玩家区分色与奶油色交替
-			box(seg, Vector3(0.07, 1.05, 0.07), Vector3(inner * 2.42, 0.85, 0),
-				Color(0.94, 0.9, 0.8))
-			var flag := box(seg, Vector3(0.44, 0.27, 0.04),
+			_batch_box(seg, Vector3(0.07, 1.05, 0.07), Vector3(inner * 2.42, 0.85, 0),
+				mat(Color(0.94, 0.9, 0.8)))
+			_batch_box(seg, Vector3(0.44, 0.27, 0.04),
 				Vector3(inner * 2.42 - inner * 0.25, 1.22, 0),
-				accent if (i / 4) % 2 == 0 else Color(0.98, 0.94, 0.84))
-			flag.visibility_range_end = 85.0
+				mat(accent if (i / 4) % 2 == 0 else Color(0.98, 0.94, 0.84)))
 		movers.append(seg)
 	# 外侧路缘与木栏：双人时外缘此前是空草地，跑道只有内侧有边界（RULES §11 两侧护栏）
 	var outer := -inner
@@ -1167,10 +1168,8 @@ func _build_energy_wall(x: float) -> void:
 		seg.position.z = 4.0 - i * 8.0
 		seg.set_meta("wrap", 128.0)
 		add_child(seg)
-		var post := box(seg, Vector3(0.09, 2.7, 0.09), Vector3(x, 1.45, 0),
-			Color(0.55, 0.85, 1.0))
-		post.material_override = mat(Color(0.55, 0.85, 1.0), 0.0, Color(0.2, 0.6, 1.0))
-		post.visibility_range_end = 90.0
+		_batch_box(seg, Vector3(0.09, 2.7, 0.09), Vector3(x, 1.45, 0),
+			mat(Color(0.55, 0.85, 1.0), 0.0, Color(0.2, 0.6, 1.0)))
 		movers.append(seg)
 
 func _build_guardrail_side(side: float) -> void:
@@ -1185,9 +1184,8 @@ func _build_guardrail_side(side: float) -> void:
 		seg.position.z = 4.0 - i * 5.6
 		seg.set_meta("wrap", 134.4)
 		add_child(seg)
-		var post := box(seg, Vector3(0.09, 1.0, 0.09), Vector3(side * 2.35, 0.5, 0),
-			Color(0.75, 0.8, 0.88))
-		post.visibility_range_end = 90.0
+		_batch_box(seg, Vector3(0.09, 1.0, 0.09), Vector3(side * 2.35, 0.5, 0),
+			mat(Color(0.75, 0.8, 0.88)))
 		movers.append(seg)
 
 func _build_guardrails() -> void:
@@ -1199,8 +1197,8 @@ func _build_future_props() -> void:
 	for i in range(16 if split_view else 24):
 		for side in [-1, 1]:
 			var tr := Node3D.new()
-			tr.position = Vector3(side * randf_range(3.4, 4.6), 0,
-				4.0 - i * 6.4 - randf_range(0, 2.0))
+			tr.position = Vector3(side * rng.randf_range(3.4, 4.6), 0,
+				4.0 - i * 6.4 - rng.randf_range(0, 2.0))
 			add_child(tr)
 			match (i + (0 if side < 0 else 1)) % 3:
 				0:  # 灯柱：灰柱 + 蓝光头
@@ -1238,18 +1236,18 @@ func _build_city_skyline() -> void:
 	var bodies: Array = []
 	var wins: Array = []
 	for i in range(26):
-		var bx := -78.0 + i * 6.4 + randf_range(-1.5, 1.5)
+		var bx := -78.0 + i * 6.4 + rng.randf_range(-1.5, 1.5)
 		if abs(bx) < 9.0:
 			continue
-		var bh := randf_range(7.0, 22.0)
-		var bw := randf_range(3.6, 5.6)
-		var bz := randf_range(-112, -96)
+		var bh := rng.randf_range(7.0, 22.0)
+		var bw := rng.randf_range(3.6, 5.6)
+		var bz := rng.randf_range(-112, -96)
 		bodies.append(Transform3D(Basis.from_scale(Vector3(bw, bh, 4.0)),
 			Vector3(bx, bh * 0.5 - 0.5, bz)))
 		for w in range(6):
 			# 窗格贴在所属楼体的前表面（bz + 2.05），不再固定 -93.5 浮在楼前
 			wins.append(Transform3D(Basis.IDENTITY,
-				Vector3(bx + randf_range(-bw * 0.35, bw * 0.35), randf_range(1.5, bh - 1.0),
+				Vector3(bx + rng.randf_range(-bw * 0.35, bw * 0.35), rng.randf_range(1.5, bh - 1.0),
 					bz + 2.05)))
 	_add_multimesh(_unit_box(), bodies, mat(Color(0.04, 0.09, 0.2)))
 	var win_mesh := BoxMesh.new()
@@ -1257,9 +1255,9 @@ func _build_city_skyline() -> void:
 	_add_multimesh(win_mesh, wins, mat(Color(0.55, 0.85, 1.0), 0.0, Color(0.3, 0.65, 1.0)))
 	var stars: Array = []
 	for i in range(90):  # 星空
-		var sr := randf_range(0.06, 0.16)
+		var sr := rng.randf_range(0.06, 0.16)
 		stars.append(Transform3D(Basis.from_scale(Vector3.ONE * sr),
-			Vector3(randf_range(-85, 85), randf_range(16, 46), randf_range(-115, -95))))
+			Vector3(rng.randf_range(-85, 85), rng.randf_range(16, 46), rng.randf_range(-115, -95))))
 	var star_mesh := SphereMesh.new()
 	star_mesh.radius = 1.0
 	star_mesh.height = 2.0
@@ -1287,11 +1285,43 @@ func _add_multimesh(mesh: Mesh, xforms: Array, material: Material) -> MultiMeshI
 	return mi
 
 # ---------- 道具系统（规则在 RunSession，表现监听信号） ----------
+# --- 合批（阶段5）：重复盒体（路面段/绿化带/立柱）按材质合并 MultiMesh ---
+func _batch_box(anchor_node: Node3D, size: Vector3, offset: Vector3, material: Material) -> void:
+	if not _batch_pending.has(material):
+		_batch_pending[material] = []
+	_batch_pending[material].append({"anchor": anchor_node, "size": size, "offset": offset})
+
+func _finalize_batches() -> void:
+	for material in _batch_pending:
+		var items: Array = _batch_pending[material]
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = _unit_box()
+		mm.instance_count = items.size()
+		var mmi := MultiMeshInstance3D.new()
+		mmi.multimesh = mm
+		mmi.material_override = material
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(mmi)
+		_batches.append({"mm": mm, "items": items})
+	_batch_pending.clear()
+	_update_batches()
+
+func _update_batches() -> void:
+	for b in _batches:
+		var mm: MultiMesh = b["mm"]
+		var items: Array = b["items"]
+		for i in range(items.size()):
+			var it: Dictionary = items[i]
+			var a: Node3D = it["anchor"]
+			mm.set_instance_transform(i, Transform3D(
+				Basis.from_scale(it["size"]), a.position + it["offset"]))
+
 func _pick_item_candidate() -> String:
 	if demo and not demo_item_queue.is_empty():
 		return demo_item_queue.pop_front()
 	var keys := ITEM_NAMES.keys()
-	return keys[randi() % keys.size()]
+	return keys[rng.randi() % keys.size()]
 
 func _grant_item() -> void:
 	session.grant_item(_pick_item_candidate)
@@ -1426,8 +1456,8 @@ func _build_hills_clouds() -> void:
 	# 扁底云：三球压扁 + 平底盒，白色平涂
 	for i in range(7):
 		var cl := Node3D.new()
-		cl.position = Vector3(-42.0 + i * 14.0 + randf_range(-3, 3),
-			randf_range(15, 21), randf_range(-92, -60))
+		cl.position = Vector3(-42.0 + i * 14.0 + rng.randf_range(-3, 3),
+			rng.randf_range(15, 21), rng.randf_range(-92, -60))
 		add_child(cl)
 		var cw := Color(0.98, 0.99, 1.0)
 		var b1 := ball(cl, 2.6, Vector3.ZERO, cw)
@@ -1472,8 +1502,8 @@ func _spawn_obstacle(kind: String, z: float) -> void:
 			var mud2 := cyl(ob, 1.15, 0.1, Vector3(0.15, 0.06, 0.1), Color(0.82, 0.32, 0.82) if fut else Color(0.50, 0.36, 0.20), 0.0, "mud")
 			mud2.scale = Vector3(1.2, 1, 0.95)
 			for j in range(7):
-				ball(ob, randf_range(0.09, 0.2),
-					Vector3(randf_range(-1.4, 1.4), 0.1, randf_range(-1.1, 1.1)),
+				ball(ob, rng.randf_range(0.09, 0.2),
+					Vector3(rng.randf_range(-1.4, 1.4), 0.1, rng.randf_range(-1.1, 1.1)),
 					Color(0.95, 0.62, 0.95) if fut else Color(0.55, 0.4, 0.24))
 			for j in range(10):  # 泥边石块
 				var a := j * TAU / 10
@@ -1962,90 +1992,15 @@ func _load_avatar_model() -> void:
 		avatar.load_clips("res://assets/anim_clips.json")
 	avatar.sharpen_materials()
 
-func _v20_tick() -> void:
-	# v20 录制脚本：设置 -> 引导逐动作 -> 正式游戏 -> 暂停 -> 继续
-	# 按录制帧步进驱动（--fixed-fps 30）：软件渲染真实耗时远大于帧时长，
-	# 用真实时钟会跳过设置/暂停画面；暂停时 delta=0 也能推进演示
-	v20_t += 1.0 / 30.0
-	match v20_stage:
-		0:
-			if v20_t > 0.7 and settings_idx == 0:
-				settings_idx = 1
-				_settings_adjust(-1)
-			elif v20_t > 1.4 and settings_idx == 1:
-				settings_idx = 2
-				_refresh_settings()
-			elif v20_t > 2.1:
-				_close_settings()
-				_enter_state("tutorial")
-				v20_stage = 1
-				v20_t = 0.0
-		1:
-			if state == "select":
-				v20_stage = 2
-				v20_t = 0.0
-			elif v20_t > 1.3 and tutorial_idx < TUTORIAL_KINDS.size():
-				_tutorial_action(TUTORIAL_KINDS[tutorial_idx])
-				v20_t = 0.0
-		2:
-			if v20_t > 0.8:
-				_enter_state("countdown")
-				state_t = 3.0
-				v20_stage = 3
-				v20_t = 0.0
-		3:
-			if state == "play" and v20_t > 2.4:
-				_pause_game()
-				v20_stage = 4
-				v20_t = 0.0
-		4:
-			if v20_t > 0.8 and pause_idx == 0:
-				pause_idx = 2
-				_refresh_pause()
-			elif v20_t > 1.7:
-				pause_idx = 0
-				_resume_game()
-				v20_stage = 5
-				v20_t = 0.0
-		5:
-			if v20_t > 1.4:
-				get_tree().quit()
-
-func _dev_observe(delta: float) -> void:
-	# 阶段 0 基线工具：--perf 打 draw call/帧时间，--shot 截一帧后退出
-	if perf_log and not split_view:
-		perf_frames += 1
-		perf_accum += delta
-		if perf_frames % 60 == 0:
-			print("PERF draws=%d prims=%d objs=%d frame_ms=%.2f fps=%.1f" % [
-				Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
-				Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME),
-				Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME),
-				perf_accum / 60.0 * 1000.0, 60.0 / maxf(perf_accum, 0.0001)])
-			perf_accum = 0.0
-	if shot_path != "" and not shot_taken:
-		shot_frames += 1
-		if shot_frames >= shot_frame:
-			shot_taken = true
-			_take_shot()
-
-func _take_shot() -> void:
-	await RenderingServer.frame_post_draw
-	var img := get_viewport().get_texture().get_image()
-	if img != null:
-		img.save_png(shot_path)
-		print("SHOT ", shot_path, " ", img.get_size())
-	get_tree().quit()
-
 func _process(delta: float) -> void:
 	# 镜像只在单人游玩/教学/倒计时覆盖程序姿态；大厅选人保持待机展示，
 	# 双人主实例 Avatar 非 P1 本体，暂不镜像（双人骨骼分离待联调）
 	if perception != null:
 		perception.mirror_active = two_p_layer == null and state in ["play", "tutorial", "countdown"]
 	_update_cam_window()
-	_dev_observe(delta)
+	DevHarness.dev_observe(self, delta)
 	if record_v20 and not split_view:
-		_v20_tick()
+		DevHarness.v20_tick(self)
 	if record_v22 and not split_view and state == "lobby":
 		# v22 录制：大厅展示游戏选择 -> 切到律动 -> 进入律动场景自动演示
 		if v22_stage == 0 and state_t > 0.9:
@@ -2196,6 +2151,7 @@ func _process(delta: float) -> void:
 				m.set_meta("done", false)
 				m.set_meta("triggered", false)
 				m.set_meta("cleared", false)
+	_update_batches()
 	for m in to_remove:
 		movers.erase(m)
 		obstacles.erase(m)
@@ -2266,8 +2222,8 @@ func _process(delta: float) -> void:
 	shake = max(0.0, shake - delta * 2.4)
 	flash = max(0.0, flash - delta * 2.8)
 	var cb := _cam_play_pos()
-	cam.position = Vector3(randf_range(-1, 1) * 0.14 * shake,
-		cb.y + randf_range(-1, 1) * 0.1 * shake, cb.z)
+	cam.position = Vector3(rng.randf_range(-1, 1) * 0.14 * shake,
+		cb.y + rng.randf_range(-1, 1) * 0.1 * shake, cb.z)
 	# 高连击时镜头轻微拉远（FOV 呼吸），给速度感
 	var target_fov := (62.0 if split_view else 58.0) + (2.5 if combo >= 5 else 0.0)
 	cam.fov = lerpf(cam.fov, target_fov, clampf(delta * 3.0, 0.0, 1.0))

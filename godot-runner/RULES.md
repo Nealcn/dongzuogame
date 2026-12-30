@@ -234,3 +234,9 @@
 - 枚举状态机 `core/state_machine.gd`：跑酷/律动状态枚举+允许转换表，非法转换拒绝警告，同状态重入合法；对外字符串名不变。
 - `core/save_store.gd` 版本化存档（{version,data}，旧格式迁移，损坏回退默认）；`core/game_settings.gd` 设置单一来源，首页/跑酷/律动共用。
 - 自检 `tools/arch_selftest.gd` 15 项。
+
+## 24. 架构阶段5（2026-12-30）
+- 合批：路面段（42段×4-6盒）/双人绿化带彩旗/能量墙与护栏立柱按材质合并 MultiMesh（`_batch_box/_finalize_batches/_update_batches`），锚点仍随 movers 滚动回收；城市剪影此前已合批。路边模型道具（树/房）为异构模型未合批。
+- 随机种子：场景随机走 `rng`（默认种子 20261230，`--seed=N` 覆盖），路边景物可复现。
+- 演示/调试外置：录制流程与观测工具移到 `tools/dev/dev_harness.gd`（DevHarness），游戏逻辑只留开关字段与调用点。
+- 2D pygame 遗留归档 `fitness-platform/legacy/`，README 主入口改为 Godot+感知端。
