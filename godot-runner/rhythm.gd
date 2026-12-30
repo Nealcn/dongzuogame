@@ -10,6 +10,7 @@ extends Node3D
 ## 本脚本只做表现并监听 session 信号。
 const RhythmSessionScript := preload("res://logic/rhythm_session.gd")
 const ChartGeneratorScript := preload("res://logic/chart_generator.gd")
+const CustomSongsScript := preload("res://logic/custom_songs.gd")
 var session := RhythmSessionScript.new()
 var chart_validation := {}  # 最近谱面感知约束校验报告（同动作/判定窗重叠）
 const TOON := preload("res://assets/shaders/toon.gdshader")
@@ -38,6 +39,10 @@ var state_t := 0.0
 var demo := false
 var song_idx := 0
 var diff_idx := 1  # 默认普通
+var songs: Array = []  # 内置曲目 + 自选歌曲包（_rebuild_songs 填充）
+var custom_demo := false  # --record-custom：演示自选歌曲
+var import_msg := ""  # 导入结果提示（选歌页显示）
+var file_dialog: FileDialog
 var sections: Array = []  # 运行时段落 {name,kind,bpm,beats,spb,start}
 var beat_times: Array = []  # 每拍起始时刻（拍点脉冲用，与音符解耦）
 var notes: Array:  # {action,time,bpm,section,judged}，委托 session
@@ -102,6 +107,7 @@ var fp_hand_flash := {}
 var fp_hand_rings := {}  # action -> Node3D 四方位目标圈
 var avatar: Avatar
 var perception: PerceptionClient
+var gesture: GestureNav
 var cam: Camera3D
 var arch: MeshInstance3D
 var arch_mat: StandardMaterial3D
@@ -231,12 +237,15 @@ func _ready() -> void:
 		if arg in ["--record-v22", "--record-v23", "--record-v24", "--record-v25",
 				"--record-v26", "--record-v27", "--demo-rhythm"]:
 			demo = true
+		elif arg == "--record-custom":
+			demo = true
+			custom_demo = true
 		elif arg == "--leader":
 			view_mode = "leader"
 		elif arg == "--fp":
 			view_mode = "fp"
 		elif arg.begins_with("--song="):
-			song_idx = clampi(int(arg.trim_prefix("--song=")), 0, SONGS.size() - 1)
+			song_idx = int(arg.trim_prefix("--song="))
 		elif arg.begins_with("--diff="):
 			diff_idx = clampi(int(arg.trim_prefix("--diff=")), 0, DIFFICULTIES.size() - 1)
 		elif arg.begins_with("--shot="):
@@ -252,6 +261,13 @@ func _ready() -> void:
 	if not demo:
 		_apply_adaptive_quality()
 	_load_best()
+	_rebuild_songs()
+	if custom_demo:
+		for i in range(songs.size()):
+			if songs[i].get("custom", false):
+				song_idx = i
+				break
+	song_idx = clampi(song_idx, 0, maxi(0, songs.size() - 1))
 	_build_scene()
 	_build_leader()
 	_build_ui()
@@ -266,6 +282,10 @@ func _ready() -> void:
 		perception.attach(avatar)  # 阶段0：骨骼镜像；fp 模式作左下真实动作预览，
 		# leader 模式是示范者不镜像（_process 按 view_mode 开关 mirror_active）
 		perception.action_event.connect(_on_perception_event)
+		gesture = GestureNav.new()
+		ui_layer.add_child(gesture)
+		gesture.setup(perception)
+		gesture.nav.connect(_on_gesture_nav)
 		var cam_status := CameraStatus.new()
 		add_child(cam_status)
 		cam_status.setup(perception, 1)
@@ -312,14 +332,14 @@ func _load_best() -> void:
 	best_all = ProfileStore.best_rhythm()  # 当前档案最佳（多档案）
 
 func _best_for(si: int, di: int) -> Dictionary:
-	var by_diff_v: Variant = best_all.get(SONGS[si]["id"], {})
+	var by_diff_v: Variant = best_all.get(songs[si]["id"], {})
 	if not (by_diff_v is Dictionary):
 		return {"score": 0, "stars": 0}
 	var entry: Variant = by_diff_v.get(DIFFICULTIES[di]["id"], {"score": 0, "stars": 0})
 	return entry if entry is Dictionary else {"score": 0, "stars": 0}
 
 func _save_best(stars: int) -> void:
-	var sid: String = SONGS[song_idx]["id"]
+	var sid: String = songs[song_idx]["id"]
 	var did: String = DIFFICULTIES[diff_idx]["id"]
 	if score > int(_best_for(song_idx, diff_idx).get("score", 0)):
 		if not best_all.has(sid):
@@ -813,21 +833,28 @@ func _fmt_dur(sec: float) -> String:
 func _refresh_ready_panel() -> void:
 	panel_title.text = "音乐律动跟练"
 	var lines: Array = []
-	for i in range(SONGS.size()):
+	# 曲目多时只显示选中项附近 5 行，面板高度固定不溢出
+	var lo := clampi(song_idx - 2, 0, maxi(0, songs.size() - 5))
+	for i in range(lo, mini(songs.size(), lo + 5)):
 		var mark := "▶ " if i == song_idx else "　 "
-		lines.append("%s%s · %s" % [mark, SONGS[i]["title"], SONGS[i]["style"]])
+		lines.append("%s%s · %s" % [mark, songs[i]["title"], songs[i]["style"]])
 	var diff: Dictionary = DIFFICULTIES[diff_idx]
 	var diff_line := ""
 	for i in range(DIFFICULTIES.size()):
 		diff_line += ("【%s】" % DIFFICULTIES[i]["label"]) if i == diff_idx \
 			else (" %s " % DIFFICULTIES[i]["label"])
 	lines.append("")
-	lines.append("难度 %s · %d BPM" % [diff_line, int(diff["bpm"])])
+	if songs[song_idx].get("custom", false):
+		lines.append("难度 %s · 约%d BPM" % [diff_line, int(songs[song_idx]["peak"])])
+	else:
+		lines.append("难度 %s · %d BPM" % [diff_line, int(diff["bpm"])])
 	lines.append(diff["desc"])
 	lines.append("整首约 %s · 共 %d 个动作" % [_fmt_dur(song_dur), notes.size()])
 	lines.append("最佳成绩  ★ %d" % int(_best_for(song_idx, diff_idx).get("score", 0)))
+	if import_msg != "":
+		lines.append(import_msg)
 	panel_body.text = "\n".join(lines)
-	panel_hint.text = "←→ 选歌 · ↑↓ 选难度 · 回车开始\nV %s · Esc 回大厅 · 摄像头版直接做动作" % \
+	panel_hint.text = "←→ 选歌 · ↑↓ 选难度 · 回车开始 · I 导入本地歌曲\nV %s · Esc 回大厅 · 摄像头版直接做动作" % \
 		("领舞儿童模式" if view_mode == "fp" else "第一视角")
 
 func _build_leader() -> void:
@@ -951,6 +978,15 @@ func _build_ui() -> void:
 	mode_label.offset_left = -300; mode_label.offset_right = -18
 	mode_label.offset_top = 14; mode_label.offset_bottom = 50
 	mode_label.text = "V 领舞儿童模式"
+	# 自选歌曲导入对话框（选歌页按 I）：选本地音频，导入后直接开玩
+	file_dialog = FileDialog.new()
+	file_dialog.title = "导入本地歌曲"
+	file_dialog.access = FileDialog.ACCESS_FILESYSTEM
+	file_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	file_dialog.filters = PackedStringArray(
+		["*.mp3, *.wav, *.ogg ; 音频文件"])
+	file_dialog.file_selected.connect(_on_import_selected)
+	ui_layer.add_child(file_dialog)
 	_build_fp_hud()
 	_layout_ui()
 
@@ -1156,11 +1192,42 @@ func _ensure_pools() -> void:
 		gl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		lane_pool.append(node)
 
+func _rebuild_songs() -> void:
+	# 内置曲目 + user://custom_songs 自选歌曲包（tools/import_song.py 生成）
+	songs = []
+	for song in SONGS:
+		songs.append(song)
+	for entry in CustomSongsScript.scan():
+		songs.append(entry)
+
+
+func _on_import_selected(path: String) -> void:
+	var result: Dictionary = CustomSongsScript.import_pack(path)
+	if result.get("ok", false):
+		_rebuild_songs()
+		for i in range(songs.size()):
+			if songs[i]["id"] == result["id"]:
+				song_idx = i
+				break
+		import_msg = "导入成功，回车开始！"
+		play_sfx("star", 1.3, -10.0)
+	else:
+		import_msg = String(result.get("message", "导入失败"))
+	_build_chart()
+	_refresh_ready_panel()
+
+
 func _build_chart() -> void:
 	# 谱面生成纯函数在 logic/chart_generator.gd（种子确定性 + 感知约束校验），
 	# 本层只接结果做呈现；validation 供验收/调试量化同动作与判定窗重叠。
-	var chart: Dictionary = ChartGeneratorScript.generate(
-		SONGS[song_idx], DIFFICULTIES[diff_idx])
+	# 自选歌曲走歌曲包谱面（logic/custom_songs.gd），判定/计分不变。
+	var chart: Dictionary
+	if songs[song_idx].get("custom", false):
+		chart = CustomSongsScript.build_chart(songs[song_idx],
+			DIFFICULTIES[diff_idx]["id"])
+	else:
+		chart = ChartGeneratorScript.generate(
+			songs[song_idx], DIFFICULTIES[diff_idx])
 	sections = chart["sections"]
 	beat_times = chart["beat_times"]
 	notes = chart["notes"]
@@ -1184,7 +1251,7 @@ func _enter_state(st: String) -> void:
 			"←→ 选歌 · ↑↓ 选难度" if view_mode == "fp" else "跟着领舞一起动",
 			Color(0.20, 0.24, 0.30))
 	elif st == "countin":
-		_set_prompt("准备！", "《%s》· %s难度" % [SONGS[song_idx]["title"],
+		_set_prompt("准备！", "《%s》· %s难度" % [songs[song_idx]["title"],
 			DIFFICULTIES[diff_idx]["label"]], Color(0.20, 0.24, 0.30))
 		session.reset()
 		_profile_recorded = false
@@ -1194,13 +1261,26 @@ func _enter_state(st: String) -> void:
 		demo_fired.clear()
 		demo_played = 0
 		_build_chart()
-		bgm_player.stream = load("res://assets/audio/rhythm_%s_%s.ogg" % [
-			SONGS[song_idx]["id"], DIFFICULTIES[diff_idx]["id"]])
+		if songs[song_idx].get("custom", false):
+			bgm_player.stream = CustomSongsScript.load_audio_stream(
+				songs[song_idx]["audio_path"])
+		else:
+			bgm_player.stream = load("res://assets/audio/rhythm_%s_%s.ogg" % [
+				songs[song_idx]["id"], DIFFICULTIES[diff_idx]["id"]])
 		_update_hud()
 	elif st == "play":
 		if demo:
-			# 演示从第一段副歌切入展示密集谱面（整首歌太长不全录）
-			demo_seek = float(sections[2]["start"]) - float(sections[2]["spb"]) * 2.0
+			# 演示从第一段副歌切入展示密集谱面（整首歌太长不全录）；
+			# 自选歌曲无段落表，从全曲 35% 处第一个音符前 2 拍切入
+			if songs[song_idx].get("custom", false):
+				demo_seek = song_dur * 0.35
+				for n in notes:
+					if float(n["time"]) >= demo_seek:
+						demo_seek = maxf(0.0, float(n["time"])
+							- 120.0 / float(n["bpm"]))
+						break
+			else:
+				demo_seek = float(sections[2]["start"]) - float(sections[2]["spb"]) * 2.0
 			song_t = demo_seek
 			session.mark_skip_before(demo_seek)
 			bgm_player.play(demo_seek)
@@ -1216,7 +1296,7 @@ func _enter_state(st: String) -> void:
 			ProfileStore.record_session("rhythm", song_dur, float(summary["kcal"]))
 		panel_title.text = "太棒了！" if stars >= 2 else "完成啦！"
 		panel_body.text = "《%s》· %s难度\n%s\n分数  ★ %d\nPerfect %d · Good %d · Miss %d\n最高连击  x%d\n消耗约  %.1f 千卡\n\n最佳  ★ %d" % [
-			SONGS[song_idx]["title"], DIFFICULTIES[diff_idx]["label"],
+			songs[song_idx]["title"], DIFFICULTIES[diff_idx]["label"],
 			"★".repeat(maxi(1, stars)), score, n_perfect, n_good, n_miss,
 			max_combo, float(summary["kcal"]),
 			int(_best_for(song_idx, diff_idx).get("score", 0))]
@@ -1346,6 +1426,10 @@ func _flash_ring(c: Color) -> void:
 	tw.tween_property(ring, "scale", Vector2.ONE, 0.25)
 
 func _on_perception_event(action_name: String, amplitude: float, t_event_game: float, _player_id: int) -> void:
+	# 选歌/结算手势导航优先，不进音符判定
+	if gesture != null and gesture.active:
+		gesture.feed_event(action_name, _player_id)
+		return
 	if action_name == "PAUSE":  # 双手胸前打叉暂停（预留）
 		if state == "play":
 			_toggle_pause()
@@ -1354,6 +1438,26 @@ func _on_perception_event(action_name: String, amplitude: float, t_event_game: f
 		# 事件发生时刻的歌曲时间 = 当前歌曲时间 - 事件年龄（时钟已对齐）
 		var age := clampf(Time.get_ticks_msec() / 1000.0 - t_event_game, 0.0, 0.6)
 		_do_action(EVENT_TO_ACTION[action_name], song_t - age, amplitude)
+
+func _on_gesture_nav(action: String) -> void:
+	if state == "ready":
+		match action:
+			"left":
+				song_idx = (song_idx + songs.size() - 1) % songs.size()
+				_build_chart(); _refresh_ready_panel(); play_sfx("star", 1.0, -12.0)
+			"right":
+				song_idx = (song_idx + 1) % songs.size()
+				_build_chart(); _refresh_ready_panel(); play_sfx("star", 1.15, -12.0)
+			"confirm":
+				_enter_state("countin")
+			"back":
+				get_tree().change_scene_to_file("res://home.tscn")
+	elif state == "result":
+		match action:
+			"confirm":
+				_enter_state("countin")
+			"back":
+				_enter_state("ready")
 
 func _toggle_pause() -> void:
 	paused_game = not paused_game
@@ -1378,10 +1482,10 @@ func _unhandled_input(event: InputEvent) -> void:
 	match state:
 		"ready":
 			if kc in [KEY_LEFT, KEY_A]:
-				song_idx = (song_idx + SONGS.size() - 1) % SONGS.size()
+				song_idx = (song_idx + songs.size() - 1) % songs.size()
 				_build_chart(); _refresh_ready_panel(); play_sfx("star", 1.0, -12.0)
 			elif kc in [KEY_RIGHT, KEY_D]:
-				song_idx = (song_idx + 1) % SONGS.size()
+				song_idx = (song_idx + 1) % songs.size()
 				_build_chart(); _refresh_ready_panel(); play_sfx("star", 1.15, -12.0)
 			elif kc in [KEY_UP, KEY_W]:
 				diff_idx = (diff_idx + DIFFICULTIES.size() - 1) % DIFFICULTIES.size()
@@ -1391,6 +1495,12 @@ func _unhandled_input(event: InputEvent) -> void:
 				_build_chart(); _refresh_ready_panel(); play_sfx("star", 1.05, -12.0)
 			elif kc in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]:
 				_enter_state("countin")
+			elif kc == KEY_I:
+				if OS.has_feature("web"):
+					import_msg = "网页版暂不支持导入本地歌曲"
+					_refresh_ready_panel()
+				else:
+					file_dialog.popup_centered_ratio(0.72)
 			elif kc == KEY_ESCAPE:
 				get_tree().change_scene_to_file("res://home.tscn")  # v31 Esc 回首页
 		"result":
@@ -1416,6 +1526,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				_do_action(action)
 
 func _process(delta: float) -> void:
+	if gesture != null:
+		gesture.set_active(state in ["ready", "result"] and not paused_game)
 	_adaptive_tick()
 	if perception != null:
 		perception.mirror_active = view_mode == "fp"
@@ -1465,7 +1577,11 @@ func _process(delta: float) -> void:
 	match state:
 		"ready":
 			_update_leader(delta, 90)
-			if demo:
+			if demo and custom_demo:
+				if demo_stage == 0 and state_t > 2.4:
+					demo_stage = 3
+					_enter_state("countin")
+			elif demo:
 				if demo_stage == 0 and state_t > 1.0:
 					demo_stage = 1
 					song_idx = 1  # 演示切到星空漫步

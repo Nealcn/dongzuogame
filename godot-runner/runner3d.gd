@@ -142,6 +142,9 @@ func _item_hud_text() -> String:
 	return txt
 
 func _process(delta: float) -> void:
+	if gesture != null:
+		gesture.set_active(state in ["lobby", "select"] and not settings_open
+			and not paused_game and two_p_layer == null)
 	_adaptive_tick()
 	# 镜像只在单人游玩/教学/倒计时覆盖程序姿态；大厅选人保持待机展示，
 	# 双人主实例 Avatar 非 P1 本体，暂不镜像（双人骨骼分离待联调）
@@ -803,6 +806,10 @@ func _do_action(kind: String, t_event_game := -1.0, amplitude := 1.0) -> void:
 		obstacles[hit].set_meta("cleared", true)
 
 func _on_perception_event(event_name: String, amplitude: float, t_event_game: float, player_id: int) -> void:
+	# 大厅/选人手势导航优先（举手移动/双手确认/打叉返回），不进游戏判定
+	if gesture != null and gesture.active:
+		gesture.feed_event(event_name, player_id)
+		return
 	if event_name == "PAUSE":  # 双手胸前打叉暂停/继续
 		if paused_game:
 			_resume_game()
@@ -818,6 +825,38 @@ func _on_perception_event(event_name: String, amplitude: float, t_event_game: fl
 		_tutorial_action(kind)
 	elif state == "play":
 		_do_action(kind, t_event_game, amplitude)
+
+func _on_gesture_nav(action: String) -> void:
+	match state:
+		"select":
+			match action:
+				"left":
+					sel_idx = (sel_idx + MODELS.size() - 1) % MODELS.size()
+					_load_avatar_model()
+					_enter_state("select")
+				"right":
+					sel_idx = (sel_idx + 1) % MODELS.size()
+					_load_avatar_model()
+					_enter_state("select")
+				"confirm":
+					if mode_2p:
+						_start_two_player()
+					else:
+						_enter_state("countdown")
+				"back":
+					_enter_state("lobby")
+		"lobby":
+			match action:
+				"left", "right":
+					mode_2p = not mode_2p
+					_enter_state("lobby")
+				"confirm":
+					if game_choice == "rhythm":
+						get_tree().change_scene_to_file("res://rhythm.tscn")
+					else:
+						_enter_state("select")
+				"back":
+					get_tree().change_scene_to_file("res://home.tscn")
 
 func handle_key(keycode: int) -> void:
 	# 输入路由（阶段3）：player_id 决定键位表，见 core/input_router.gd
@@ -841,10 +880,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_ESCAPE:
 				_close_settings()
 			KEY_UP, KEY_W:
-				settings_idx = (settings_idx + 11) % 12
+				settings_idx = (settings_idx + 13) % 14
 				_refresh_settings()
 			KEY_DOWN, KEY_S:
-				settings_idx = (settings_idx + 1) % 12
+				settings_idx = (settings_idx + 1) % 14
 				_refresh_settings()
 			KEY_LEFT, KEY_A:
 				_settings_adjust(-1)

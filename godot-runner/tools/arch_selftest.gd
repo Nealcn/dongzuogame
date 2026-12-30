@@ -190,6 +190,39 @@ func _init() -> void:
 	_check("log bundle exported", bundle != "" and FileAccess.file_exists(bundle))
 	if bundle != "":
 		DirAccess.remove_absolute(bundle)
+	# 手势导航：保持 0.4s 触发 / 放手取消 / 双手确认 / 打叉返回 / 触发后锁定
+	var gn := GestureNav.new()
+	gn.active = true
+	var got: Array = []
+	gn.nav.connect(func(act: String) -> void: got.append(act))
+	gn.feed_event("RAISE_LEFT", 0)
+	gn.tick_manual(0.2, 0.3, 0.0, true)
+	_check("gesture hold not yet", got.is_empty() and gn.progress > 0.4)
+	gn.tick_manual(0.05, 0.0, 0.0, true)  # 放手取消
+	_check("gesture release cancels", got.is_empty() and gn.candidate == "")
+	gn.feed_event("HAND_RIGHT_UP", 0)
+	gn.tick_manual(0.41, 0.0, 0.3, true)
+	_check("gesture right after hold", got == ["right"])
+	gn.feed_event("RAISE_LEFT", 0)  # 锁定中（手未放下）不连跳
+	gn.tick_manual(0.41, 0.3, 0.3, true)
+	_check("gesture locked until hands down", got == ["right"])
+	gn.tick_manual(0.05, 0.0, 0.0, true)  # 双手放下解锁
+	gn.feed_event("RAISE_LEFT", 0)
+	gn.feed_event("RAISE_RIGHT", 0)  # 窗口内双手 -> 确认
+	gn.tick_manual(0.41, 0.3, 0.3, true)
+	_check("gesture both hands confirm", got == ["right", "confirm"])
+	gn.tick_manual(0.05, 0.0, 0.0, true)
+	gn.feed_event("PAUSE", 0)
+	gn.tick_manual(0.41, 0.0, 0.0, false)
+	_check("gesture cross arms back", got == ["right", "confirm", "back"])
+	gn.tick_manual(1.3, 0.0, 0.0, false)  # 无指标超时解锁
+	gn.feed_event("RAISE_LEFT", 1)  # P2 不导航
+	_check("gesture p2 ignored", gn.candidate == "")
+	GameSettings.gesture_nav = false
+	gn.feed_event("RAISE_LEFT", 0)
+	_check("gesture setting off", gn.candidate == "")
+	GameSettings.gesture_nav = true
+	gn.free()
 	print("ARCH SELFTEST %d checks, %s" % [_count,
 		"ALL PASS" if _fails == 0 else "%d FAIL" % _fails])
 	quit(1 if _fails > 0 else 0)

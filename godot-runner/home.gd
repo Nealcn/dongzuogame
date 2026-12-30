@@ -26,6 +26,9 @@ var demo_profile := false
 var profiles: Array = []
 var profile_idx := 0
 const PROFILE_NAMES := ["家人", "孩子", "爸爸", "妈妈", "爷爷", "奶奶"]
+var perception: PerceptionClient
+var gesture: GestureNav
+var demo_gesture := ""
 var rec_t := 0.0
 var rec_stage := 0
 
@@ -62,6 +65,8 @@ func _ready() -> void:
 			page = a.trim_prefix("--shot-page=")
 		elif a == "--demo-profile":
 			demo_profile = true
+		elif a.begins_with("--demo-gesture="):
+			demo_gesture = a.trim_prefix("--demo-gesture=")
 		elif a == "--demo-profiles":
 			demo_profile = true
 			page = "profiles"
@@ -72,6 +77,18 @@ func _ready() -> void:
 	_load_settings()
 	GameLog.ensure(get_tree())  # 日志单例：启动头 + 帧率异常监测
 	PerceptionSupervisor.ensure(get_tree())  # 首页即拉起感知，进游戏已就绪
+	# 手势导航：举左/右手移动、双手上举确认、交叉双臂返回（键盘并存）
+	if not OS.has_feature("web"):
+		perception = PerceptionClient.new()
+		add_child(perception)
+		perception.action_event.connect(_on_perception_event)
+	gesture = GestureNav.new()
+	add_child(gesture)
+	gesture.setup(perception)
+	gesture.set_active(perception != null)  # Web 无 UDP 不显示手势条
+	gesture.nav.connect(_on_gesture_nav)
+	if demo_gesture != "":
+		gesture.demo_candidate(demo_gesture, 0.65)
 	if shot_path != "":
 		await get_tree().process_frame
 		await get_tree().process_frame
@@ -157,28 +174,41 @@ func _record_tick(delta: float) -> void:
 		10: get_tree().quit()
 	queue_redraw()
 
+func _on_perception_event(action_name: String, _amp: float, _t: float, pid: int) -> void:
+	gesture.feed_event(action_name, pid)
+
+func _on_gesture_nav(action: String) -> void:
+	# 手势映射到同一键盘入口：首页/档案/设置/成就页行为一致
+	match action:
+		"left": _handle_key(KEY_LEFT)
+		"right": _handle_key(KEY_RIGHT)
+		"confirm": _handle_key(KEY_ENTER)
+		"back": _handle_key(KEY_ESCAPE)
+
 func _unhandled_input(event: InputEvent) -> void:
 	if not (event is InputEventKey and event.pressed and not event.echo):
 		return
-	var kc: int = event.keycode
+	_handle_key(event.keycode)
+
+func _handle_key(kc: int) -> void:
 	if page == "settings":
 		match kc:
 			KEY_ESCAPE:
 				page = ""
 			KEY_UP, KEY_W:
-				settings_idx = (settings_idx + 12) % 13
+				settings_idx = (settings_idx + 13) % 14
 			KEY_DOWN, KEY_S:
-				settings_idx = (settings_idx + 1) % 13
+				settings_idx = (settings_idx + 1) % 14
 			KEY_LEFT, KEY_A:
 				_settings_adjust(-1)
 			KEY_RIGHT, KEY_D:
 				_settings_adjust(1)
 			KEY_ENTER, KEY_KP_ENTER, KEY_SPACE:
-				if settings_idx == 12:
+				if settings_idx == 13:
 					page = ""
-				elif settings_idx == 9:
-					get_tree().change_scene_to_file("res://latency_calib.tscn")
 				elif settings_idx == 10:
+					get_tree().change_scene_to_file("res://latency_calib.tscn")
+				elif settings_idx == 11:
 					_export_logs()
 				else:
 					_settings_adjust(1)
@@ -294,6 +324,9 @@ func _settings_adjust(dir: int) -> void:
 			GameSettings.mirror_lower = clampi(GameSettings.mirror_lower + dir * 10, 0, 100)
 		8:
 			PerceptionSupervisor.ensure(get_tree()).set_enabled(not GameSettings.perception_autostart)
+		9:
+			GameSettings.gesture_nav = not GameSettings.gesture_nav
+			gesture.queue_redraw()
 	_save_settings()
 
 # ---------- 绘制（沿用 home_demo C 版语言） ----------
@@ -437,16 +470,17 @@ func _draw_page() -> void:
 			"镜像上身　◀ %d%% ▶" % GameSettings.mirror_upper,
 			"镜像下身　◀ %d%% ▶" % GameSettings.mirror_lower,
 			"摄像头自动启动　◀ %s ▶" % ("开" if GameSettings.perception_autostart else "关"),
+			"手势导航　◀ %s ▶" % ("开" if GameSettings.gesture_nav else "关"),
 			"延迟校准　回车进入（当前 %d ms）" % GameSettings.latency_offset_ms,
 			"导出日志包　回车导出",
 			"日志目录　%s" % GameLog.log_dir_path(),
 			"关闭",
 		]
 		for i in rows.size():
-			var y := 196.0 + i * 34.0
+			var y := 190.0 + i * 31.0
 			if i == settings_idx:
 				_rect(Rect2(370, y - 36, 540, 48), Color(0.92, 0.94, 0.96), 12)
-			_txt_c(rows[i], 640, y, 20 if i == 11 else 28, ACCENT if i == settings_idx else INK)
+			_txt_c(rows[i], 640, y, 20 if i == 12 else 26, ACCENT if i == settings_idx else INK)
 		_txt_c(log_msg if log_msg != "" else "↑↓选择 · ←→调整 · Esc返回", 640, 628, 18, MUTED)
 	elif page == "achieve":
 		_draw_achieve(panel)

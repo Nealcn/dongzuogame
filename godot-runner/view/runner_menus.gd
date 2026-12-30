@@ -25,6 +25,7 @@ func _settings_rows() -> Array:
 		"镜像上身　◀ %d%% ▶" % GameSettings.mirror_upper,
 		"镜像下身　◀ %d%% ▶" % GameSettings.mirror_lower,
 		"摄像头自动启动　◀ %s ▶" % ("开" if GameSettings.perception_autostart else "关"),
+		"手势导航　◀ %s ▶" % ("开" if GameSettings.gesture_nav else "关"),
 		"延迟校准　回车进入（当前 %d ms）" % GameSettings.latency_offset_ms,
 		"键位查看　回车查看",
 		"新手引导　回车进入",
@@ -93,16 +94,18 @@ func _settings_adjust(dir: int) -> void:
 			GameSettings.mirror_lower = clampi(GameSettings.mirror_lower + dir * 10, 0, 100)
 		8:
 			PerceptionSupervisor.ensure(get_tree()).set_enabled(not GameSettings.perception_autostart)
+		9:
+			GameSettings.gesture_nav = not GameSettings.gesture_nav
 	_save_settings()
 	_refresh_settings()
 
 func _settings_activate() -> void:
 	match settings_idx:
-		9:
-			get_tree().change_scene_to_file("res://latency_calib.tscn")
 		10:
+			get_tree().change_scene_to_file("res://latency_calib.tscn")
+		11:
 			settings_body.text = "单人/P1：W跳 S蹲 Q左手 E右手\nF出拳 R单脚 T高抬腿 空格道具\n双人P2：↑跳 ↓蹲 1左手 2右手\n3出拳 4单脚 5高抬腿 回车道具\nEsc暂停 · F9半速 · F10画质\n摄像头版：做对应动作即可\n\n按任意方向键返回设置"
-			settings_idx = 10
+			settings_idx = 11
 		12:
 			_close_settings()
 			if paused_game:
@@ -110,7 +113,7 @@ func _settings_activate() -> void:
 			if two_p_layer != null:
 				call("_exit_two_player")
 			_enter_state("tutorial")
-		12:
+		13:
 			_close_settings()
 		_:
 			_settings_adjust(1)

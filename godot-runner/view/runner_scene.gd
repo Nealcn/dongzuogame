@@ -27,6 +27,7 @@ var obstacles: Array = []
 var star_spins: Array = []  # 金星旋转节点缓存（原每帧对 16 障碍 get_meta，缺失 meta 刷 ERROR）
 var avatar: Avatar
 var perception: PerceptionClient
+var gesture: GestureNav
 var cam: Camera3D
 var sun: DirectionalLight3D
 # 以下状态委托给 session（双人每实例一份），保持既有读写点不变
@@ -860,6 +861,13 @@ func _ready() -> void:
 		add_child(perception)
 		perception.attach(avatar)  # 阶段0：骨骼流镜像（此前只收事件不驱动 Avatar）
 		perception.action_event.connect(Callable(self, "_on_perception_event"))
+		var glayer := CanvasLayer.new()
+		glayer.layer = 40
+		add_child(glayer)
+		gesture = GestureNav.new()
+		glayer.add_child(gesture)
+		gesture.setup(perception)
+		gesture.nav.connect(Callable(self, "_on_gesture_nav"))
 	if split_view:
 		call("_enter_state", "countdown")
 		state_t = 2.65  # 分屏倒计时缩短：约 1 秒

@@ -9,6 +9,7 @@ const RhythmSessionScript := preload("res://logic/rhythm_session.gd")
 const RhythmJudgementScript := preload("res://logic/rhythm_judgement.gd")
 const ChartGeneratorScript := preload("res://logic/chart_generator.gd")
 const RhythmScript := preload("res://rhythm.gd")
+const CustomSongsScript := preload("res://logic/custom_songs.gd")
 
 var _fails := 0
 var _count := 0
@@ -37,6 +38,7 @@ func _init() -> void:
 	_test_rhythm_judge()
 	_test_rhythm_result()
 	_test_chart()
+	_test_custom_chart()
 	print("RULES SELFTEST %d checks, %s" % [_count,
 		"ALL PASS" if _fails == 0 else "%d FAIL" % _fails])
 	quit(1 if _fails > 0 else 0)
@@ -298,3 +300,27 @@ func _test_chart() -> void:
 	var v2: Dictionary = ChartGeneratorScript.validate(good)
 	_check("validator clean chart", v2["same_action_violations"].is_empty()
 		and v2["window_overlaps"].is_empty())
+
+
+# 自选歌曲包：chart.json 结构 -> 运行时谱面（过滤非法动作/越界时刻，约束校验）
+func _test_custom_chart() -> void:
+	var entry := {"id": "custom:test", "title": "测试歌", "custom": true,
+		"audio_path": "user://custom_songs/test/audio.ogg",
+		"chart": {"title": "测试歌", "bpm": 100.0, "duration": 60.0,
+			"audio_file": "audio.ogg", "beats": [0.0, 0.6, 1.2, 1.8],
+			"charts": {"normal": [
+				{"time": 0.6, "action": "step_1"},
+				{"time": 1.2, "action": "hand_ru"},
+				{"time": 1.8, "action": "jump"},  # 非法动作应过滤
+				{"time": 99.0, "action": "step_2"}]}}}  # 越界应过滤
+	var chart: Dictionary = CustomSongsScript.build_chart(entry, "normal")
+	_check("custom chart notes filtered", chart["notes"].size() == 2,
+		"got %d" % chart["notes"].size())
+	_check("custom chart duration", absf(float(chart["song_dur"]) - 60.0) < 0.01)
+	_check("custom chart beats", chart["beat_times"].size() == 4)
+	_check("custom chart sections", chart["sections"].size() == 1
+		and int(chart["sections"][0]["bpm"]) == 100)
+	_check("custom chart constraint clean",
+		chart["validation"]["same_action_violations"].is_empty())
+	var empty: Dictionary = CustomSongsScript.build_chart(entry, "hard")
+	_check("custom chart missing difficulty empty", empty["notes"].is_empty())
