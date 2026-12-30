@@ -30,8 +30,12 @@ Python 3.10–3.12 兼容性最好；3.13 若装不上 mediapipe，装一个 3.1
      下方位 0.36m，均为保守初值，待真人实测回写）。
 
 ## 说明
-- 输出协议 v1 UDP 127.0.0.1:9527，与模拟器完全一致，游戏层无感知切换。
-- 手臂走方向向量 `pose.dirs`，腿/躯干走欧拉角；事件重复 3 帧防丢。
+- 输出协议 v2 UDP 127.0.0.1:9527，与模拟器完全一致，游戏层无感知切换。
+- 手臂走方向向量 `pose.dirs`，腿/躯干走欧拉角；事件默认发 1 帧按 event_id 去重。
+- 双人同框：`--players 2`（左 P1 右 P2，换位游戏内提示），需先下载
+  PoseLandmarker 模型放到 `pose_landmarker.task`（或 `--model 路径`）：
+  https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/latest/pose_landmarker_lite.task
+- 双腕胸前交叉保持 0.5 秒 = PAUSE 暂停/继续。
 - 无摄像头时可用视频文件调试：`--video test.mp4`（按视频本身帧率回放，时间轴与真实一致）。
 
 ## 预览窗口（`--preview`）

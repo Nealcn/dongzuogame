@@ -245,3 +245,11 @@
 - runner 视图层拆分：view/runner_scene.gd（场景生成/材质/障碍）→ view/runner_menus.gd（菜单设置暂停教学）→ view/runner_hud_fx.gd（HUD/特效/音频）→ runner3d.gd（主循环/Avatar/输入协调），行为不变。
 - 成就周报真实累计：core/profile_store.gd 按日 history 记录时长/千卡/次数（跑酷结算 play_seconds+session.kcal，律动结算 song_dur+summary.kcal，演示不计），首页今日/连续天数、成就 8 项、周报周一至周日柱状图由此派生。
 - amplitude 动作质量：感知幅度驱动动画包络（0.45+0.55amp）、成功粒子数量与飘字评价（≥0.8 完美动作/≥0.5 不错继续/<0.5 再深一点），不进计分；键盘默认满值不评价。
+
+## §26 摄像头预备五项（2026-12-30）
+- 延迟校准：`latency_calib.tscn` 跟拍 8 拍（90BPM+4 拍预备），偏差去极值均值存 `latency_offset_ms`，PerceptionClient 判定时刻整体提前补偿；入口首页/跑酷设置。
+- 双人多数姿态：感知端 `--players 2` 走 Tasks PoseLandmarker num_poses=2（需 pose_landmarker.task 模型文件），髋中心最近邻+速度预测保持身份，左 P1 右 P2，交叉换位 swapped 提示不静默交换；协议 v2 `players[]`（id/status/calib/pose/events）+顶层 P1 兼容；每人独立检测器基线冷却；游戏按 player_id 路由，双人分屏双 Avatar 分别镜像。
+- 镜像混合：设置滑杆 mirror_upper（默认 100%）/mirror_lower（默认 30%），镜像姿态与程序动画按骨骼分组 slerp 混合。
+- 摄像头状态：`core/camera_status.gd` 共享 HUD + 跑酷小窗，状态 disconnected/no_frame/no_person/calibrating（进度%）/waiting/swapped/tracking。
+- PAUSE 检测器：双腕胸前交叉（越中线、髋~肩高）保持 0.5s 触发，解开复位；跑酷/律动已接暂停。
+- 待实机：Tasks 双人帧率/身份稳定性、PAUSE 阈值、镜像比例手感、校准偏差真实值、UDP Windows。

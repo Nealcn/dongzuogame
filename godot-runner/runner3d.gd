@@ -143,7 +143,7 @@ func _process(delta: float) -> void:
 	# 镜像只在单人游玩/教学/倒计时覆盖程序姿态；大厅选人保持待机展示，
 	# 双人主实例 Avatar 非 P1 本体，暂不镜像（双人骨骼分离待联调）
 	if perception != null:
-		perception.mirror_active = two_p_layer == null and state in ["play", "tutorial", "countdown"]
+		perception.mirror_active = two_p_layer != null or state in ["play", "tutorial", "countdown"]
 	_update_cam_window()
 	DevHarness.dev_observe(self, delta)
 	if record_v20 and not split_view:
@@ -739,7 +739,7 @@ func _do_action(kind: String, t_event_game := -1.0, amplitude := 1.0) -> void:
 	if hit >= 0:
 		obstacles[hit].set_meta("cleared", true)
 
-func _on_perception_event(event_name: String, amplitude: float, t_event_game: float) -> void:
+func _on_perception_event(event_name: String, amplitude: float, t_event_game: float, player_id: int) -> void:
 	if event_name == "PAUSE":  # 双手胸前打叉暂停/继续
 		if paused_game:
 			_resume_game()
@@ -750,7 +750,7 @@ func _on_perception_event(event_name: String, amplitude: float, t_event_game: fl
 	if paused_game or settings_open or kind == "":
 		return
 	if match_ctrl != null and match_ctrl.is_active():
-		match_ctrl.route_perception(0, kind, t_event_game)  # 协议 v2 前默认 P1
+		match_ctrl.route_perception(player_id, kind, t_event_game)  # 协议 v2 player_id 路由
 	elif state == "tutorial":
 		_tutorial_action(kind)
 	elif state == "play":
@@ -778,10 +778,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_ESCAPE:
 				_close_settings()
 			KEY_UP, KEY_W:
-				settings_idx = (settings_idx + 7) % 8
+				settings_idx = (settings_idx + 10) % 11
 				_refresh_settings()
 			KEY_DOWN, KEY_S:
-				settings_idx = (settings_idx + 1) % 8
+				settings_idx = (settings_idx + 1) % 11
 				_refresh_settings()
 			KEY_LEFT, KEY_A:
 				_settings_adjust(-1)
@@ -920,6 +920,10 @@ func _start_two_player() -> void:
 		match_ctrl = MatchController.new()
 		add_child(match_ctrl)
 	match_ctrl.start(self)
+	if perception != null and match_ctrl.players.size() == 2:
+		perception.expected_players = 2
+		perception.attach(match_ctrl.players[0].avatar, 0)
+		perception.attach(match_ctrl.players[1].avatar, 1)
 	state = "two_player"
 
 func _process_two_player(delta: float) -> void:
@@ -929,6 +933,9 @@ func _process_two_player(delta: float) -> void:
 func _exit_two_player() -> void:
 	if match_ctrl:
 		match_ctrl.stop()
+	if perception != null:
+		perception.expected_players = 1
+		perception.attach(avatar, 0)
 	for ch in _hidden_children:
 		if is_instance_valid(ch):
 			ch.visible = true

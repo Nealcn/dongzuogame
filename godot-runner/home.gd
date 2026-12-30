@@ -139,16 +139,18 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_ESCAPE:
 				page = ""
 			KEY_UP, KEY_W:
-				settings_idx = (settings_idx + 5) % 6
+				settings_idx = (settings_idx + 8) % 9
 			KEY_DOWN, KEY_S:
-				settings_idx = (settings_idx + 1) % 6
+				settings_idx = (settings_idx + 1) % 9
 			KEY_LEFT, KEY_A:
 				_settings_adjust(-1)
 			KEY_RIGHT, KEY_D:
 				_settings_adjust(1)
 			KEY_ENTER, KEY_KP_ENTER, KEY_SPACE:
-				if settings_idx == 5:
+				if settings_idx == 8:
 					page = ""
+				elif settings_idx == 7:
+					get_tree().change_scene_to_file("res://latency_calib.tscn")
 				else:
 					_settings_adjust(1)
 		queue_redraw()
@@ -200,6 +202,10 @@ func _settings_adjust(dir: int) -> void:
 			GameSettings.theme_choice = "pastoral" if GameSettings.theme_choice == "future" else "future"
 		4:
 			GameSettings.dev_slow = not GameSettings.dev_slow
+		5:
+			GameSettings.mirror_upper = clampi(GameSettings.mirror_upper + dir * 10, 0, 100)
+		6:
+			GameSettings.mirror_lower = clampi(GameSettings.mirror_lower + dir * 10, 0, 100)
 	_save_settings()
 
 # ---------- 绘制（沿用 home_demo C 版语言） ----------
@@ -337,10 +343,13 @@ func _draw_page() -> void:
 			"画质档位　◀ %s ▶" % ["低", "中", "高"][GameSettings.quality],
 			"关卡主题　◀ %s ▶" % ("未来赛道" if GameSettings.theme_choice == "future" else "田园"),
 			"开发半速　◀ %s ▶" % ("开" if GameSettings.dev_slow else "关"),
+			"镜像上身　◀ %d%% ▶" % GameSettings.mirror_upper,
+			"镜像下身　◀ %d%% ▶" % GameSettings.mirror_lower,
+			"延迟校准　回车进入（当前 %d ms）" % GameSettings.latency_offset_ms,
 			"关闭",
 		]
 		for i in rows.size():
-			var y := 258.0 + i * 52.0
+			var y := 240.0 + i * 40.0
 			if i == settings_idx:
 				_rect(Rect2(370, y - 36, 540, 48), Color(0.92, 0.94, 0.96), 12)
 			_txt_c(rows[i], 640, y, 28, ACCENT if i == settings_idx else INK)

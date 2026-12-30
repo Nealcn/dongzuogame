@@ -1,4 +1,4 @@
-# 感知层协议 v1
+# 感知层协议 v2
 
 感知层（Python，摄像头/MediaPipe 或模拟器）→ 游戏层（Godot）单向数据流。
 游戏只消费本协议，不关心数据来源；换游戏、换模型都不改协议。
@@ -76,6 +76,15 @@ leftLowerLeg, rightLowerLeg, leftFoot, rightFoot`
 `HAND_RIGHT_DOWN` 右下（手腕相对肩/髋中线的象限判定，须离中线足够远）。
 上举只发一个事件：斜上伸手进上方位象限发 `HAND_*_UP`（取代 `RAISE_*`，
 防律动里两者映射同一动作时双触发）；贴近中线直举仍发 `RAISE_*`。
+
+## 协议 v2（双人，2026-12-30）
+帧顶层新增 `players[]`，每元素 `{id, status, calib, pose, events}`：
+`id` 0=P1（左）1=P2（右）；`status` = absent/calibrating/tracking/lost；
+`calib` 校准进度 0~1；事件带 `player_id`。顶层另有 `swapped`（双人换位提示）、
+`stats {fps, infer_ms, drop}`。顶层 `pose/events` 保留 P1 内容兼容 v1 客户端；
+v1 帧（无 players）游戏端包装为单玩家。感知端 `--players 2` 用 MediaPipe
+Tasks PoseLandmarker（num_poses=2，需 pose_landmarker.task 模型文件），
+髋中心最近邻+速度预测保持身份。新增动作 `PAUSE`（双腕胸前交叉保持 0.5s）。
 
 ## 实现
 

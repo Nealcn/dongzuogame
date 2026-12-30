@@ -317,15 +317,15 @@ func _set_cam_dot(c: Color) -> void:
 func _update_cam_window() -> void:
 	if cam_status == null:
 		return
-	if perception != null and perception.pose_fresh(1.0):
-		_set_cam_dot(Color(0.2, 0.8, 0.35))
-		cam_status.text = "摄像头已连接"
-	elif perception != null and perception.frames_received > 0:
-		_set_cam_dot(Color(0.95, 0.7, 0.15))
-		cam_status.text = "等待真人"
-	else:
-		_set_cam_dot(Color(0.75, 0.75, 0.75))
-		cam_status.text = "摄像头未连接"
+	# 摄像头状态全集（协议 v2）：未连接/无画面/未检测到人/校准中/双人未就位/换位
+	var state := "disconnected" if perception == null else perception.conn_state()
+	_set_cam_dot(CameraStatus.COLORS.get(state, Color.GRAY))
+	cam_status.text = CameraStatus.TEXTS.get(state, state)
+	if state == "calibrating" and perception != null:
+		var p := 1.0
+		for i in range(perception.expected_players):
+			p = minf(p, perception.calib_progress(i))
+		cam_status.text = "%s %d%%" % [cam_status.text, int(p * 100)]
 
 func _show_popup(text: String) -> void:
 	hud_popup.text = text

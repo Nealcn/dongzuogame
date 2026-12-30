@@ -21,6 +21,9 @@ func _settings_rows() -> Array:
 		"画质档位　◀ %s ▶" % QUALITY_NAMES[quality],
 		"关卡主题　◀ %s ▶" % ("未来赛道" if theme_choice == "future" else "田园"),
 		"开发半速　◀ %s ▶" % ("开" if dev_slow else "关"),
+		"镜像上身　◀ %d%% ▶" % GameSettings.mirror_upper,
+		"镜像下身　◀ %d%% ▶" % GameSettings.mirror_lower,
+		"延迟校准　回车进入（当前 %d ms）" % GameSettings.latency_offset_ms,
 		"键位查看　回车查看",
 		"新手引导　回车进入",
 		"返回",
@@ -76,22 +79,28 @@ func _settings_adjust(dir: int) -> void:
 			dev_slow = not dev_slow
 			if not paused_game:
 				call("_apply_dev_slow")
+		5:
+			GameSettings.mirror_upper = clampi(GameSettings.mirror_upper + dir * 10, 0, 100)
+		6:
+			GameSettings.mirror_lower = clampi(GameSettings.mirror_lower + dir * 10, 0, 100)
 	_save_settings()
 	_refresh_settings()
 
 func _settings_activate() -> void:
 	match settings_idx:
-		5:
+		7:
+			get_tree().change_scene_to_file("res://latency_calib.tscn")
+		8:
 			settings_body.text = "单人/P1：W跳 S蹲 Q左手 E右手\nF出拳 R单脚 T高抬腿 空格道具\n双人P2：↑跳 ↓蹲 1左手 2右手\n3出拳 4单脚 5高抬腿 回车道具\nEsc暂停 · F9半速 · F10画质\n摄像头版：做对应动作即可\n\n按任意方向键返回设置"
-			settings_idx = 5
-		6:
+			settings_idx = 8
+		9:
 			_close_settings()
 			if paused_game:
 				_resume_game()
 			if two_p_layer != null:
 				call("_exit_two_player")
 			_enter_state("tutorial")
-		7:
+		10:
 			_close_settings()
 		_:
 			_settings_adjust(1)

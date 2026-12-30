@@ -1,4 +1,4 @@
-"""感知层模拟器：程序生成骨骼流+事件流，按协议 v1 以 30fps UDP 发送。
+"""感知层模拟器：程序生成骨骼流+事件流，按协议 v2 以 30fps UDP 发送。
 
 用法: python3 perception/simulator.py [--port 9527] [--seconds 0]
 seconds=0 表示无限循环。真实感知端（MediaPipe）替换 pose_at 的来源即可，
@@ -94,6 +94,8 @@ def main():
     ap.add_argument("--speed", type=float, default=1.0, help="动作时间倍率，录制慢渲染时调小")
     ap.add_argument("--event-repeat", type=int, default=1,
                     help="事件重复发送帧数（默认1，游戏端按 event_id 去重）")
+    ap.add_argument("--players", type=int, default=1, choices=(1, 2),
+                    help="2=双人（P2 动作相位错开 2.5s）")
     ap.add_argument("--latency-ms", type=float, default=0.0,
                     help="模拟感知链路延迟：t_event 提前此毫秒，验证延迟补偿判定")
     args = ap.parse_args()
@@ -117,19 +119,26 @@ def main():
         elapsed = now - start
         if args.seconds and elapsed > args.seconds:
             break
-        pose, events = pose_at(elapsed * args.speed)
-        for e in events:
-            event_seq += 1
-            e["event_id"] = event_seq
-            e["src_seq"] = frame
-            e["t_event"] = round(now - args.latency_ms / 1000.0, 3)
-            pending.append([e, max(1, args.event_repeat)])
-        send_events = []
+        players = []
+        for pid in range(args.players):
+            pose, events = pose_at(elapsed * args.speed + pid * 2.5)
+            for e in events:
+                event_seq += 1
+                e["event_id"] = event_seq
+                e["src_seq"] = frame
+                e["t_event"] = round(now - args.latency_ms / 1000.0, 3)
+                e["player_id"] = pid
+                pending.append([pid, e, max(1, args.event_repeat)])
+            players.append({"id": pid, "status": "tracking", "calib": 1.0,
+                            "pose": pose, "events": []})
+        for pid, e, _r in pending:
+            players[pid]["events"].append(e)
         for item in pending:
-            send_events.append(item[0])
-            item[1] -= 1
-        pending = [i for i in pending if i[1] > 0]
-        msg = {"v": 1, "t": round(now, 3), "seq": frame, "pose": pose, "events": send_events}
+            item[2] -= 1
+        pending = [i for i in pending if i[2] > 0]
+        msg = {"v": 2, "t": round(now, 3), "seq": frame, "players": players,
+               "swapped": False, "stats": {"fps": 30.0, "infer_ms": 0.0, "drop": 0},
+               "pose": players[0]["pose"], "events": players[0]["events"]}
         data = json.dumps(msg).encode("utf-8")
         if conn is not None:
             try:

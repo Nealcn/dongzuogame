@@ -19,8 +19,8 @@ func _init() -> void:
 	var pc := PerceptionClient.new()
 	root.add_child(pc)
 	pc.attach(avatar)
-	pc.action_event.connect(func(a: String, _amp: float, t_ev: float) -> void:
-		_events.append([a, t_ev]))
+	pc.action_event.connect(func(a: String, _amp: float, t_ev: float, pid: int) -> void:
+		_events.append([a, t_ev, pid]))
 
 	# 1. 镜像：一帧姿态后骨骼姿态变化
 	var idx: int = avatar.bone_idx.get("rightUpperArm", -1)
@@ -64,6 +64,61 @@ func _init() -> void:
 		pc._handle({"v": 1, "t": Time.get_ticks_msec() / 1000.0 - 100.0, "pose": {},
 			"events": [{"action": "SQUAT", "amplitude": 0.8}]})
 	_check("legacy dedup", _events.size() == 1, "got %d" % _events.size())
+
+	# 6. 协议 v2 双人：player_id 路由 + 状态/换位
+	_events.clear()
+	pc.expected_players = 2
+	var now2 := Time.get_ticks_msec() / 1000.0
+	pc._handle({"v": 2, "t": now2 - 100.0, "seq": 10, "swapped": true,
+		"players": [
+			{"id": 0, "status": "tracking", "calib": 1.0, "pose": {}, "events": [
+				{"action": "SQUAT", "amplitude": 0.8, "event_id": 101, "t_event": now2 - 100.0}]},
+			{"id": 1, "status": "tracking", "calib": 1.0, "pose": {}, "events": [
+				{"action": "JUMP", "amplitude": 0.8, "event_id": 102, "t_event": now2 - 100.0}]}],
+		"stats": {"fps": 30.0}})
+	_check("v2 player_id routing", _events.size() == 2
+		and _events[0][2] == 0 and _events[1][2] == 1, str(_events))
+	_check("conn_state swapped", pc.conn_state() == "swapped", pc.conn_state())
+	pc._handle({"v": 2, "t": now2 - 100.0, "seq": 11, "players": [
+		{"id": 0, "status": "calibrating", "calib": 0.5, "pose": {}, "events": []},
+		{"id": 1, "status": "absent", "calib": 0.0, "pose": {}, "events": []}]})
+	_check("conn_state calibrating + progress",
+		pc.conn_state() == "calibrating" and absf(pc.calib_progress(0) - 0.5) < 0.01)
+	pc._handle({"v": 2, "t": now2 - 100.0, "seq": 12, "players": [
+		{"id": 0, "status": "tracking", "calib": 1.0, "pose": {}, "events": []},
+		{"id": 1, "status": "lost", "calib": 1.0, "pose": {}, "events": []}]})
+	_check("conn_state waiting p2", pc.conn_state() == "waiting", pc.conn_state())
+	pc.expected_players = 1
+
+	# 7. 镜像混合：下身 0% 时腿骨骼保持程序姿态
+	GameSettings.mirror_upper = 100
+	GameSettings.mirror_lower = 0
+	var leg_idx: int = avatar.bone_idx.get("leftUpperLeg", -1)
+	var leg_before: Basis = avatar.skeleton.get_bone_pose(leg_idx).basis
+	pc._handle({"v": 2, "t": now2 - 100.0, "seq": 13, "players": [
+		{"id": 0, "status": "tracking", "calib": 1.0,
+		 "pose": {"hips_y": -0.3, "bones": {"leftUpperLeg": [80.0, 0.0, 0.0],
+			"rightUpperArm": [-95.0, 0.0, 0.0]}}, "events": []}]})
+	var leg_after: Basis = avatar.skeleton.get_bone_pose(leg_idx).basis
+	_check("mirror lower 0% keeps program leg", leg_before.is_equal_approx(leg_after))
+	GameSettings.mirror_lower = 30
+
+	# 8. 延迟补偿：offset 150ms 时事件时刻提前 0.15s
+	GameSettings.latency_offset_ms = 150
+	_events.clear()
+	var send3 := Time.get_ticks_msec() / 1000.0
+	pc._handle({"v": 1, "t": send3 - 100.0, "seq": 14, "pose": {},
+		"events": [{"action": "STEP_1", "amplitude": 0.8, "event_id": 201,
+			"t_event": send3 - 100.0}]})
+	var age3 := send3 - float(_events[0][1]) if _events.size() == 1 else -1.0
+	_check("latency offset compensation ~0.15", age3 > 0.12 and age3 < 0.19, "age=%.3f" % age3)
+	GameSettings.latency_offset_ms = 0
+
+	# 9. 校准偏差计算：去极值均值
+	var calib_script = load("res://core/latency_calib.gd")
+	_check("compute_offset_ms trimmed mean",
+		calib_script.compute_offset_ms([0.10, 0.12, 0.11, 0.13, 0.50]) == 120)
+	_check("compute_offset_ms empty", calib_script.compute_offset_ms([]) == 0)
 
 	print("SELFTEST ", "ALL PASS" if _fails == 0 else "%d FAIL" % _fails)
 	quit(1 if _fails > 0 else 0)

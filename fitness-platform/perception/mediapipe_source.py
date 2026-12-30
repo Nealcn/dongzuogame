@@ -1,4 +1,4 @@
-"""真实感知端：摄像头/视频 → MediaPipe Pose 33 点 → 协议 v1 帧 → UDP 9527。
+"""真实感知端：摄像头/视频 → MediaPipe Pose 33 点 → 协议 v2 帧 → UDP 9527。
 
 用法（Windows）:
   pip install mediapipe opencv-python
@@ -119,6 +119,19 @@ class ActionDetector:
         self.prev_wrist = {}
         self.prev_t = None
         self.step_ep = {}     # side -> {t0, peak, jump_like} 抬脚 episode
+        self.pause_since = None  # 双腕交叉起始时刻（保持 0.5s 发 PAUSE）
+        self.pause_fired = False
+
+    def calib_progress(self, t):
+        if self.baseline is not None:
+            return 1.0
+        if self.t0 is None:
+            return 0.0
+        return max(0.0, min(1.0, (t - self.t0) / self.calib_seconds))
+
+    @property
+    def calibrated(self):
+        return self.baseline is not None
 
     def _fire(self, events, action, amp, t, cooldown=0.5):
         if t >= self.cooldown_until.get(action, 0.0):
@@ -245,6 +258,24 @@ class ActionDetector:
                         self._fire(events, action, amp, t, self.RHYTHM_COOLDOWN)
                 elif t - ep["t0"] > self.STEP_MAX_AIR:
                     del self.step_ep[side]  # 久抬取消，之后落脚不再触发
+        # 交叉双臂暂停 PAUSE: 双腕在胸前交叉（左腕越过中线到右侧、右腕反之）、
+        # 高度在髋~肩之间，保持 0.5s 触发一次，解开才复位。垂手/举手/下方位
+        # 伸手腕都不越中线，不误触。
+        sh_cy = feat.get("shoulder_center", (0, hip_cy + 0.55, 0))[1]
+        lw, rw = feat["left_wrist"], feat["right_wrist"]
+        crossed = ((lw[0] - sh_cx) * left_sign < -0.05 * scale
+                   and (rw[0] - sh_cx) * left_sign > 0.05 * scale
+                   and hip_cy - 0.10 * scale < lw[1] < sh_cy + 0.05 * scale
+                   and hip_cy - 0.10 * scale < rw[1] < sh_cy + 0.05 * scale)
+        if crossed:
+            if self.pause_since is None:
+                self.pause_since = t
+            elif t - self.pause_since >= 0.5 and not self.pause_fired:
+                self.pause_fired = True
+                self._fire(events, "PAUSE", 1.0, t, cooldown=1.0)
+        else:
+            self.pause_since = None
+            self.pause_fired = False
         # 出拳: 手腕朝摄像头速度 > 1.6 m/s（模型 +Z）
         if self.prev_t is not None and t > self.prev_t:
             for side in ("left", "right"):
@@ -258,10 +289,124 @@ class ActionDetector:
         return events, round(hips_y, 3)
 
 
+class PlayerTracker:
+    """双人身份保持：多数姿态无跟踪 ID，用髋中心图像 x 最近邻匹配到玩家槽。
+
+    站位规则左 P1 右 P2（图像坐标 x 小为左）。身份跟随人（最近邻），
+    两人交叉换位后 swapped=True 提示归位，不静默交换 player_id。
+    每槽独立 ActionDetector（各自基线/冷却/状态）。纯逻辑，可合成自测。
+    detection: {"feat","pose","hip_img_x"}；返回 players 列表（协议 v2 元素，
+    events 未含 event_id，由发送端统一编号）。
+    """
+    LOST_AFTER = 0.5      # 超过此秒数无检测 -> status=lost
+    RESET_AFTER = 3.0     # 离开超过此秒数回来需重新校准
+    SWAP_MARGIN = 0.08    # 图像 x 反超此值才算换位（防贴身抖动）
+    SWAP_HOLD = 0.5       # 换位持续此秒数才提示
+
+    def __init__(self, num_players=2, calib_seconds=2.0):
+        self.num_players = num_players
+        self.calib_seconds = calib_seconds
+        self.slots = [{"det": ActionDetector(calib_seconds), "hip_img_x": None,
+                       "last_seen": None, "lost_since": None, "vel": 0.0}
+                      for _ in range(num_players)]
+        self.swapped = False
+        self._swap_since = None
+
+    def _assign(self, detections):
+        """detections -> {slot_idx: detection}。空槽优先按左右就位，
+        已有位置的槽按最近邻保持身份。"""
+        dets = sorted(detections, key=lambda d: d["hip_img_x"])[:self.num_players]
+        if not dets:
+            return {}
+        known = [i for i, sl in enumerate(self.slots) if sl["hip_img_x"] is not None]
+        if not known:
+            return {i: d for i, d in enumerate(dets)}  # 左 P1 右 P2
+        if len(dets) == 1:
+            # 单人出现：归最近的已知槽；另一槽从未就位且此人明显在另一侧时归空槽
+            d = dets[0]
+            empty = [i for i in range(self.num_players) if i not in known]
+            if empty and len(known) == 1:
+                k = known[0]
+                # 已知玩家在左半边、新人在右半边（或反之）-> 新人是另一位
+                if (self.slots[k]["hip_img_x"] < 0.5) != (d["hip_img_x"] < 0.5) \
+                        and abs(d["hip_img_x"] - self.slots[k]["hip_img_x"]) > 0.25:
+                    return {empty[0]: d}
+            return {min(known, key=lambda i: abs(self.slots[i]["hip_img_x"] - d["hip_img_x"])): d}
+        # 两人：两种指派取总距离小者（身份跟随人）
+        import itertools
+        best, best_cost = None, None
+        for perm in itertools.permutations(range(self.num_players), len(dets)):
+            cost = 0.0
+            for slot_i, d in zip(perm, dets):
+                hx = self.slots[slot_i]["hip_img_x"]
+                if hx is None:
+                    hx = 0.25 if slot_i == 0 else 0.75
+                else:  # 速度预测：两人交叉时靠运动方向保持身份，不静默交换
+                    hx = hx + self.slots[slot_i]["vel"] * self._dt
+                cost += abs(hx - d["hip_img_x"])
+            if best_cost is None or cost < best_cost:
+                best, best_cost = perm, cost
+        return dict(zip(best, dets))
+
+    def update(self, detections, t):
+        self._dt = max(0.0, t - self._last_t) if hasattr(self, '_last_t') else 0.0
+        self._last_t = t
+        assign = self._assign(detections)
+        players = []
+        for i, sl in enumerate(self.slots):
+            d = assign.get(i)
+            if d is not None:
+                if sl["lost_since"] is not None and t - sl["lost_since"] > self.RESET_AFTER:
+                    sl["det"] = ActionDetector(self.calib_seconds)  # 久离回来重新校准
+                if sl["hip_img_x"] is not None and self._dt > 0:
+                    inst_v = (d["hip_img_x"] - sl["hip_img_x"]) / self._dt
+                    sl["vel"] = sl["vel"] * 0.6 + inst_v * 0.4
+                sl["hip_img_x"] = d["hip_img_x"]
+                sl["last_seen"] = t
+                sl["lost_since"] = None
+                events, hips_y = sl["det"].update(d["feat"], t)
+                pose = dict(d["pose"]); pose["hips_y"] = hips_y
+                status = "tracking" if sl["det"].calibrated else "calibrating"
+                players.append({"id": i, "status": status,
+                                "calib": round(sl["det"].calib_progress(t), 2),
+                                "pose": pose, "events": events})
+            else:
+                if sl["lost_since"] is None:
+                    sl["lost_since"] = sl["last_seen"] if sl["last_seen"] is not None else t
+                status = "lost" if t - sl["lost_since"] >= self.LOST_AFTER else "tracking"
+                if sl["last_seen"] is None:
+                    status = "absent"
+                players.append({"id": i, "status": status,
+                                "calib": round(sl["det"].calib_progress(t), 2),
+                                "pose": {"hips_y": 0.0, "bones": {}, "dirs": {}},
+                                "events": []})
+        # 换位检测：两槽都有位置且 P1 明显跑到 P2 右边并持续
+        xs = [sl["hip_img_x"] for sl in self.slots]
+        if self.num_players == 2 and all(x is not None for x in xs) \
+                and all(p["status"] in ("tracking", "calibrating") for p in players):
+            if xs[0] > xs[1] + self.SWAP_MARGIN:
+                if self._swap_since is None:
+                    self._swap_since = t
+                self.swapped = t - self._swap_since >= self.SWAP_HOLD
+            else:
+                self._swap_since = None
+                self.swapped = False
+        return players
+
+
+def build_frame_v2(players, t_wall, seq, stats=None, swapped=False):
+    """协议 v2 帧；顶层 pose/events 保留 P1 兼容旧客户端。"""
+    p1 = players[0] if players else {"pose": {}, "events": []}
+    return {"v": 2, "t": round(t_wall, 3), "seq": seq, "players": players,
+            "swapped": swapped, "stats": stats or {},
+            "pose": p1.get("pose", {}), "events": p1.get("events", [])}
+
+
 def _draw_skeleton(cv2, frame, landmarks, connections):
     """骨架叠加：左侧(奇数索引)绿、右侧橙、躯干白；只画身体不画脸。"""
     h, w = frame.shape[:2]
-    pts = [(int(lm.x * w), int(lm.y * h)) for lm in landmarks.landmark]
+    lm_list = landmarks.landmark if hasattr(landmarks, 'landmark') else landmarks
+    pts = [(int(lm.x * w), int(lm.y * h)) for lm in lm_list]
     for a, b in connections:
         if a < 11 or b < 11:
             continue
@@ -302,16 +447,39 @@ def run_camera(args):
     import cv2
     import mediapipe as mp
 
+    # 双人走 Tasks API PoseLandmarker num_poses=2（旧 solutions.Pose 只支持单人）；
+    # 需要模型文件 pose_landmarker.task（--model 指定路径，缺失时打印下载地址退出）
+    landmarker = None
+    legacy_pose = None
+    if args.players > 1:
+        import os
+        if not os.path.exists(args.model):
+            print("双人模式需要 PoseLandmarker 模型文件:", args.model)
+            print("下载: https://storage.googleapis.com/mediapipe-models/pose_landmarker/"
+                  "pose_landmarker_lite/float16/latest/pose_landmarker_lite.task")
+            print("放到该路径或用 --model 指定；单人模式 --players 1 不需要模型文件")
+            return 2
+        from mediapipe.tasks import python as mp_tasks
+        from mediapipe.tasks.python import vision as mp_vision
+        opts = mp_vision.PoseLandmarkerOptions(
+            base_options=mp_tasks.BaseOptions(model_asset_path=args.model),
+            running_mode=mp_vision.RunningMode.VIDEO,
+            num_poses=args.players,
+            min_pose_detection_confidence=0.5,
+            min_tracking_confidence=0.5)
+        landmarker = mp_vision.PoseLandmarker.create_from_options(opts)
+    else:
+        legacy_pose = mp.solutions.pose.Pose(
+            model_complexity=1, min_detection_confidence=0.5,
+            min_tracking_confidence=0.5)
+
     cap = cv2.VideoCapture(args.video if args.video else args.camera)
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    det = ActionDetector()
-    pending = []
+    tracker = PlayerTracker(args.players)
+    pending = []  # [player_id, event, repeat_left]
     event_seq = 0
-
-    # 视频模式：按视频帧率走时间轴（原来用真实时钟且不节流 → 出拳腕速这类依赖 dt 的
-    # 判定完全失真，且整段视频的动作几秒内全发出去）
     video_mode = bool(args.video)
     fps = 30.0
     if video_mode:
@@ -328,117 +496,101 @@ def run_camera(args):
     last_event_text = ""
     last_event_wall = -99.0
     connections = mp.solutions.pose.POSE_CONNECTIONS
-
-    with mp.solutions.pose.Pose(model_complexity=1, min_detection_confidence=0.5,
-                                min_tracking_confidence=0.5) as pose:
-        print("请站到镜头前校准 2 秒（站直不动）...", flush=True)
-        while cap.isOpened():
-            ok, frame = cap.read()
-            if not ok:
-                break
-            frame_start = time.monotonic()
-            if video_mode:
-                t = frame_i / fps
-                frame_i += 1
-            else:
-                t = frame_start
-                frame_i += 1
-            # 相机模式推理输入降到 640x360（MediaPipe 内部本就会缩放，省掉转换/拷贝）
-            infer_src = frame if video_mode else cv2.resize(frame, (640, 360))
-            t_inf = time.monotonic()
-            res = pose.process(cv2.cvtColor(infer_src, cv2.COLOR_BGR2RGB))
-            infer_ms = (time.monotonic() - t_inf) * 1000.0
-            if last_wall is not None and frame_start > last_wall:
-                fps_ema = fps_ema * 0.9 + (1.0 / (frame_start - last_wall)) * 0.1
-            last_wall = frame_start
-
-            feat = None
-            hips_y = 0.0
+    print("请站到镜头前校准 2 秒（站直不动）%s..." %
+          ("，双人左 P1 右 P2" if args.players > 1 else ""), flush=True)
+    while cap.isOpened():
+        ok, frame = cap.read()
+        if not ok:
+            break
+        frame_start = time.monotonic()
+        t = frame_i / fps if video_mode else frame_start
+        frame_i += 1
+        infer_src = frame if video_mode else cv2.resize(frame, (640, 360))
+        rgb = cv2.cvtColor(infer_src, cv2.COLOR_BGR2RGB)
+        t_inf = time.monotonic()
+        raw = []  # (world_landmarks, hip_img_x, draw_landmarks)
+        if landmarker is not None:
+            img = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
+            res = landmarker.detect_for_video(img, int(frame_start * 1000))
+            for wl, pl in zip(res.pose_world_landmarks or [], res.pose_landmarks or []):
+                raw.append(([(lm.x, lm.y, lm.z) for lm in wl],
+                            (pl[L_HIP].x + pl[R_HIP].x) / 2, pl))
+        else:
+            res = legacy_pose.process(rgb)
             if res.pose_world_landmarks:
-                world = [(lm.x, lm.y, lm.z) for lm in res.pose_world_landmarks.landmark]
-                pose_dict, feat = landmarks_to_pose(world, args.flip_x)
-                events, hips_y = det.update(feat, t)
-                pose_dict["hips_y"] = hips_y
-                for e in events:
-                    # 协议 v1.1：event_id 全局递增供游戏端按 ID 去重；
-                    # t_event 为动作判定时刻的单调时钟（视频模式用墙钟，
-                    # 供游戏端时钟对齐换算事件发生时刻）
-                    event_seq += 1
-                    e["event_id"] = event_seq
-                    e["src_seq"] = frame_i
-                    e["t_event"] = round(frame_start, 3)
-                    pending.append([e, max(1, args.event_repeat)])
-                    print("EVENT", e, flush=True)
-                    last_event_text = "%s  %.2f" % (e.get("action", ""), float(e.get("amplitude", 0.0)))
-                    last_event_wall = time.monotonic()
-            else:
-                pose_dict = {"hips_y": 0.0, "bones": {}, "dirs": {}}
-            send = []
-            for item in pending:
-                send.append(item[0])
-                item[1] -= 1
-            pending = [i for i in pending if i[1] > 0]
-            # t 必须是发送端单调墙钟（时钟对齐用）；视频模式 t 是视频时间轴，
-            # 故统一用 frame_start
-            msg = {"v": 1, "t": round(frame_start, 3), "seq": frame_i,
-                   "pose": pose_dict, "events": send}
-            try:
-                sock.sendto(json.dumps(msg).encode("utf-8"), (args.host, args.port))
-                sent += 1
-            except OSError:
-                send_errors += 1
+                lm = res.pose_landmarks.landmark
+                raw.append(([(p.x, p.y, p.z) for p in res.pose_world_landmarks.landmark],
+                            (lm[L_HIP].x + lm[R_HIP].x) / 2, lm))
+        infer_ms = (time.monotonic() - t_inf) * 1000.0
+        if last_wall is not None and frame_start > last_wall:
+            fps_ema = fps_ema * 0.9 + (1.0 / (frame_start - last_wall)) * 0.1
+        last_wall = frame_start
 
-            if args.preview:
-                if res.pose_landmarks:
-                    _draw_skeleton(cv2, frame, res.pose_landmarks, connections)
-                disp = cv2.flip(frame, 1)  # 镜像：预览左右与游戏里 Avatar 一致
-                if det.baseline is None:
-                    pct = 0
-                    if det.t0 is not None:
-                        pct = int(max(0.0, min(1.0, (t - det.t0) / det.calib_seconds)) * 100)
-                    calib = "calib: %d%%  (stand still)" % pct
-                else:
-                    calib = "calib: OK"
-                lines = [calib,
-                         "pose: %s" % ("detected" if feat is not None else "NOT DETECTED"),
-                         "fps %.1f  infer %.1f ms  sent %d  err %d  flip_x %s" % (
-                             fps_ema, infer_ms, sent, send_errors, "ON" if args.flip_x else "off")]
-                if feat is not None:
-                    ankle_lift = min(feat["left_ankle_y"], feat["right_ankle_y"]) - (
-                        det.baseline["ankle_y"] if det.baseline else feat["left_ankle_y"])
-                    lines += [
-                        "hips_y %+.2f  (squat < -0.18)  ankle_lift %+.2f (jump > 0.06)" % (hips_y, ankle_lift),
-                        "wrist_above_sh L %+.2f R %+.2f  (raise > 0.25)" % (
-                            feat["left_wrist_above_shoulder"], feat["right_wrist_above_shoulder"]),
-                        "ankle_x L %+.2f R %+.2f lift L %+.2f R %+.2f  (step peak > 0.07, out > ~0.19)" % (
-                            feat["left_ankle"][0], feat["right_ankle"][0],
-                            feat["left_ankle_y"] - (det.baseline["left_ankle_y"] if det.baseline else feat["left_ankle_y"]),
-                            feat["right_ankle_y"] - (det.baseline["right_ankle_y"] if det.baseline else feat["right_ankle_y"])),
-                        "knee L %5.1f R %5.1f (squat > 45)  thigh L %5.1f R %5.1f (high_knee > 55)" % (
-                            feat["left_knee_angle"], feat["right_knee_angle"],
-                            feat["left_thigh_raise"], feat["right_thigh_raise"]),
-                        "state: " + " ".join(
-                            "%s:%s" % (k, "ON" if det.state.get(k) else "off") for k in sorted(det.state))]
-                else:
-                    lines.append("no landmarks: stand in frame, distance ~1.5m")
-                _draw_hud(cv2, disp, lines, last_event_text, time.monotonic() - last_event_wall)
-                if feat is None:
-                    cv2.putText(disp, "NO PERSON DETECTED", (disp.shape[1] // 2 - 220, disp.shape[0] // 2),
-                                cv2.FONT_HERSHEY_SIMPLEX, 1.2, (0, 0, 255), 3, cv2.LINE_AA)
-                cv2.imshow("perception", disp)
-                if cv2.waitKey(1) & 0xFF == ord("q"):
-                    break
+        detections = []
+        for world, hip_x, _draw in raw:
+            pose_dict, feat = landmarks_to_pose(world, args.flip_x)
+            detections.append({"feat": feat, "pose": pose_dict, "hip_img_x": hip_x})
+        players = tracker.update(detections, t)
+        for pl in players:
+            for e in pl["events"]:
+                event_seq += 1
+                e["event_id"] = event_seq
+                e["src_seq"] = frame_i
+                e["t_event"] = round(frame_start, 3)
+                e["player_id"] = pl["id"]
+                pending.append([pl["id"], e, max(1, args.event_repeat)])
+                print("EVENT", e, flush=True)
+                last_event_text = "P%d %s  %.2f" % (pl["id"] + 1, e["action"],
+                                                    float(e.get("amplitude", 0.0)))
+                last_event_wall = time.monotonic()
+            pl["events"] = []
+        for pid, e, _r in pending:
+            players[pid]["events"].append(e)
+        for item in pending:
+            item[2] -= 1
+        pending = [i for i in pending if i[2] > 0]
+        msg = build_frame_v2(players, frame_start, frame_i,
+                             {"fps": round(fps_ema, 1), "infer_ms": round(infer_ms, 1),
+                              "drop": send_errors},
+                             swapped=tracker.swapped)
+        try:
+            sock.sendto(json.dumps(msg).encode("utf-8"), (args.host, args.port))
+            sent += 1
+        except OSError:
+            send_errors += 1
 
-            # 节流：协议目标 30fps；视频模式按视频自身帧率回放
-            if video_mode:
-                wait = video_start + frame_i / fps - time.monotonic()
-            else:
-                wait = frame_start + 1.0 / 30.0 - time.monotonic()
-            if wait > 0:
-                time.sleep(wait)
+        if args.preview:
+            for _w, _x, draw_lm in raw:
+                _draw_skeleton(cv2, frame, draw_lm, connections)
+            disp = cv2.flip(frame, 1)
+            lines = ["players: " + "  ".join(
+                        "P%d %s calib %d%%" % (p["id"] + 1, p["status"], p["calib"] * 100)
+                        for p in players),
+                     "fps %.1f  infer %.1f ms  sent %d  err %d  flip_x %s%s" % (
+                         fps_ema, infer_ms, sent, send_errors,
+                         "ON" if args.flip_x else "off",
+                         "  SWAPPED! return to sides" if tracker.swapped else "")]
+            if not raw:
+                lines.append("no landmarks: stand in frame, distance ~1.5m")
+            _draw_hud(cv2, disp, lines, last_event_text, time.monotonic() - last_event_wall)
+            if not raw:
+                cv2.putText(disp, "NO PERSON DETECTED", (disp.shape[1] // 2 - 220, disp.shape[0] // 2),
+                            cv2.FONT_HERSHEY_SIMPLEX, 1.2, (0, 0, 255), 3, cv2.LINE_AA)
+            cv2.imshow("perception", disp)
+            if cv2.waitKey(1) & 0xFF == ord("q"):
+                break
+        wait = (video_start + frame_i / fps - time.monotonic()) if video_mode \
+            else (frame_start + 1.0 / 30.0 - time.monotonic())
+        if wait > 0:
+            time.sleep(wait)
     cap.release()
+    if legacy_pose is not None:
+        legacy_pose.close()
+    if landmarker is not None:
+        landmarker.close()
     if args.preview:
         cv2.destroyAllWindows()
+    return 0
 
 
 def selftest():
@@ -542,6 +694,49 @@ def selftest():
     check("--flip-x 左脚落左外仍 STEP_1", ev.count("STEP_1") == 1)
     ev = run_case(hand_frames("lw", (0.42, -0.85)), flip=True)
     check("--flip-x 左上伸手仍 HAND_LEFT_UP", ev.count("HAND_LEFT_UP") == 1)
+
+    # --- PAUSE 交叉双臂（保持 0.5s 触发、短暂交叉不触发、解开复位） ---
+    cross = {"lw": (-0.15, -0.25), "rw": (0.15, -0.25)}
+    ev = run_case([cross] * 10)  # 0.33s
+    check("交叉<0.5s 不触发 PAUSE", "PAUSE" not in ev)
+    ev = run_case([cross] * 30)
+    check("交叉保持>=0.5s 触发 PAUSE 一次", ev.count("PAUSE") == 1)
+    ev = run_case([cross] * 30 + [{}] * 10 + [cross] * 30)
+    check("解开后再次交叉可再触发 PAUSE", ev.count("PAUSE") == 2)
+    ev = run_case([{"lw": (-0.15, -0.25)}] * 30)  # 只一腕越中线
+    check("单腕越中线不触发 PAUSE", "PAUSE" not in ev)
+    ev = run_case([{"lw": (-0.15, 0.30), "rw": (0.15, 0.30)}] * 30)  # 腹部以下交叉
+    check("低位交叉不触发 PAUSE", "PAUSE" not in ev)
+
+    # --- 双人跟踪：左右就位、独立检测器、身份保持、换位、丢失 ---
+    def det_of(kw, img_x):
+        pose_d, f = landmarks_to_pose(person(**kw))
+        return {"feat": f, "pose": pose_d, "hip_img_x": img_x}
+    tr = PlayerTracker(2, calib_seconds=1.0); tt = 0.0
+    for _ in range(40):  # 两人校准（左 P1 右 P2）
+        pl = tr.update([det_of({}, 0.30), det_of({}, 0.70)], tt); tt += 1 / 30
+    check("双人校准完成且 tracking",
+          all(p["status"] == "tracking" and p["calib"] == 1.0 for p in pl))
+    ev1, ev2 = [], []
+    for _ in range(30):  # P1 下蹲 P2 站立
+        pl = tr.update([det_of({"squat": 0.4}, 0.30), det_of({}, 0.70)], tt); tt += 1 / 30
+        ev1 += [e["action"] for e in pl[0]["events"]]
+        ev2 += [e["action"] for e in pl[1]["events"]]
+    check("P1 下蹲只 P1 出 SQUAT（检测器隔离）", "SQUAT" in ev1 and "SQUAT" not in ev2)
+    # 身份保持：两人缓慢交叉，P1 应跟随到右侧并报 swapped
+    for i in range(61):
+        x1 = 0.30 + 0.40 * i / 60; x2 = 0.70 - 0.40 * i / 60
+        pl = tr.update([det_of({}, x1), det_of({}, x2)], tt); tt += 1 / 30
+    for _ in range(30):
+        pl = tr.update([det_of({}, 0.70), det_of({}, 0.30)], tt); tt += 1 / 30
+    check("交叉后身份跟随人且 swapped 提示", tr.swapped and abs(tr.slots[0]["hip_img_x"] - 0.70) < 0.01)
+    for _ in range(40):  # P2 离开画面
+        pl = tr.update([det_of({}, 0.70)], tt); tt += 1 / 30
+    check("一人离开 status=lost 另一人 tracking",
+          pl[1]["status"] == "lost" and pl[0]["status"] == "tracking")
+    frame = build_frame_v2(pl, 123.456, 7, {"fps": 30.0}, swapped=tr.swapped)
+    check("协议 v2 帧 players[]+兼容顶层 pose/events",
+          frame["v"] == 2 and len(frame["players"]) == 2 and "pose" in frame and "events" in frame)
     print("SELFTEST", "ALL PASS" if not fails else f"FAILURES {fails}")
     return 1 if fails else 0
 
@@ -557,6 +752,10 @@ if __name__ == "__main__":
     ap.add_argument("--event-repeat", type=int, default=1,
                     help="事件重复发送帧数（默认1；游戏端按 event_id 去重，"
                          "丢包环境可调大）")
+    ap.add_argument("--players", type=int, default=1, choices=(1, 2),
+                    help="2=双人同框（Tasks PoseLandmarker num_poses=2，需 --model）")
+    ap.add_argument("--model", default="pose_landmarker.task",
+                    help="双人模式模型文件路径")
     ap.add_argument("--selftest", action="store_true")
     args = ap.parse_args()
     raise SystemExit(selftest() if args.selftest else run_camera(args))

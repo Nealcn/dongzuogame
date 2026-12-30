@@ -9,6 +9,9 @@ static var quality := 1
 static var theme_choice := "pastoral"
 static var dev_slow := false
 static var tutorial_done := false
+static var latency_offset_ms := 0  # 延迟校准结果：判定补偿（事件时刻提前此 ms）
+static var mirror_upper := 100  # 镜像混合：上身镜像比例 %（0=纯程序动画）
+static var mirror_lower := 30   # 镜像混合：下身镜像比例 %（下身深度不准，默认低）
 static var settings_reopen := false
 static var game_choice := "runner"
 static var _loaded := false
@@ -26,9 +29,14 @@ static func load_all() -> void:
 	theme_choice = str(d.get("theme", theme_choice))
 	dev_slow = bool(d.get("dev_slow", dev_slow))
 	tutorial_done = bool(d.get("tutorial_done", false))
+	latency_offset_ms = clampi(int(d.get("latency_offset_ms", 0)), -300, 300)
+	mirror_upper = clampi(int(d.get("mirror_upper", 100)), 0, 100)
+	mirror_lower = clampi(int(d.get("mirror_lower", 30)), 0, 100)
 
 static func save_all() -> void:
 	SaveStore.save_data("user://settings.json", {
 		"music_volume": music_volume, "sfx_volume": sfx_volume,
 		"quality": quality, "theme": theme_choice,
-		"dev_slow": dev_slow, "tutorial_done": tutorial_done})
+		"dev_slow": dev_slow, "tutorial_done": tutorial_done,
+		"latency_offset_ms": latency_offset_ms,
+		"mirror_upper": mirror_upper, "mirror_lower": mirror_lower})

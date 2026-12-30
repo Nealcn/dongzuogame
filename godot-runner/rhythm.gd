@@ -256,6 +256,9 @@ func _ready() -> void:
 		perception.attach(avatar)  # 阶段0：骨骼镜像；fp 模式作左下真实动作预览，
 		# leader 模式是示范者不镜像（_process 按 view_mode 开关 mirror_active）
 		perception.action_event.connect(_on_perception_event)
+		var cam_status := CameraStatus.new()
+		add_child(cam_status)
+		cam_status.setup(perception, 1)
 	_enter_state("ready")
 
 func _load_settings_volumes() -> void:
@@ -1283,7 +1286,7 @@ func _flash_ring(c: Color) -> void:
 	var tw := create_tween()
 	tw.tween_property(ring, "scale", Vector2.ONE, 0.25)
 
-func _on_perception_event(action_name: String, amplitude: float, t_event_game: float) -> void:
+func _on_perception_event(action_name: String, amplitude: float, t_event_game: float, _player_id: int) -> void:
 	if action_name == "PAUSE":  # 双手胸前打叉暂停（预留）
 		if state == "play":
 			_toggle_pause()
