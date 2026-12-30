@@ -754,8 +754,14 @@ if __name__ == "__main__":
                          "丢包环境可调大）")
     ap.add_argument("--players", type=int, default=1, choices=(1, 2),
                     help="2=双人同框（Tasks PoseLandmarker num_poses=2，需 --model）")
-    ap.add_argument("--model", default="pose_landmarker.task",
-                    help="双人模式模型文件路径")
+    ap.add_argument("--model", default="",
+                    help="双人模式模型文件路径（默认 exe/脚本同目录 pose_landmarker.task）")
     ap.add_argument("--selftest", action="store_true")
     args = ap.parse_args()
+    if not args.model:
+        # 打包（PyInstaller frozen）时模型放 exe 同目录；开发期放脚本同目录
+        import os, sys
+        base = (os.path.dirname(sys.executable) if getattr(sys, "frozen", False)
+                else os.path.dirname(os.path.abspath(__file__)))
+        args.model = os.path.join(base, "pose_landmarker.task")
     raise SystemExit(selftest() if args.selftest else run_camera(args))

@@ -68,7 +68,8 @@ func _refresh() -> void:
 	if _label == null:
 		return
 	var state := "disconnected" if perception == null else perception.conn_state()
-	_label.text = TEXTS.get(state, state)
+	var override := PerceptionSupervisor.status_override()
+	_label.text = override if override != "" and state == "disconnected" else TEXTS.get(state, state)
 	var dsb := StyleBoxFlat.new()
 	dsb.bg_color = COLORS.get(state, Color.GRAY)
 	dsb.set_corner_radius_all(7)

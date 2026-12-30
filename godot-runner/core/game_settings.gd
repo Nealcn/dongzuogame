@@ -13,6 +13,8 @@ static var tutorial_done := false
 static var latency_offset_ms := 0  # 延迟校准结果：判定补偿（事件时刻提前此 ms）
 static var mirror_upper := 100  # 镜像混合：上身镜像比例 %（0=纯程序动画）
 static var mirror_lower := 30   # 镜像混合：下身镜像比例 %（下身深度不准，默认低）
+static var perception_autostart := true  # 游戏自动拉起感知进程（守护）
+static var perception_camera := 0       # 摄像头序号
 static var settings_reopen := false
 static var game_choice := "runner"
 static var _loaded := false
@@ -34,6 +36,8 @@ static func load_all() -> void:
 	latency_offset_ms = clampi(int(d.get("latency_offset_ms", 0)), -300, 300)
 	mirror_upper = clampi(int(d.get("mirror_upper", 100)), 0, 100)
 	mirror_lower = clampi(int(d.get("mirror_lower", 30)), 0, 100)
+	perception_autostart = bool(d.get("perception_autostart", true))
+	perception_camera = clampi(int(d.get("perception_camera", 0)), 0, 9)
 
 static func save_all() -> void:
 	SaveStore.save_data("user://settings.json", {
@@ -42,4 +46,6 @@ static func save_all() -> void:
 		"theme": theme_choice,
 		"dev_slow": dev_slow, "tutorial_done": tutorial_done,
 		"latency_offset_ms": latency_offset_ms,
-		"mirror_upper": mirror_upper, "mirror_lower": mirror_lower})
+		"mirror_upper": mirror_upper, "mirror_lower": mirror_lower,
+		"perception_autostart": perception_autostart,
+		"perception_camera": perception_camera})

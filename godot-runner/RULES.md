@@ -269,3 +269,11 @@
 - 多档案切换：user://profiles.json 多档案（最多 6 个），首页「档案」入口
   ↑↓选择/回车切换/N 新建（预设家人名），各档案独立历史/成就/跑酷与律动最佳；
   旧 profile.json+best.json+rhythm_best.json 首次自动迁移为第一个档案。
+
+## §28 感知端打包守护（2026-12-30）
+- 守护单例 `core/perception_supervisor.gd` 挂根节点跨场景：首页/感知客户端创建时 ensure，游戏自动拉起感知进程，退出回收。
+- 查找顺序：游戏 exe 同目录 `perception/perception.exe`（PyInstaller one-folder）→ 同目录 `perception.exe` → 开发期同级 `fitness-platform/perception/mediapipe_source.py` 系统 Python。外部已手动启动（帧新鲜）不重复拉起。
+- 心跳：进程存活 + 帧新鲜度。崩溃退避重启 0.5→1→2→4s 封顶（5 秒内恢复），连续 10 次失败放弃并游戏内提示；假死断流 >5s（启动宽限 12s）杀掉重启；健康 30s 计数清零。
+- 设置「摄像头自动启动」开关（首页/跑酷设置，默认开），摄像头序号存档 `perception_camera`；`--no-perception`/演示/录制/headless 不拉起。
+- 打包配置 `fitness-platform/perception/packaging/`：perception.spec（one-folder）、requirements-perception.txt 依赖锁定、build_windows.bat、README-打包说明.md。Windows 实机构建待验。
+- 验证：架构自检新增守护决策 10 项（36 项全过）；真进程崩溃测试 `tools/supervisor_crash_test.gd` 注入立即退出进程，自动重启 2 次 PASS。

@@ -28,6 +28,10 @@ var player_status: Array = [{}, {}]  # [{status, calib}, ...]
 var swapped := false
 var stats := {}
 var last_frame_at := -99.0
+static var _last_frame_global := -99.0  # 跨场景帧时钟，守护心跳用
+
+static func frame_age() -> float:
+	return Time.get_ticks_msec() / 1000.0 - _last_frame_global
 var _udp := PacketPeerUDP.new()
 var _seen_ids := {}
 var _seen_order: Array = []
@@ -38,6 +42,7 @@ var _last_pose_at := {}  # player_id -> 游戏时钟
 
 func _ready() -> void:
 	GameSettings.load_all()
+	PerceptionSupervisor.ensure(get_tree())  # 游戏拉起感知进程（守护单例）
 	var err := _udp.bind(port)
 	if err != OK:
 		push_error("PerceptionClient: bind %d failed %s" % [port, err])
@@ -136,6 +141,7 @@ func _handle(data: Dictionary) -> void:
 	frames_received += 1
 	var recv := now_game()
 	last_frame_at = recv
+	_last_frame_global = recv
 	# 时钟对齐：sample = recv - t_send = 真偏移 + 传输延迟，滑动窗口取最小
 	if data.has("t"):
 		_offset_samples.append(recv - float(data["t"]))

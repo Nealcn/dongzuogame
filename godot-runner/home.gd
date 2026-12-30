@@ -65,6 +65,7 @@ func _ready() -> void:
 	_load_profile()
 	_load_bests()
 	_load_settings()
+	PerceptionSupervisor.ensure(get_tree())  # 首页即拉起感知，进游戏已就绪
 	if shot_path != "":
 		await get_tree().process_frame
 		await get_tree().process_frame
@@ -159,17 +160,17 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_ESCAPE:
 				page = ""
 			KEY_UP, KEY_W:
-				settings_idx = (settings_idx + 9) % 10
+				settings_idx = (settings_idx + 10) % 11
 			KEY_DOWN, KEY_S:
-				settings_idx = (settings_idx + 1) % 10
+				settings_idx = (settings_idx + 1) % 11
 			KEY_LEFT, KEY_A:
 				_settings_adjust(-1)
 			KEY_RIGHT, KEY_D:
 				_settings_adjust(1)
 			KEY_ENTER, KEY_KP_ENTER, KEY_SPACE:
-				if settings_idx == 9:
+				if settings_idx == 10:
 					page = ""
-				elif settings_idx == 8:
+				elif settings_idx == 9:
 					get_tree().change_scene_to_file("res://latency_calib.tscn")
 				else:
 					_settings_adjust(1)
@@ -277,6 +278,8 @@ func _settings_adjust(dir: int) -> void:
 			GameSettings.mirror_upper = clampi(GameSettings.mirror_upper + dir * 10, 0, 100)
 		7:
 			GameSettings.mirror_lower = clampi(GameSettings.mirror_lower + dir * 10, 0, 100)
+		8:
+			PerceptionSupervisor.ensure(get_tree()).set_enabled(not GameSettings.perception_autostart)
 	_save_settings()
 
 # ---------- 绘制（沿用 home_demo C 版语言） ----------
@@ -419,11 +422,12 @@ func _draw_page() -> void:
 			"开发半速　◀ %s ▶" % ("开" if GameSettings.dev_slow else "关"),
 			"镜像上身　◀ %d%% ▶" % GameSettings.mirror_upper,
 			"镜像下身　◀ %d%% ▶" % GameSettings.mirror_lower,
+			"摄像头自动启动　◀ %s ▶" % ("开" if GameSettings.perception_autostart else "关"),
 			"延迟校准　回车进入（当前 %d ms）" % GameSettings.latency_offset_ms,
 			"关闭",
 		]
 		for i in rows.size():
-			var y := 232.0 + i * 37.0
+			var y := 218.0 + i * 34.0
 			if i == settings_idx:
 				_rect(Rect2(370, y - 36, 540, 48), Color(0.92, 0.94, 0.96), 12)
 			_txt_c(rows[i], 640, y, 28, ACCENT if i == settings_idx else INK)

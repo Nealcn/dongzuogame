@@ -1,0 +1,6 @@
+# 感知端打包依赖锁定（Windows 实机构建用；Python 3.11 x64）
+# 升级任一包后必须重跑 mediapipe_source.py --selftest + 真机摄像头冒烟
+mediapipe==0.10.14
+opencv-python==4.10.0.84
+numpy==1.26.4
+pyinstaller==6.11.1

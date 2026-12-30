@@ -112,6 +112,36 @@ func _init() -> void:
 		if not v["violations"].is_empty():
 			all_valid = false
 	_check("obstacle constraints all seeds", all_valid)
+	# 感知守护：模拟崩溃/假死/退避/放弃（注入时钟，不拉真进程）
+	var sup := PerceptionSupervisor.new()
+	_check("supervisor backoff schedule",
+		PerceptionSupervisor.backoff_delay(1) == 0.5
+		and PerceptionSupervisor.backoff_delay(2) == 1.0
+		and PerceptionSupervisor.backoff_delay(3) == 2.0
+		and PerceptionSupervisor.backoff_delay(9) == 4.0)
+	sup.state = "running"
+	sup._started_at = 0.0
+	_check("supervisor healthy no action", sup.decide(10.0, true, 0.1) == "none"
+		and sup.state == "running")
+	_check("supervisor crash triggers restart", sup.decide(11.0, false, 9.9) == "restart")
+	sup._schedule_restart(11.0)
+	_check("supervisor backoff waits", sup.decide(11.2, false, 9.9) == "none")
+	_check("supervisor restart within 5s", sup.decide(11.6, false, 9.9) == "restart")
+	sup.state = "running"
+	sup._started_at = 20.0
+	sup._saw_frame = true
+	_check("supervisor hang kill_restart", sup.decide(30.0, true, 9.0) == "kill_restart")
+	sup.state = "starting"
+	sup._started_at = 40.0
+	sup._saw_frame = false
+	_check("supervisor startup grace", sup.decide(48.0, true, 99.0) == "none")
+	_check("supervisor startup timeout", sup.decide(53.0, true, 99.0) == "kill_restart")
+	sup.restart_count = PerceptionSupervisor.MAX_RESTARTS
+	sup.state = "running"
+	_check("supervisor give up at max", sup.decide(60.0, false, 9.9) == "give_up")
+	sup.state = "disabled"
+	_check("supervisor disabled idle", sup.decide(61.0, false, 9.9) == "none")
+	sup.free()
 	print("ARCH SELFTEST %d checks, %s" % [_count,
 		"ALL PASS" if _fails == 0 else "%d FAIL" % _fails])
 	quit(1 if _fails > 0 else 0)
