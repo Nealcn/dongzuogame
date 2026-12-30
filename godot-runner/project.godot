@@ -11,7 +11,7 @@ config_version=5
 [application]
 
 config/name="体感跑酷"
-run/main_scene="res://runner3d.tscn"
+run/main_scene="res://home.tscn"
 config/features=PackedStringArray("4.3")
 
 [display]

@@ -1343,7 +1343,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if kc == KEY_ESCAPE or kc == KEY_ENTER or kc == KEY_KP_ENTER:
 			_toggle_pause()
 		elif kc == KEY_B:
-			get_tree().change_scene_to_file("res://runner3d.tscn")
+			get_tree().change_scene_to_file("res://home.tscn")  # v31 Esc 回首页
 		return
 	match state:
 		"ready":
@@ -1362,7 +1362,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			elif kc in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]:
 				_enter_state("countin")
 			elif kc == KEY_ESCAPE:
-				get_tree().change_scene_to_file("res://runner3d.tscn")
+				get_tree().change_scene_to_file("res://home.tscn")  # v31 Esc 回首页
 		"result":
 			if kc in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]:
 				_enter_state("countin")

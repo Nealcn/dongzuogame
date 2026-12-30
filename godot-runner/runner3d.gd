@@ -3094,6 +3094,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if state == "lobby":
 		match kc:
+			KEY_ESCAPE:
+				get_tree().change_scene_to_file("res://home.tscn")  # v31 Esc 回首页
+				return
 			KEY_G:
 				game_choice = "rhythm" if game_choice == "runner" else "runner"
 				_refresh_lobby_text()

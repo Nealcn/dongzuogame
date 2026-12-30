@@ -1,0 +1,369 @@
+extends Control
+## 通用首页（v31，C 电视大屏式 + A 顶部数据条）：启动入口
+## 账号区读 user://profile.json（缺失写默认值）；游戏卡最佳成绩读现有存档
+## （跑酷 user://best.json / 律动 user://rhythm_best.json）。
+## 键盘：←→ 选择、↑↓ 在游戏行/底部入口行间切换、回车进入；
+## 篮球/太极锁定提示；成就/周报占位页；设置共用 runner 的静态设置状态
+## 与 user://settings.json（同一份现有设置，进游戏即生效）。
+## 用法: --shot=/path/out.png [--shot-focus=N] [--record-v31]
+
+const RunnerScript := preload("res://runner3d.gd")
+
+var font: Font
+var profile := {}
+var best_runner := 0
+var best_rhythm := 0
+var row := 0          # 0 游戏卡行 / 1 底部入口行
+var focus := 0        # 游戏行 0-3，底部行 0-2
+var page := ""        # "" 首页 / "achieve" / "report" / "settings"
+var settings_idx := 0
+var toast := ""
+var toast_t := 0.0
+var shake_t := 0.0
+var shot_path := ""
+var record_v31 := false
+var rec_t := 0.0
+var rec_stage := 0
+
+const BG := Color(0.949, 0.953, 0.961)
+const CARD := Color.WHITE
+const INK := Color(0.133, 0.149, 0.169)
+const MUTED := Color(0.478, 0.51, 0.557)
+const LINE := Color(0.878, 0.89, 0.902)
+const ACCENT := Color(0.357, 0.486, 0.6)
+
+# name, desc, cover color, locked, motif id, scene
+const GAMES := [
+	["体感跑酷", "全身动作躲避障碍\n跳跃下蹲左右摘星", Color(0.42, 0.62, 0.55), false, 0, "res://runner3d.tscn"],
+	["音乐律动跟练", "踩点踏步跟拍节奏\n四方位手部触碰", Color(0.45, 0.47, 0.65), false, 1, "res://rhythm.tscn"],
+	["篮球运球", "左右手运球与变向\n球感和协调训练", Color(0.72, 0.5, 0.38), true, 2, ""],
+	["太极八段锦", "慢动作跟练修身养性\n适合全家一起练", Color(0.52, 0.6, 0.52), true, 3, ""],
+]
+const ENTRIES := ["成就", "周报", "设置"]
+const PROFILE_DEFAULT := {"name": "Neal", "level": 12, "today_minutes": 25,
+	"today_kcal": 186, "streak_days": 7}
+
+func _ready() -> void:
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--shot="):
+			shot_path = a.trim_prefix("--shot=")
+		elif a.begins_with("--shot-focus="):
+			focus = clampi(int(a.trim_prefix("--shot-focus=")), 0, 3)
+		elif a == "--record-v31":
+			record_v31 = true
+	font = load("res://assets/fonts/NotoSansSC-Bold-subset.ttf")
+	set_anchors_preset(Control.PRESET_FULL_RECT)
+	_load_profile()
+	_load_bests()
+	_load_settings()
+	if shot_path != "":
+		await get_tree().process_frame
+		await get_tree().process_frame
+		await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png(shot_path)
+		get_tree().quit()
+
+func _load_profile() -> void:
+	profile = PROFILE_DEFAULT.duplicate()
+	if FileAccess.file_exists("user://profile.json"):
+		var d = JSON.parse_string(FileAccess.get_file_as_string("user://profile.json"))
+		if d is Dictionary:
+			for k in profile:
+				if d.has(k):
+					profile[k] = d[k]
+			return
+	var f := FileAccess.open("user://profile.json", FileAccess.WRITE)
+	if f:
+		f.store_string(JSON.stringify(profile))
+
+func _load_bests() -> void:
+	if FileAccess.file_exists("user://best.json"):
+		var d = JSON.parse_string(FileAccess.get_file_as_string("user://best.json"))
+		if d is Dictionary:
+			best_runner = int(d.get("score", 0))
+	if FileAccess.file_exists("user://rhythm_best.json"):
+		var d = JSON.parse_string(FileAccess.get_file_as_string("user://rhythm_best.json"))
+		if d is Dictionary:
+			if d.has("score"):
+				best_rhythm = int(d.get("score", 0))
+			else:
+				for sid in d:
+					var by_diff = d[sid]
+					if by_diff is Dictionary:
+						for did in by_diff:
+							var e = by_diff[did]
+							if e is Dictionary:
+								best_rhythm = maxi(best_rhythm, int(e.get("score", 0)))
+
+# 设置与 runner 共用同一份静态状态 + settings.json，避免两份数据漂移
+func _load_settings() -> void:
+	if RunnerScript.settings_loaded:
+		return
+	RunnerScript.settings_loaded = true
+	if FileAccess.file_exists("user://settings.json"):
+		var d = JSON.parse_string(FileAccess.get_file_as_string("user://settings.json"))
+		if d is Dictionary:
+			RunnerScript.music_volume = clampi(int(d.get("music_volume", RunnerScript.music_volume)), 0, 100)
+			RunnerScript.sfx_volume = clampi(int(d.get("sfx_volume", RunnerScript.sfx_volume)), 0, 100)
+			RunnerScript.quality = clampi(int(d.get("quality", RunnerScript.quality)), 0, 2)
+			RunnerScript.theme_choice = str(d.get("theme", RunnerScript.theme_choice))
+			RunnerScript.dev_slow = bool(d.get("dev_slow", RunnerScript.dev_slow))
+			RunnerScript.tutorial_done = bool(d.get("tutorial_done", false))
+
+func _save_settings() -> void:
+	var f := FileAccess.open("user://settings.json", FileAccess.WRITE)
+	if f:
+		f.store_string(JSON.stringify({
+			"music_volume": RunnerScript.music_volume,
+			"sfx_volume": RunnerScript.sfx_volume,
+			"quality": RunnerScript.quality, "theme": RunnerScript.theme_choice,
+			"dev_slow": RunnerScript.dev_slow,
+			"tutorial_done": RunnerScript.tutorial_done}))
+
+func _process(delta: float) -> void:
+	if toast_t > 0.0:
+		toast_t -= delta
+		queue_redraw()
+	if shake_t > 0.0:
+		shake_t -= delta
+		queue_redraw()
+	if record_v31:
+		_record_tick(delta)
+
+# 录制演示：焦点依次扫过游戏卡 -> 锁定提示 -> 底部设置 -> 成就占位 -> 回首页
+func _record_tick(delta: float) -> void:
+	rec_t += delta
+	var stage := int(rec_t / 1.1)
+	if stage == rec_stage:
+		return
+	rec_stage = stage
+	match stage:
+		1: focus = 1
+		2: focus = 2
+		3: _activate()  # 锁定提示
+		4: row = 1; focus = 2
+		5: _activate()  # 设置页
+		6: page = ""; row = 1; focus = 0
+		7: _activate()  # 成就占位
+		8: page = ""; row = 0; focus = 0
+		10: get_tree().quit()
+	queue_redraw()
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not (event is InputEventKey and event.pressed and not event.echo):
+		return
+	var kc: int = event.keycode
+	if page == "settings":
+		match kc:
+			KEY_ESCAPE:
+				page = ""
+			KEY_UP, KEY_W:
+				settings_idx = (settings_idx + 5) % 6
+			KEY_DOWN, KEY_S:
+				settings_idx = (settings_idx + 1) % 6
+			KEY_LEFT, KEY_A:
+				_settings_adjust(-1)
+			KEY_RIGHT, KEY_D:
+				_settings_adjust(1)
+			KEY_ENTER, KEY_KP_ENTER, KEY_SPACE:
+				if settings_idx == 5:
+					page = ""
+				else:
+					_settings_adjust(1)
+		queue_redraw()
+		return
+	if page != "":
+		if kc == KEY_ESCAPE or kc == KEY_ENTER or kc == KEY_KP_ENTER or kc == KEY_SPACE:
+			page = ""
+			queue_redraw()
+		return
+	match kc:
+		KEY_LEFT, KEY_A:
+			var n := 4 if row == 0 else 3
+			focus = (focus + n - 1) % n
+		KEY_RIGHT, KEY_D:
+			var n := 4 if row == 0 else 3
+			focus = (focus + 1) % n
+		KEY_UP, KEY_W, KEY_DOWN, KEY_S:
+			row = 1 - row
+			focus = mini(focus, 2) if row == 1 else focus
+		KEY_ENTER, KEY_KP_ENTER, KEY_SPACE:
+			_activate()
+	queue_redraw()
+
+func _activate() -> void:
+	if row == 0:
+		var g: Array = GAMES[focus]
+		if g[3]:
+			toast = "%s · 敬请期待" % g[0]
+			toast_t = 1.6
+			shake_t = 0.35
+		else:
+			get_tree().change_scene_to_file(g[5])
+	else:
+		match focus:
+			0: page = "achieve"
+			1: page = "report"
+			2: page = "settings"; settings_idx = 0
+	queue_redraw()
+
+func _settings_adjust(dir: int) -> void:
+	match settings_idx:
+		0:
+			RunnerScript.music_volume = clampi(RunnerScript.music_volume + dir * 10, 0, 100)
+		1:
+			RunnerScript.sfx_volume = clampi(RunnerScript.sfx_volume + dir * 10, 0, 100)
+		2:
+			RunnerScript.quality = clampi(RunnerScript.quality + dir, 0, 2)
+		3:
+			RunnerScript.theme_choice = "pastoral" if RunnerScript.theme_choice == "future" else "future"
+		4:
+			RunnerScript.dev_slow = not RunnerScript.dev_slow
+	_save_settings()
+
+# ---------- 绘制（沿用 home_demo C 版语言） ----------
+
+func _sb(c: Color, r: int = 16, border: Color = Color.TRANSPARENT, bw: int = 0) -> StyleBoxFlat:
+	var s := StyleBoxFlat.new()
+	s.bg_color = c
+	s.set_corner_radius_all(r)
+	if bw > 0:
+		s.border_color = border
+		s.set_border_width_all(bw)
+	s.shadow_color = Color(0, 0, 0, 0.06)
+	s.shadow_size = 6
+	s.shadow_offset = Vector2(0, 2)
+	return s
+
+func _rect(r: Rect2, c: Color, rad: int = 16, border: Color = Color.TRANSPARENT, bw: int = 0) -> void:
+	draw_style_box(_sb(c, rad, border, bw), r)
+
+func _txt(t: String, p: Vector2, size: int, c: Color = INK) -> void:
+	draw_string(font, p, t, HORIZONTAL_ALIGNMENT_LEFT, -1, size, c)
+
+func _txt_c(t: String, cx: float, y: float, size: int, c: Color = INK) -> void:
+	var w := font.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
+	_txt(t, Vector2(cx - w / 2.0, y), size, c)
+
+func _avatar(center: Vector2, r: float) -> void:
+	draw_circle(center, r, ACCENT)
+	var initial := str(profile.get("name", "N")).substr(0, 1).to_upper()
+	_txt_c(initial, center.x, center.y + r * 0.38, int(r * 1.05), Color.WHITE)
+
+func _motif(id: int, r: Rect2, locked: bool) -> void:
+	var a := 0.35 if locked else 0.85
+	var w := Color(1, 1, 1, a)
+	var c := r.get_center()
+	match id:
+		0:
+			for i in 3:
+				var x := c.x - 44.0 + i * 44.0
+				var pts := PackedVector2Array([Vector2(x - 14, c.y - 26), Vector2(x + 16, c.y), Vector2(x - 14, c.y + 26), Vector2(x - 2, c.y)])
+				draw_colored_polygon(pts, Color(1, 1, 1, a - i * 0.18))
+		1:
+			var hs := [34.0, 58.0, 44.0, 66.0, 38.0]
+			for i in 5:
+				var x := c.x - 56.0 + i * 28.0
+				draw_rect(Rect2(x - 7, c.y - hs[i] / 2.0, 14, hs[i]), w)
+		2:
+			draw_arc(c, 34, 0, TAU, 48, w, 4.0)
+			draw_line(c + Vector2(-34, 0), c + Vector2(34, 0), w, 3.0)
+			draw_line(c + Vector2(0, -34), c + Vector2(0, 34), w, 3.0)
+			draw_arc(c + Vector2(-52, 0), 40, -0.9, 0.9, 24, w, 3.0)
+			draw_arc(c + Vector2(52, 0), 40, PI - 0.9, PI + 0.9, 24, w, 3.0)
+		3:
+			draw_arc(c, 34, 0, TAU, 48, w, 4.0)
+			draw_circle(c + Vector2(0, -17), 17, w)
+			draw_circle(c + Vector2(0, 17), 17, Color(1, 1, 1, a * 0.35))
+			draw_circle(c + Vector2(0, -17), 5, Color(0.52, 0.6, 0.52, a))
+			draw_circle(c + Vector2(0, 17), 5, w)
+
+func _game_card(r: Rect2, idx: int) -> void:
+	var g: Array = GAMES[idx]
+	var locked: bool = g[3]
+	var focused := row == 0 and focus == idx
+	if focused and shake_t > 0.0:
+		r.position.x += sin(shake_t * 60.0) * 5.0 * shake_t / 0.35
+	_rect(r, CARD, 18, ACCENT if focused else LINE, 4 if focused else 1)
+	var cover := Rect2(r.position + Vector2(14, 14), Vector2(r.size.x - 28, r.size.y * 0.42))
+	var cc: Color = g[2]
+	if locked:
+		cc = cc.lerp(Color(0.75, 0.76, 0.78), 0.55)
+	_rect(cover, cc, 12)
+	_motif(g[4], cover, locked)
+	if locked:
+		var tag := Rect2(cover.position + Vector2(10, 10), Vector2(64, 28))
+		_rect(tag, Color(0, 0, 0, 0.35), 14)
+		_txt_c("锁定", tag.get_center().x, tag.get_center().y + 6, 16, Color.WHITE)
+	var x := r.position.x + 20
+	var y := cover.end.y + 46
+	_txt(g[0], Vector2(x, y), 30, MUTED if locked else INK)
+	var lines: PackedStringArray = String(g[1]).split("\n")
+	for i in lines.size():
+		_txt(lines[i], Vector2(x, y + 32 + i * 25), 17, MUTED)
+	var best_txt := "敬请期待"
+	if not locked:
+		var best := best_runner if idx == 0 else best_rhythm
+		best_txt = "最佳成绩 %d" % best if best > 0 else "尚未游玩"
+	_txt(best_txt, Vector2(x, r.end.y - 20), 18, MUTED if locked else ACCENT)
+
+func _draw() -> void:
+	draw_rect(Rect2(Vector2.ZERO, size), BG)
+	# A 顶部数据条：账号 + 今日数据
+	_rect(Rect2(40, 26, 1200, 100), CARD, 18, LINE, 1)
+	_avatar(Vector2(102, 76), 33)
+	_txt(str(profile.get("name", "Neal")), Vector2(152, 72), 30)
+	_txt("等级 Lv.%d" % int(profile.get("level", 1)), Vector2(152, 104), 18, MUTED)
+	var stats := [["今日运动", "%d 分钟" % int(profile.get("today_minutes", 0))],
+		["消耗热量", "%d 千卡" % int(profile.get("today_kcal", 0))],
+		["连续运动", "%d 天" % int(profile.get("streak_days", 0))]]
+	for i in stats.size():
+		var sx := 620.0 + i * 205.0
+		_txt(stats[i][0], Vector2(sx, 62), 16, MUTED)
+		_txt(stats[i][1], Vector2(sx, 98), 26, INK)
+	# C 大标题 + 游戏大卡片横向
+	_txt("体感健身", Vector2(44, 182), 40)
+	_txt("选择游戏开始运动", Vector2(268, 180), 20, MUTED)
+	var cw := 288.0
+	for i in 4:
+		_game_card(Rect2(40 + i * (cw + 16), 206, cw, 352), i)
+	# 底部入口
+	for i in 3:
+		var r := Rect2(40 + i * 216, 584, 200, 72)
+		var focused := row == 1 and focus == i
+		_rect(r, CARD, 16, ACCENT if focused else LINE, 4 if focused else 1)
+		_txt_c(ENTRIES[i], r.get_center().x, r.get_center().y + 9, 24,
+			ACCENT if focused else INK)
+	_txt("方向键选择 · 回车进入", Vector2(980, 632), 18, MUTED)
+	if toast_t > 0.0:
+		var tw := font.get_string_size(toast, HORIZONTAL_ALIGNMENT_LEFT, -1, 24).x + 56.0
+		var tr := Rect2((size.x - tw) / 2.0, 500, tw, 56)
+		_rect(tr, Color(0.13, 0.15, 0.17, clampf(toast_t, 0.0, 1.0) * 0.88), 28)
+		_txt_c(toast, size.x / 2.0, 537, 24, Color.WHITE)
+	if page != "":
+		_draw_page()
+
+func _draw_page() -> void:
+	draw_rect(Rect2(Vector2.ZERO, size), Color(0.05, 0.07, 0.1, 0.45))
+	var panel := Rect2(290, 110, 700, 500)
+	_rect(panel, CARD, 24, LINE, 1)
+	if page == "settings":
+		_txt_c("设置", 640, 190, 40)
+		var rows := [
+			"音乐音量　◀ %d ▶" % RunnerScript.music_volume,
+			"音效音量　◀ %d ▶" % RunnerScript.sfx_volume,
+			"画质档位　◀ %s ▶" % ["低", "中", "高"][RunnerScript.quality],
+			"关卡主题　◀ %s ▶" % ("未来赛道" if RunnerScript.theme_choice == "future" else "田园"),
+			"开发半速　◀ %s ▶" % ("开" if RunnerScript.dev_slow else "关"),
+			"关闭",
+		]
+		for i in rows.size():
+			var y := 258.0 + i * 52.0
+			if i == settings_idx:
+				_rect(Rect2(370, y - 36, 540, 48), Color(0.92, 0.94, 0.96), 12)
+			_txt_c(rows[i], 640, y, 28, ACCENT if i == settings_idx else INK)
+		_txt_c("↑↓选择 · ←→调整 · Esc返回", 640, 582, 18, MUTED)
+	else:
+		_txt_c("成就" if page == "achieve" else "周报", 640, 240, 44)
+		_txt_c("功能开发中 · 敬请期待", 640, 330, 26, MUTED)
+		_txt_c("Esc 返回首页", 640, 420, 20, MUTED)
