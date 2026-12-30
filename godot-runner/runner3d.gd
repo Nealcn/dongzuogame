@@ -117,8 +117,8 @@ const KINDS := ["mudpit", "bar", "star_left", "brick", "beam", "puddle", "star_r
 const LABELS := {"mudpit": "跳过泥坑！", "bar": "下蹲！",
 	"star_left": "左手摘星！", "star_right": "右手摘星！",
 	"brick": "出拳！", "beam": "单脚平衡！", "puddle": "高抬腿过水洼！"}
-# 单字徽章（v29 风格统一）：圆形徽章只放一个字，远处靠颜色+形状+徽章识别，
-# 文字标签只留最近一个障碍（见 _process_play 标签逻辑）
+# 单字徽章（v29 引入，v30 起仅教学模式显示）：正式跑酷去掉跳/蹲/拳等
+# 徽章与文字标签提示，靠地面动作色垫 + 障碍形状/颜色区分；教学保留提示
 const BADGES := {"mudpit": "跳", "bar": "蹲", "star_left": "左",
 	"star_right": "右", "brick": "拳", "beam": "衡", "puddle": "抬"}
 # 判定事件名（与 perception 协议对齐）
@@ -1641,6 +1641,7 @@ func _spawn_obstacle(kind: String, z: float) -> void:
 	blab.outline_size = 10
 	blab.outline_modulate = _kind_color(kind).darkened(0.35)
 	badge.add_child(blab)
+	badge.visible = false  # v30：正式跑酷不显示徽章，教学时由 _tutorial_refresh 打开
 	ob.set_meta("badge", badge)
 	# 动作提示标签：按障碍本体位置贴（地面障碍标签贴近地面，金星标签抬高不压住星体）
 	var lab := Label3D.new()
@@ -1658,12 +1659,10 @@ func _spawn_obstacle(kind: String, z: float) -> void:
 	lab.modulate = _kind_color(kind)
 	lab.outline_size = 18
 	lab.outline_modulate = Color(0.08, 0.14, 0.3)
+	lab.visible = false  # v30：正式跑酷不显示文字标签，教学时打开
 	ob.add_child(lab)
 	ob.set_meta("label", lab)
-	if kind in ["mudpit", "puddle"]:
-		# 指向地面障碍的小箭头，把头顶文字和地上的坑联系起来
-		var tip := cone(ob, 0.1, 0.24, Vector3(0, 0.78, 0), _kind_color(kind))
-		tip.rotation_degrees.x = 180.0
+	# v30：指向箭头随标签一并去掉
 	_set_view_range(ob)
 	obstacles.append(ob)
 	movers.append(ob)
@@ -2263,12 +2262,11 @@ func _process(delta: float) -> void:
 			continue
 		pass  # next_ob 已预计算
 		var z: float = ob.position.z
+		# v30：正式跑酷无徽章/文字标签提示，靠色垫+形状+颜色识别
 		if ob.has_meta("label"):
-			# v29：文字标签只留最近一个未判定障碍，其余靠徽章+色垫+形状；
-			# 靠近时渐隐（z=-3.5 前 1.5m 内线性淡出），不再硬切闪一下
-			var lab: Label3D = ob.get_meta("label")
-			lab.visible = ob == next_ob and z < -2.0
-			lab.modulate.a = clampf((-3.5 - z) / 1.5, 0.0, 1.0)
+			ob.get_meta("label").visible = false
+		if ob.has_meta("badge"):
+			ob.get_meta("badge").visible = false
 		if glide_t > 0.0 and JudgementSystemScript.glide_auto_clear(z):
 			ob.set_meta("cleared", true)  # 滑行路期间自动通过
 		if z > -2.7 and z < -1.9 and action_name == "" and not ob.get_meta("triggered"):
@@ -2874,12 +2872,16 @@ func _tutorial_refresh() -> void:
 	# 只展示当前教学障碍，放在人物前方
 	for ob in obstacles:
 		ob.visible = ob.get_meta("kind") == kind
+		# 教学模式保留徽章+文字标签提示（正式跑酷已去掉，v30）
+		if ob.has_meta("label"):
+			ob.get_meta("label").visible = ob.visible
+			ob.get_meta("label").modulate.a = 1.0
+		if ob.has_meta("badge"):
+			ob.get_meta("badge").visible = ob.visible
 		if ob.visible:
 			ob.position.z = -4.6
 			ob.set_meta("done", false)
 			ob.set_meta("cleared", false)
-			if ob.has_meta("label"):
-				ob.get_meta("label").visible = true
 
 func _tutorial_action(kind: String) -> void:
 	if tutorial_wait > 0.0 or tutorial_idx >= TUTORIAL_KINDS.size():
@@ -2904,6 +2906,10 @@ func _tutorial_finish() -> void:
 	_save_settings()
 	for ob in obstacles:
 		ob.visible = true
+		if ob.has_meta("label"):
+			ob.get_meta("label").visible = false
+		if ob.has_meta("badge"):
+			ob.get_meta("badge").visible = false
 	_enter_state("select")
 
 func _reset_run() -> void:
