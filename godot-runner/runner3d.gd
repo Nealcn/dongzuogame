@@ -1,3 +1,4 @@
+class_name RunnerView
 extends Node3D
 ## 3D 跑酷小样：Avatar 背影 + 单跑道 + 六种障碍 + 自动演示
 ## 规则层（架构阶段2）：判定/计分/连击/生命/道具在 logic/run_session.gd
@@ -127,10 +128,7 @@ const EVENTS := {"mudpit": "JUMP", "bar": "SQUAT", "star_left": "RAISE_LEFT",
 	"puddle": "HIGH_KNEE"}
 # 感知事件 -> 判定 kind。感知端斜上伸手只发 HAND_LEFT_UP/HAND_RIGHT_UP
 # （不再同时发 RAISE_*，避免律动双触发），跑酷里等同 RAISE_LEFT/RIGHT 抓星。
-const EVENT_TO_KIND := {"JUMP": "mudpit", "SQUAT": "bar",
-	"RAISE_LEFT": "star_left", "HAND_LEFT_UP": "star_left",
-	"RAISE_RIGHT": "star_right", "HAND_RIGHT_UP": "star_right",
-	"PUNCH": "brick", "BALANCE": "beam", "HIGH_KNEE": "puddle"}
+# 感知事件->kind 映射在 core/input_router.gd（阶段3 单一来源）
 # 障碍颜色编码（标签/HUD 同色）：跳=橙 蹲=红 拳=紫 星=金 单脚=青 高抬腿=蓝
 # v28 六技调色：拳由橙改紫，与跳的橙拉开（RULES §3/§11 同步）；
 # 泥坑必须与浅水洼拉开（RULES §3 硬规则）：田园=暖棕，未来=品红能量坑（见 _kind_color）
@@ -188,21 +186,20 @@ var shot_taken := false
 var perf_log := false
 var perf_frames := 0
 var perf_accum := 0.0
-# 双人分屏：主实例做协调器，左右 SubViewport 各嵌一个 embedded 实例（独立 World3D）
-var embedded := false
+# 双人分屏：MatchController 持有两份 RunnerView（左右 SubViewport 独立 World3D）
+var split_view := false  # 分屏视图（MatchController 创建），单人 false
 var player_id := 0
 var peer: Node = null
 var mode_2p := false
 var record2p := false
-var two_p_layer: CanvasLayer = null
-var _hidden_children: Array = []  # 双人开始时被隐藏的主实例节点，退出时按原状恢复
-var two_p_players: Array = []
-var two_p_done := false
-var two_p_t := 0.0
-var two_p_result_t := 0.0
-var two_p_timer_label: Label
-var two_p_result_panel: PanelContainer
-var two_p_result_body: Label
+var match_ctrl: MatchController = null  # 双人协调器（阶段3），单人 null
+var _hidden_children: Array = []  # 双人开始时被隐藏的宿主节点，退出时按原状恢复
+var two_p_layer: CanvasLayer:
+	get: return match_ctrl.layer if match_ctrl else null
+var two_p_players: Array:
+	get: return match_ctrl.players if match_ctrl else []
+var two_p_done: bool:
+	get: return match_ctrl.done if match_ctrl else false
 # 道具系统
 const ITEM_NAMES := {"glide": "滑行路", "attack": "加砖墙", "shield": "护盾", "double": "双倍分"}
 var item: String:
@@ -235,7 +232,7 @@ var ground_clamp := 0.12
 var shadow_alpha_scale := 1.0  # 接触阴影强度系数（未来夜景 0.35）
 var _strike_phase := 0
 # 关卡主题：pastoral 田园 / future 未来赛道（科幻霓虹）。static 跨场景重载保留，
-# 大厅按 T 切换后 reload_current_scene 重建；双人 embedded 实例共用同一选择。
+# 大厅按 T 切换后 reload_current_scene 重建；双人 split_view 实例共用同一选择。
 static var theme_choice := "pastoral"
 var theme := "pastoral"
 # 开发慢速开关：默认关；大厅 F9 或命令行 --slow 开启，static 跨主题重载保留。
@@ -283,7 +280,7 @@ var v20_t := 0.0
 var v20_last_ms := 0
 
 func _apply_quality() -> void:
-	if embedded:
+	if split_view:
 		return
 	var vp := get_viewport()
 	match quality:
@@ -489,7 +486,7 @@ func _build_overlay_panel(title: String, w: float, h: float) -> Array:
 	return [layer, body]
 
 func _build_settings_pause_ui() -> void:
-	if embedded:
+	if split_view:
 		return
 	var s := _build_overlay_panel("设置", 700, 680)
 	settings_panel = s[0]
@@ -562,10 +559,10 @@ func _shadow_tint_for(c: Color) -> Color:
 func mat(c: Color, outline := 0.0, emission := Color(0, 0, 0), tex: Texture2D = null, alpha_cutoff := 0.0, surface := "") -> ShaderMaterial:
 	# toon 色阶材质（带缓存，路段/道具共用）；outline>0 时加反转外壳描边
 	# alpha_cutoff>0 为叶卡 alpha 镂空（双面渲染，不描边否则变实心团）
-	# 缓存跨实例共享（双人两个 embedded 实例省一半材质/shader variant），
-	# key 带 embedded 标志：分屏实例不建描边 next_pass，不能共用主实例的材质
+	# 缓存跨实例共享（双人两个 split_view 实例省一半材质/shader variant），
+	# key 带 split_view 标志：分屏实例不建描边 next_pass，不能共用主实例的材质
 	var key := "%s|%.3f|%s|%s|%.2f|%s|%s" % [c, outline, emission,
-		tex.resource_path if tex else "", alpha_cutoff, "e" if embedded else "m", surface]
+		tex.resource_path if tex else "", alpha_cutoff, "e" if split_view else "m", surface]
 	if _mat_cache.has(key):
 		return _mat_cache[key]
 	var m := ShaderMaterial.new()
@@ -596,7 +593,7 @@ func mat(c: Color, outline := 0.0, emission := Color(0, 0, 0), tex: Texture2D = 
 	if emission != Color(0, 0, 0):
 		m.set_shader_parameter("emission_color", emission)
 		m.set_shader_parameter("emission_energy", 1.4)
-	if outline > 0.0 and not embedded:
+	if outline > 0.0 and not split_view:
 		# 分屏关描边 next_pass：双视口 draw call 翻倍，N100 性能优先（toon 色阶仍在）
 		var om := ShaderMaterial.new()
 		om.shader = OUTLINE
@@ -686,7 +683,7 @@ func box(parent: Node3D, size: Vector3, pos: Vector3, c: Color, outline := 0.0, 
 	mi.mesh = b
 	if size.x > 3.0 and size.y < 0.2:
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	if outline > 0.0 and not embedded:
+	if outline > 0.0 and not split_view:
 		mi.material_override = mat(c, 0.0, Color(0, 0, 0), null, 0.0, surface)
 		mi.add_child(_outline_shell(b, outline))
 	else:
@@ -716,7 +713,7 @@ func cone(parent: Node3D, r: float, h: float, pos: Vector3, c: Color, outline :=
 	s.height = h
 	s.radial_segments = 12
 	mi.mesh = s
-	if outline > 0.0 and not embedded:
+	if outline > 0.0 and not split_view:
 		mi.material_override = mat(c, 0.0, emission)
 		mi.add_child(_outline_shell(s, outline))
 	else:
@@ -733,7 +730,7 @@ func cyl(parent: Node3D, r: float, h: float, pos: Vector3, c: Color, outline := 
 	s.height = h
 	s.radial_segments = 14
 	mi.mesh = s
-	if outline > 0.0 and not embedded:
+	if outline > 0.0 and not split_view:
 		mi.material_override = mat(c, 0.0, Color(0, 0, 0), null, 0.0, surface)
 		mi.add_child(_outline_shell(s, outline))
 	else:
@@ -799,10 +796,10 @@ func _ready() -> void:
 		elif arg == "--sidecam":
 			debug_side = true
 		elif arg.begins_with("--model="):
-			if not embedded:  # 分屏实例角色由协调器指定，勿被命令行覆盖
+			if not split_view:  # 分屏实例角色由协调器指定，勿被命令行覆盖
 				sel_idx = clamp(int(arg.trim_prefix("--model=")), 0, MODELS.size() - 1)
 		elif arg.begins_with("--model2="):
-			if not embedded:
+			if not split_view:
 				sel2_idx = clamp(int(arg.trim_prefix("--model2=")), 0, MODELS.size() - 1)
 		elif arg == "--demo":
 			demo = true
@@ -831,11 +828,11 @@ func _ready() -> void:
 		elif arg == "--record-v20":
 			demo = true
 			record_v20 = true
-		elif arg == "--rhythm" and not embedded:
+		elif arg == "--rhythm" and not split_view:
 			game_choice = "rhythm"
 			get_tree().change_scene_to_file.call_deferred("res://rhythm.tscn")
 			return
-		elif arg in ["--record-v22", "--record-v23", "--record-v24", "--record-v25", "--record-v26", "--record-v27"] and not embedded:
+		elif arg in ["--record-v22", "--record-v23", "--record-v24", "--record-v25", "--record-v26", "--record-v27"] and not split_view:
 			demo = true  # 绕过首次引导；流程由 _v22_tick 驱动
 			record_v22 = true
 		elif arg.begins_with("--shot="):
@@ -892,7 +889,7 @@ func _ready() -> void:
 	env.fog_aerial_perspective = 0.35
 	env.fog_sky_affect = 0.35
 	# 受限版辉光：阈值压高，只有金星等自发光物体发光
-	env.glow_enabled = not embedded  # 分屏关辉光多遍模糊，性能档
+	env.glow_enabled = not split_view  # 分屏关辉光多遍模糊，性能档
 	env.glow_intensity = 0.28
 	env.glow_strength = 1.1
 	env.glow_bloom = 0.0
@@ -909,7 +906,7 @@ func _ready() -> void:
 	sun.shadow_bias = 0.3
 	sun.shadow_normal_bias = 0.6
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-	sun.directional_shadow_max_distance = 45.0 if embedded else 60.0
+	sun.directional_shadow_max_distance = 45.0 if split_view else 60.0
 	sun.directional_shadow_split_1 = 0.08
 	sun.directional_shadow_split_2 = 0.2
 	sun.directional_shadow_split_3 = 0.45
@@ -919,7 +916,7 @@ func _ready() -> void:
 	cam = Camera3D.new()
 	cam.position = _cam_play_pos()
 	cam.rotation_degrees = Vector3(-14, 0, 0)
-	cam.fov = 62 if embedded else 58
+	cam.fov = 62 if split_view else 58
 	# 近裁剪从默认 0.05 提到 0.2（相机离最近物体 2.7m 以上），24 位深度精度提升 4 倍；
 	# 远裁剪收到 260m：场景最远道具 ~165m，深度精度再提一档，远处路缘/虚线不再 z-fighting
 	cam.near = 0.2
@@ -929,7 +926,7 @@ func _ready() -> void:
 	box(self, Vector3(140, 0.1, 180), Vector3(0, -0.08, -70),
 		Color(0.05, 0.1, 0.22) if future else PALETTE["grass"], 0.0,
 		"slate" if future else "grass")
-	for i in range(30 if embedded else 42):
+	for i in range(30 if split_view else 42):
 		var seg := Node3D.new()
 		seg.position.z = 6.0 - i * 4.0
 		add_child(seg)
@@ -956,7 +953,7 @@ func _ready() -> void:
 				box(seg, Vector3(0.16, 0.1, 1.6), Vector3(0, 0.01, 0), Color(0.9, 0.88, 0.82))
 		_set_view_range(seg)
 		movers.append(seg)
-	if embedded:
+	if split_view:
 		_build_median()
 	elif future:
 		_build_guardrails()
@@ -970,7 +967,7 @@ func _ready() -> void:
 	for n in ["tree1", "tree2", "tree3", "tree4", "pine1", "pine2",
 			"bush", "bush_flower", "rock1", "rock2", "grass", "flower", "mushroom"]:
 		prop_scenes[n] = load("res://assets/quaternius/%s.glb" % n)
-	for i in range(0 if future else (18 if embedded else 30)):
+	for i in range(0 if future else (18 if split_view else 30)):
 		for side in [-1, 1]:
 			var tr := Node3D.new()
 			var kind := (i + (0 if side < 0 else 2)) % 5
@@ -1101,13 +1098,13 @@ func _ready() -> void:
 	_build_flow_ui()
 	_build_settings_pause_ui()
 	# 感知事件路由：摄像头事件与键盘走同一判定入口；Web 无 UDP 不绑，
-	# 双人 embedded 实例不绑（主实例统一收，路由给 P1，避免多实例抢端口）
-	if not embedded and not OS.has_feature("web"):
+	# 双人 split_view 实例不绑（主实例统一收，路由给 P1，避免多实例抢端口）
+	if not split_view and not OS.has_feature("web"):
 		perception = PerceptionClient.new()
 		add_child(perception)
 		perception.attach(avatar)  # 阶段0：骨骼流镜像（此前只收事件不驱动 Avatar）
 		perception.action_event.connect(_on_perception_event)
-	if embedded:
+	if split_view:
 		_enter_state("countdown")
 		state_t = 2.65  # 分屏倒计时缩短：约 1 秒
 		return
@@ -1138,7 +1135,7 @@ func _ready() -> void:
 
 func _cam_play_pos() -> Vector3:
 	# 分屏半宽画面：镜头拉远 + FOV 加大，保证障碍与人物完整入画
-	return Vector3(0, 2.55, 5.6) if embedded else Vector3(0, 2.45, 5.15)
+	return Vector3(0, 2.55, 5.6) if split_view else Vector3(0, 2.45, 5.15)
 
 func _player_accent() -> Color:
 	# P1 柔和蓝 / P2 柔和橙，与奶油色场景协调
@@ -1248,7 +1245,7 @@ func _build_guardrails() -> void:
 
 func _build_future_props() -> void:
 	# 未来赛道路边：发光灯柱 / 全息广告牌 / 悬浮光环，替代树木房子
-	for i in range(16 if embedded else 24):
+	for i in range(16 if split_view else 24):
 		for side in [-1, 1]:
 			var tr := Node3D.new()
 			tr.position = Vector3(side * randf_range(3.4, 4.6), 0,
@@ -1745,7 +1742,7 @@ func _build_ambient_particles() -> void:
 	# 六技粒子增强：环境漂浮层——田园落叶/花粉，未来霓虹微尘。
 	# 单个 CPUParticles 36 粒环绕玩家前方，低成本氛围层（分屏减半）
 	var p := CPUParticles3D.new()
-	p.amount = 18 if embedded else 36
+	p.amount = 18 if split_view else 36
 	p.lifetime = 6.0
 	p.preprocess = 6.0
 	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
@@ -1827,7 +1824,7 @@ func _init_audio() -> void:
 		pl.volume_db = -6.0
 		add_child(pl)
 		sfx_pool.append(pl)
-	if embedded:
+	if split_view:
 		return
 	var bgm := AudioStreamPlayer.new()
 	bgm_player = bgm
@@ -1844,7 +1841,7 @@ func play_sfx(name: String, pitch := 1.0, vol_db := -6.0) -> void:
 	sfx_idx += 1
 	pl.stream = load(SFX[name])
 	pl.pitch_scale = pitch
-	pl.volume_db = vol_db + _vol_db(sfx_volume) - (3.0 if embedded else 0.0)  # 设置音量 + 双人降 3dB
+	pl.volume_db = vol_db + _vol_db(sfx_volume) - (3.0 if split_view else 0.0)  # 设置音量 + 双人降 3dB
 	pl.play()
 
 func _build_hud() -> void:
@@ -1857,7 +1854,7 @@ func _build_hud() -> void:
 	flash_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layer.add_child(flash_rect)
 	var accent := _player_accent()
-	var hud_y := 46.0 if embedded else 32.0  # 提示整体下移，不贴顶挡远景
+	var hud_y := 46.0 if split_view else 32.0  # 提示整体下移，不贴顶挡远景
 	var panel := PanelContainer.new()
 	panel.anchor_left = 0.0
 	panel.anchor_right = 0.0
@@ -1874,19 +1871,19 @@ func _build_hud() -> void:
 	panel.add_child(vb)
 	hud_score = Label.new()
 	hud_score.add_theme_font_override("font", _ui_font())
-	hud_score.add_theme_font_size_override("font_size", 34 if embedded else 46)
+	hud_score.add_theme_font_size_override("font_size", 34 if split_view else 46)
 	hud_score.add_theme_color_override("font_color", Color(0.13, 0.22, 0.38))
 	hud_score.add_theme_color_override("font_outline_color", Color(1, 1, 1))
 	hud_score.add_theme_constant_override("outline_size", 0)
 	vb.add_child(hud_score)
 	hud_lives = Label.new()
 	hud_lives.add_theme_font_override("font", _ui_font())
-	hud_lives.add_theme_font_size_override("font_size", 22 if embedded else 26)
+	hud_lives.add_theme_font_size_override("font_size", 22 if split_view else 26)
 	hud_lives.add_theme_color_override("font_color", Color(0.85, 0.25, 0.3))
 	vb.add_child(hud_lives)
 	hud_sub = Label.new()
 	hud_sub.add_theme_font_override("font", _ui_font())
-	hud_sub.add_theme_font_size_override("font_size", 20 if embedded else 24)
+	hud_sub.add_theme_font_size_override("font_size", 20 if split_view else 24)
 	hud_sub.add_theme_color_override("font_color", Color(0.35, 0.45, 0.58))
 	vb.add_child(hud_sub)
 	var panel2 := PanelContainer.new()
@@ -1904,12 +1901,12 @@ func _build_hud() -> void:
 	hud_next_panel = panel2
 	hud_next = Label.new()
 	hud_next.add_theme_font_override("font", _ui_font())
-	hud_next.add_theme_font_size_override("font_size", 24 if embedded else 34)
+	hud_next.add_theme_font_size_override("font_size", 24 if split_view else 34)
 	hud_next.add_theme_color_override("font_color", Color(0.35, 0.24, 0.14))
 	panel2.add_child(hud_next)
 	hud_popup = Label.new()
 	hud_popup.add_theme_font_override("font", _ui_font())
-	hud_popup.add_theme_font_size_override("font_size", 42 if embedded else 54)
+	hud_popup.add_theme_font_size_override("font_size", 42 if split_view else 54)
 	hud_popup.add_theme_color_override("font_color", Color(1.0, 0.72, 0.15))
 	hud_popup.add_theme_color_override("font_outline_color", Color(0.35, 0.2, 0.05))
 	hud_popup.add_theme_constant_override("outline_size", 10)
@@ -1929,7 +1926,7 @@ func _build_hud() -> void:
 func _build_cam_window(layer: CanvasLayer) -> void:
 	# 右上摄像头状态小窗占位（v29）：状态点+文字+骨骼占位框；
 	# 摄像头联调后此处换真人画面/骨骼流（律动左下预留区同理）
-	if embedded:
+	if split_view:
 		return
 	cam_panel = PanelContainer.new()
 	cam_panel.anchor_left = 1.0
@@ -1995,7 +1992,7 @@ func _update_cam_window() -> void:
 		cam_status.text = "摄像头未连接"
 
 func _load_avatar_model() -> void:
-	avatar.outline_width = 0.0 if embedded else MODEL_OUTLINE[sel_idx]
+	avatar.outline_width = 0.0 if split_view else MODEL_OUTLINE[sel_idx]
 	avatar.hips_scale = MODEL_HIPS_SCALE[sel_idx]
 	avatar.head_scale = 1.9 if sel_idx == Q_IDX else 1.0
 	avatar.limb_scale = 0.72 if sel_idx == Q_IDX else 1.0
@@ -2065,7 +2062,7 @@ func _v20_tick() -> void:
 
 func _dev_observe(delta: float) -> void:
 	# 阶段 0 基线工具：--perf 打 draw call/帧时间，--shot 截一帧后退出
-	if perf_log and not embedded:
+	if perf_log and not split_view:
 		perf_frames += 1
 		perf_accum += delta
 		if perf_frames % 60 == 0:
@@ -2096,9 +2093,9 @@ func _process(delta: float) -> void:
 		perception.mirror_active = two_p_layer == null and state in ["play", "tutorial", "countdown"]
 	_update_cam_window()
 	_dev_observe(delta)
-	if record_v20 and not embedded:
+	if record_v20 and not split_view:
 		_v20_tick()
-	if record_v22 and not embedded and state == "lobby":
+	if record_v22 and not split_view and state == "lobby":
 		# v22 录制：大厅展示游戏选择 -> 切到律动 -> 进入律动场景自动演示
 		if v22_stage == 0 and state_t > 0.9:
 			v22_stage = 1
@@ -2217,7 +2214,7 @@ func _process(delta: float) -> void:
 				tw.tween_property(ui_count, "modulate:a", 1.0, 0.18)
 			if state_t >= 3.6:
 				_enter_state("play")
-		if demo and not embedded and not record_v22:
+		if demo and not split_view and not record_v22:
 			if state == "lobby" and state_t > 2.2:
 				_enter_state("select")
 			elif state == "select" and state_t > 2.0:
@@ -2274,7 +2271,7 @@ func _process(delta: float) -> void:
 			resolved += 1
 			if demo:
 				var fail_set: Array = [4, 5, 6]
-				if embedded:
+				if split_view:
 					fail_set = [5] if player_id == 0 else [4, 6]
 				var will_fail: bool = resolved in fail_set  # 演示失败改到出拳/单脚/高抬腿，下蹲成功展示
 				ob.set_meta("will_fail", will_fail)
@@ -2321,7 +2318,7 @@ func _process(delta: float) -> void:
 	cam.position = Vector3(randf_range(-1, 1) * 0.14 * shake,
 		cb.y + randf_range(-1, 1) * 0.1 * shake, cb.z)
 	# 高连击时镜头轻微拉远（FOV 呼吸），给速度感
-	var target_fov := (62.0 if embedded else 58.0) + (2.5 if combo >= 5 else 0.0)
+	var target_fov := (62.0 if split_view else 58.0) + (2.5 if combo >= 5 else 0.0)
 	cam.fov = lerpf(cam.fov, target_fov, clampf(delta * 3.0, 0.0, 1.0))
 	flash_rect.color.a = 0.32 * flash
 	# 金星旋转
@@ -2347,7 +2344,7 @@ func _process(delta: float) -> void:
 	_update_avatar(delta)
 	if lives <= 0:
 		_enter_state("result")
-	elif record and not embedded and t > 10.0:
+	elif record and not split_view and t > 10.0:
 		get_tree().quit()
 
 func _show_popup(text: String) -> void:
@@ -2780,7 +2777,7 @@ func _layout_ui_panel(left_side: bool) -> void:
 func _enter_state(st: String) -> void:
 	state = st
 	state_t = 0.0
-	ui_panel.visible = not embedded and st in ["lobby", "select", "result"]
+	ui_panel.visible = not split_view and st in ["lobby", "select", "result"]
 	if ui_panel.visible:
 		var left_side := st in ["lobby", "select"]
 		_layout_ui_panel(left_side)
@@ -2835,7 +2832,7 @@ func _enter_state(st: String) -> void:
 	if blob_shadow != null and st in ["lobby", "select", "countdown", "tutorial"]:
 		blob_shadow.position.x = avatar.position.x
 	if st == "result":
-		if embedded:
+		if split_view:
 			if dust != null:
 				dust.emitting = false
 			return
@@ -2958,55 +2955,28 @@ func _on_perception_event(event_name: String, _amplitude: float, t_event_game: f
 		elif state == "play" or two_p_layer != null:
 			_pause_game()
 		return
-	if paused_game or settings_open or not EVENT_TO_KIND.has(event_name):
+	var kind := InputRouter.perception_kind(event_name)
+	if paused_game or settings_open or kind == "":
 		return
-	var kind: String = EVENT_TO_KIND[event_name]
-	if two_p_layer != null:  # 双人感知暂只驱动 P1（双人骨骼分离待摄像头联调）
-		if not two_p_done and two_p_players.size() > 0:
-			two_p_players[0]._do_action(kind, t_event_game)
+	if match_ctrl != null and match_ctrl.is_active():
+		match_ctrl.route_perception(0, kind, t_event_game)  # 协议 v2 前默认 P1
 	elif state == "tutorial":
 		_tutorial_action(kind)
 	elif state == "play":
 		_do_action(kind, t_event_game)
 
 func handle_key(keycode: int) -> void:
-	# 双人键盘映射：P1 WASD+QEFRT+空格道具；P2 方向键+数字键1-5+回车/小键盘0道具
+	# 输入路由（阶段3）：player_id 决定键位表，见 core/input_router.gd
 	if state != "play":
 		return
-	var kind := ""
-	if player_id == 0:
-		match keycode:
-			KEY_W: kind = "mudpit"
-			KEY_S: kind = "bar"
-			KEY_Q: kind = "star_left"
-			KEY_E: kind = "star_right"
-			KEY_F: kind = "brick"
-			KEY_R: kind = "beam"
-			KEY_T: kind = "puddle"
-			KEY_SPACE:
-				_use_item()
-				return
-			KEY_UP:
-				if not embedded: kind = "mudpit"
-			KEY_DOWN:
-				if not embedded: kind = "bar"
-	else:
-		match keycode:
-			KEY_UP: kind = "mudpit"
-			KEY_DOWN: kind = "bar"
-			KEY_1, KEY_KP_1: kind = "star_left"
-			KEY_2, KEY_KP_2: kind = "star_right"
-			KEY_3, KEY_KP_3: kind = "brick"
-			KEY_4, KEY_KP_4: kind = "beam"
-			KEY_5, KEY_KP_5: kind = "puddle"
-			KEY_ENTER, KEY_KP_ENTER, KEY_KP_0:
-				_use_item()
-				return
-	if kind != "":
+	var kind := InputRouter.key_action(player_id, keycode, split_view)
+	if kind == "item":
+		_use_item()
+	elif kind != "":
 		_do_action(kind)
 
 func _unhandled_input(event: InputEvent) -> void:
-	if embedded:
+	if split_view:
 		return  # 分屏输入由协调器统一路由，避免双份触发
 	if not (event is InputEventKey and event.pressed and not event.echo):
 		return
@@ -3063,8 +3033,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif kc == KEY_ESCAPE:
 			_pause_game()  # 双人同样 Esc 暂停，整局冻结
 		else:
-			for pl in two_p_players:
-				pl.handle_key(kc)
+			match_ctrl.route_key(kc)
 		return
 	if state == "tutorial":
 		if kc == KEY_ESCAPE:
@@ -3148,199 +3117,32 @@ func _unhandled_input(event: InputEvent) -> void:
 		_load_avatar_model()
 		_enter_state("select")
 
-# ---------- 双人分屏协调器 ----------
+# ---------- 双人对局（委托 MatchController，阶段3） ----------
 func _start_two_player() -> void:
-	if two_p_layer != null:
-		two_p_layer.queue_free()
-		two_p_layer = null
-		two_p_players.clear()
-	# 隐藏主实例世界与 UI（BGM 保留），协调器只管分屏与结算
-	# 记录被隐藏的节点，退出时按原状恢复（glide_board 等默认隐藏的节点不能被一律置 true）
 	if _hidden_children.is_empty():
 		for ch in get_children():
-			if (ch is Node3D or ch is CanvasLayer) and ch.visible:
-				_hidden_children.append(ch)
+			if ch is Node3D or ch is CanvasLayer:
+				if ch.visible:
+					_hidden_children.append(ch)
 				ch.visible = false
-			elif ch is Node3D or ch is CanvasLayer:
-				ch.visible = false
-	two_p_layer = CanvasLayer.new()
-	two_p_layer.layer = 20
-	add_child(two_p_layer)
-	var bg := ColorRect.new()
-	bg.color = Color(0.03, 0.08, 0.2) if _is_future() else Color(0.74, 0.83, 0.78)  # 视口间隙底色随主题
-	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
-	two_p_layer.add_child(bg)
-	var scene: PackedScene = load("res://runner3d.tscn")
-	for i in range(2):
-		var cont := SubViewportContainer.new()
-		cont.anchor_left = 0.5 * i
-		cont.anchor_right = 0.5 * (i + 1)
-		cont.anchor_top = 0.0
-		cont.anchor_bottom = 1.0
-		cont.stretch = true
-		two_p_layer.add_child(cont)
-		var vp := SubViewport.new()
-		var ws := get_viewport().get_visible_rect().size
-		vp.size = Vector2i(int(ws.x / 2), int(ws.y))
-		vp.own_world_3d = true
-		# 双视口画质跟随档位（高档封顶 MSAA2+FXAA 保 N100 性能）；录制关 MSAA
-		vp.msaa_3d = Viewport.MSAA_DISABLED if (record2p or quality == 0) else Viewport.MSAA_2X
-		vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED if quality == 0 else Viewport.SCREEN_SPACE_AA_FXAA
-		vp.scaling_3d_scale = 0.85 if quality == 0 else 1.0
-		vp.handle_input_locally = false
-		vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
-		cont.add_child(vp)
-		var pl: Node = scene.instantiate()
-		pl.embedded = true
-		pl.player_id = i
-		pl.demo = demo
-		pl.record2p = record2p
-		pl.sel_idx = sel_idx if i == 0 else (sel2_idx if sel2_idx >= 0 else (sel_idx + 1) % MODELS.size())
-		pl.demo_item_queue = ["attack", "double", "shield"] if i == 0 else ["glide", "attack", "shield"]
-		vp.add_child(pl)
-		two_p_players.append(pl)
-	two_p_players[0].peer = two_p_players[1]
-	two_p_players[1].peer = two_p_players[0]
-	# 中央隔离带（世界内）+ 画面正中细竖线（锚点居中随窗口自适应，不写死像素）
-	var divider := ColorRect.new()
-	divider.color = Color(0.99, 0.96, 0.88, 0.55)
-	divider.anchor_left = 0.5
-	divider.anchor_right = 0.5
-	divider.anchor_top = 0.0
-	divider.anchor_bottom = 1.0
-	divider.offset_left = -2
-	divider.offset_right = 2
-	divider.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	two_p_layer.add_child(divider)
-	# 玩家标 + 计时
-	for i in range(2):
-		var lab := Label.new()
-		lab.text = "P%d" % (i + 1)
-		lab.add_theme_font_override("font", _ui_font())
-		lab.add_theme_font_size_override("font_size", 34)
-		lab.add_theme_color_override("font_color", Color(0.35, 0.62, 0.95) if i == 0 else Color(0.98, 0.58, 0.28))
-		lab.add_theme_color_override("font_outline_color", Color(0.99, 0.96, 0.88))
-		lab.add_theme_constant_override("outline_size", 10)
-		lab.anchor_left = 0.25 + 0.5 * i
-		lab.anchor_right = 0.25 + 0.5 * i
-		lab.anchor_top = 1.0
-		lab.anchor_bottom = 1.0
-		lab.offset_left = -24
-		lab.offset_top = -52
-		two_p_layer.add_child(lab)
-	var timer_panel := PanelContainer.new()
-	timer_panel.anchor_left = 0.5; timer_panel.anchor_right = 0.5
-	timer_panel.offset_left = -54; timer_panel.offset_right = 54
-	timer_panel.offset_top = 168; timer_panel.offset_bottom = 218  # 提示下移，与 HUD 同档
-	var tsb := StyleBoxFlat.new()
-	tsb.bg_color = Color(1.0, 1.0, 1.0, 0.96)
-	tsb.set_corner_radius_all(25)
-	tsb.border_width_bottom = 4
-	tsb.border_color = Color(0.45, 0.68, 0.48)
-	timer_panel.add_theme_stylebox_override("panel", tsb)
-	timer_panel.z_index = 10
-	two_p_layer.add_child(timer_panel)
-	two_p_timer_label = Label.new()
-	two_p_timer_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	two_p_timer_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	two_p_timer_label.add_theme_font_override("font", _ui_font())
-	two_p_timer_label.add_theme_font_size_override("font_size", 30)
-	two_p_timer_label.add_theme_color_override("font_color", Color(0.16, 0.32, 0.3))
-	timer_panel.add_child(two_p_timer_label)
-	# 结算面板（先隐藏）
-	two_p_result_panel = PanelContainer.new()
-	two_p_result_panel.anchor_left = 0.5; two_p_result_panel.anchor_right = 0.5
-	two_p_result_panel.anchor_top = 0.5; two_p_result_panel.anchor_bottom = 0.5
-	two_p_result_panel.offset_left = -360; two_p_result_panel.offset_right = 360
-	two_p_result_panel.offset_top = -250; two_p_result_panel.offset_bottom = 250
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(1.0, 1.0, 1.0, 0.97)
-	sb.set_corner_radius_all(28)
-	sb.set_content_margin_all(36)
-	two_p_result_panel.add_theme_stylebox_override("panel", sb)
-	two_p_result_panel.visible = false
-	two_p_layer.add_child(two_p_result_panel)
-	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 20)
-	two_p_result_panel.add_child(vb)
-	var title := Label.new()
-	title.text = "双人结算"
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_override("font", _ui_font())
-	title.add_theme_font_size_override("font_size", 56)
-	title.add_theme_color_override("font_color", Color(0.16, 0.36, 0.42))
-	vb.add_child(title)
-	two_p_result_body = Label.new()
-	two_p_result_body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	two_p_result_body.add_theme_font_override("font", _ui_font())
-	two_p_result_body.add_theme_font_size_override("font_size", 36)
-	two_p_result_body.add_theme_color_override("font_color", Color(0.3, 0.24, 0.16))
-	vb.add_child(two_p_result_body)
-	var hint := Label.new()
-	hint.text = "回车再来一局 · Esc 回大厅"
-	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	hint.add_theme_font_override("font", _ui_font())
-	hint.add_theme_font_size_override("font_size", 28)
-	hint.add_theme_color_override("font_color", Color(0.45, 0.55, 0.5))
-	vb.add_child(hint)
-	two_p_done = false
-	two_p_t = 0.0
-	two_p_result_t = 0.0
+	if match_ctrl == null:
+		match_ctrl = MatchController.new()
+		add_child(match_ctrl)
+	match_ctrl.start(self)
 	state = "two_player"
 
 func _process_two_player(delta: float) -> void:
-	if two_p_done:
-		two_p_result_t += delta
-		if record2p and two_p_result_t > 2.6:
-			get_tree().quit()
-		return
-	var limit := 15.5 if record2p else 90.0
-	if two_p_players.size() == 2 and two_p_players[0].state == "play":
-		two_p_t += delta
-	two_p_timer_label.text = "%ds" % int(ceil(max(limit - two_p_t, 0.0)))
-	var p1: Node = two_p_players[0]
-	var p2: Node = two_p_players[1]
-	if p1.lives <= 0 or p2.lives <= 0 or two_p_t >= limit:
-		_finish_two_player()
-
-func _finish_two_player() -> void:
-	two_p_done = true
-	two_p_result_t = 0.0
-	var p1: Node = two_p_players[0]
-	var p2: Node = two_p_players[1]
-	for pl in two_p_players:
-		if pl.state == "play":
-			pl._enter_state("result")
-	var winner := ""
-	if p1.lives <= 0 and p2.lives > 0:
-		winner = "P2 获胜！"
-	elif p2.lives <= 0 and p1.lives > 0:
-		winner = "P1 获胜！"
-	elif p1.score != p2.score:
-		winner = "P1 获胜！" if p1.score > p2.score else "P2 获胜！"
-	elif int(p1.dist) != int(p2.dist):
-		winner = "P1 获胜！" if p1.dist > p2.dist else "P2 获胜！"
-	else:
-		winner = "平局！"
-	two_p_result_body.text = "%s\n\nP1  ★ %d   %dm   连击 x%d   %s\nP2  ★ %d   %dm   连击 x%d   %s" % [
-		winner,
-		p1.score, int(p1.dist), p1.max_combo, "♥".repeat(max(p1.lives, 0)),
-		p2.score, int(p2.dist), p2.max_combo, "♥".repeat(max(p2.lives, 0))]
-	two_p_result_panel.visible = true
-	two_p_result_panel.pivot_offset = Vector2(360, 250)
-	two_p_result_panel.scale = Vector2.ONE * 0.92
-	var tw := create_tween()
-	tw.tween_property(two_p_result_panel, "scale", Vector2.ONE, 0.45) \
-		.set_trans(Tween.TRANS_ELASTIC).set_ease(Tween.EASE_OUT)
-	play_sfx("milestone", 1.0, -6.0)
+	if match_ctrl:
+		match_ctrl.tick(delta)
 
 func _exit_two_player() -> void:
-	if two_p_layer != null:
-		two_p_layer.queue_free()
-		two_p_layer = null
-	two_p_players.clear()
+	if match_ctrl:
+		match_ctrl.stop()
 	for ch in _hidden_children:
 		if is_instance_valid(ch):
 			ch.visible = true
 	_hidden_children.clear()
 	_enter_state("lobby")
+
+func state_name() -> String:
+	return state

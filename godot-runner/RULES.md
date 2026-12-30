@@ -224,3 +224,7 @@
 - 键盘：←→ 选择、↑↓ 在游戏行/底部入口行间切换、回车进入；
   游戏内 Esc 回首页（跑酷大厅 Esc、律动选歌/暂停 Esc/B），
   跑酷暂停菜单「回大厅」仍回跑酷大厅，再 Esc 回首页。
+
+## 22. 架构阶段3（2026-12-30）
+- 双人协调抽到 `core/match_controller.gd`（MatchController 持有两份 RunnerView+分屏+计时+结算），`embedded` 更名 `split_view`，runner3d 脚本类名 RunnerView；单人=1份视图。
+- 输入路由 `core/input_router.gd`：player_id 键位表 + 感知事件->kind 单一来源；双人感知按 player_id 路由（协议 v2 前默认 P1）。
