@@ -23,6 +23,9 @@ import time
 # MediaPipe Pose 33 点索引
 NOSE, L_SH, R_SH, L_EL, R_EL, L_WR, R_WR = 0, 11, 12, 13, 14, 15, 16
 L_HIP, R_HIP, L_KNEE, R_KNEE, L_ANK, R_ANK = 23, 24, 25, 26, 27, 28
+# 验证页骨骼叠加用的图像坐标点（鼻/肩肘腕/髋膝踝），顺序与客户端连线表一致
+DEBUG_IDX = [NOSE, L_SH, R_SH, L_EL, R_EL, L_WR, R_WR,
+             L_HIP, R_HIP, L_KNEE, R_KNEE, L_ANK, R_ANK]
 
 
 def sub(a, b):
@@ -149,6 +152,21 @@ class ActionDetector:
         if t >= self.cooldown_until.get(action, 0.0):
             events.append({"action": action, "amplitude": round(max(0.0, min(1.0, amp)), 2)})
             self.cooldown_until[action] = t + cooldown
+
+    def debug_metrics(self, feat, hips_y=0.0):
+        """验证页阈值可视化指标（米/度）：相对校准基线，未校准时离地量为 0。"""
+        b = self.baseline or {}
+        def lift(side):
+            base = b.get(side + "_ankle_y")
+            return round(feat[side + "_ankle_y"] - base, 3) if base is not None else 0.0
+        return {"hips_y": round(hips_y, 3),
+                "knee_l": round(feat["left_knee_angle"], 1),
+                "knee_r": round(feat["right_knee_angle"], 1),
+                "wrist_l": round(feat["left_wrist_above_shoulder"], 3),
+                "wrist_r": round(feat["right_wrist_above_shoulder"], 3),
+                "ankle_l": lift("left"), "ankle_r": lift("right"),
+                "thigh_l": round(feat["left_thigh_raise"], 1),
+                "thigh_r": round(feat["right_thigh_raise"], 1)}
 
     def update(self, feat, t):
         """返回 (events, hips_y_m)。校准期返回 ([], 0)。"""
@@ -386,7 +404,9 @@ class PlayerTracker:
                 status = "tracking" if sl["det"].calibrated else "calibrating"
                 players.append({"id": i, "status": status,
                                 "calib": round(sl["det"].calib_progress(t), 2),
-                                "pose": pose, "events": events})
+                                "pose": pose, "events": events,
+                                "debug": {"points": d.get("points", []),
+                                          "metrics": sl["det"].debug_metrics(d["feat"], hips_y)}})
             else:
                 if sl["lost_since"] is None:
                     sl["lost_since"] = sl["last_seen"] if sl["last_seen"] is not None else t
@@ -396,7 +416,7 @@ class PlayerTracker:
                 players.append({"id": i, "status": status,
                                 "calib": round(sl["det"].calib_progress(t), 2),
                                 "pose": {"hips_y": 0.0, "bones": {}, "dirs": {}},
-                                "events": []})
+                                "events": [], "debug": {"points": [], "metrics": {}}})
         # 换位检测：两槽都有位置且 P1 明显跑到 P2 右边并持续
         xs = [sl["hip_img_x"] for sl in self.slots]
         if self.num_players == 2 and all(x is not None for x in xs) \
@@ -569,11 +589,15 @@ def run_camera(args):
         last_wall = frame_start
 
         detections = []
-        for world, hip_x, _draw in raw:
+        for world, hip_x, draw_lm in raw:
             if not _valid_world(world) or not math.isfinite(hip_x):
                 continue
             pose_dict, feat = landmarks_to_pose(world, args.flip_x)
-            detections.append({"feat": feat, "pose": pose_dict, "hip_img_x": hip_x})
+            # 验证页骨骼叠加：图像归一化坐标（不传画面流，省带宽与隐私）
+            pts = [[round(float(draw_lm[i].x), 3), round(float(draw_lm[i].y), 3)]
+                   for i in DEBUG_IDX]
+            detections.append({"feat": feat, "pose": pose_dict,
+                               "hip_img_x": hip_x, "points": pts})
         players = tracker.update(detections, t)
         for pl in players:
             for e in pl["events"]:
@@ -792,6 +816,10 @@ def selftest():
     for i in range(1000):
         d2.update(f0, i / 240.0)
     check("校准样本有上限", len(d2.samples) <= 180)
+    _pd, _fd = landmarks_to_pose(person(left_arm="up"))
+    _dm = ActionDetector().debug_metrics(_fd, -0.2)
+    check("debug指标齐全", _dm["hips_y"] == -0.2 and _dm["wrist_l"] > 0.25
+          and _dm["ankle_l"] == 0.0 and len(DEBUG_IDX) == 13)
     print("SELFTEST", "ALL PASS" if not fails else f"FAILURES {fails}")
     return 1 if fails else 0
 

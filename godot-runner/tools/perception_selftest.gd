@@ -135,5 +135,18 @@ func _init() -> void:
 	_check("malformed frames dropped safely", pc.frames_received == frames_before + 2
 		and _events.size() == 1 and _events[0][0] == "JUMP")
 	_check("player_status bounded", pc.player_status.size() == 2)
+
+	# 11. 验证页 debug 解析：骨骼点+指标，坏值钳制/丢弃
+	pc._handle({"v": 2, "t": Time.get_ticks_msec() / 1000.0 - 100.0, "players": [
+		{"id": 0, "status": "tracking", "calib": 1.0, "pose": {}, "events": [],
+		 "debug": {"points": [[0.5, 0.3], [9.0, -9.0], ["x", 0.5], [0.4]],
+		  "metrics": {"hips_y": -0.24, "wrist_l": 99.0, "bad": "x"}}}]})
+	var dbg: Dictionary = pc.last_debug.get(0, {})
+	var dpts: PackedVector2Array = dbg.get("points", PackedVector2Array())
+	var dm: Dictionary = dbg.get("metrics", {})
+	_check("debug points parsed+clamped", dpts.size() == 2
+		and dpts[1].x <= 1.31 and dpts[1].y >= -0.31)
+	_check("debug metrics parsed+clamped", float(dm.get("hips_y", 0.0)) == -0.24
+		and float(dm.get("wrist_l", 0.0)) <= 5.0 and not dm.has("bad"))
 	print("SELFTEST ", "ALL PASS" if _fails == 0 else "%d FAIL" % _fails)
 	quit(1 if _fails > 0 else 0)

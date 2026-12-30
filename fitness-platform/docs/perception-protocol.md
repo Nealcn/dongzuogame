@@ -90,3 +90,10 @@ Tasks PoseLandmarker（num_poses=2，需 pose_landmarker.task 模型文件），
 
 - 发送端参考：`perception/simulator.py`（模拟器）；真实感知端替换骨骼来源即可
 - 接收端参考：Godot `perception_client.gd`（UDP 监听 → avatar.set_pose + 事件信号）
+
+## 验证页 debug 数据（2026-12-30）
+每玩家可选 `debug {points, metrics}`：points 为 13 个骨骼图像归一化坐标
+（鼻/肩肘腕/髋膝踝，顺序 DEBUG_IDX），只传骨骼点不传画面流；
+metrics 为阈值指标（hips_y/knee_*/wrist_*/ankle_*/thigh_*，米/度，
+相对校准基线）。游戏端 `camera_check.tscn` 骨骼叠加+计数+阈值条消费，
+解析逐项校验钳制。模拟器同步合成 debug。

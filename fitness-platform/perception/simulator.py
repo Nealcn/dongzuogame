@@ -85,6 +85,38 @@ def pose_at(t):
     return pose, events
 
 
+def debug_at(pose):
+    """验证页合成骨骼点+阈值指标（图像归一化坐标，顺序同 DEBUG_IDX）。"""
+    b = pose["bones"]
+    hy = pose.get("hips_y", 0.0)
+    hip_y = 0.55 - hy * 0.35
+    sh_y = hip_y - 0.23
+    def wrist(side):
+        ang = math.radians(b.get(side + "UpperArm", [72.0])[0])
+        # 72°垂手 / -95°上举 -> 腕高与横向近似
+        above = -math.cos(ang + math.radians(18)) * 0.55
+        lat = 0.10 + abs(math.sin(ang)) * 0.10
+        return above, lat
+    la, ll = wrist("left"); ra, rl = wrist("right")
+    knee = max(b.get("leftLowerLeg", [0.0])[0], b.get("rightLowerLeg", [0.0])[0])
+    pts = [[0.5, sh_y - 0.09],
+           [0.42, sh_y], [0.58, sh_y],
+           [0.40, sh_y + 0.13], [0.60, sh_y + 0.13],
+           [0.5 - ll, sh_y - la * 0.45], [0.5 + rl, sh_y - ra * 0.45],
+           [0.46, hip_y], [0.54, hip_y],
+           [0.45, hip_y + 0.20], [0.55, hip_y + 0.20],
+           [0.45, 0.94 - max(hy, 0.0) * 0.3], [0.55, 0.94 - max(hy, 0.0) * 0.3]]
+    metrics = {"hips_y": round(hy, 3), "knee_l": round(knee, 1),
+               "knee_r": round(knee, 1), "wrist_l": round(la, 3),
+               "wrist_r": round(ra, 3),
+               "ankle_l": round(max(hy, 0.0) * 0.5, 3),
+               "ankle_r": round(max(hy, 0.0) * 0.5, 3),
+               "thigh_l": round(b.get("leftUpperLeg", [0.0])[0], 1),
+               "thigh_r": round(b.get("rightUpperLeg", [0.0])[0], 1)}
+    return {"points": [[round(x, 3), round(y, 3)] for x, y in pts],
+            "metrics": metrics}
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--host", default="127.0.0.1")
@@ -130,7 +162,8 @@ def main():
                 e["player_id"] = pid
                 pending.append([pid, e, max(1, args.event_repeat)])
             players.append({"id": pid, "status": "tracking", "calib": 1.0,
-                            "pose": pose, "events": []})
+                            "pose": pose, "events": [],
+                            "debug": debug_at(pose)})
         for pid, e, _r in pending:
             players[pid]["events"].append(e)
         for item in pending:

@@ -42,7 +42,7 @@ const GAMES := [
 	["篮球运球", "左右手运球与变向\n球感和协调训练", Color(0.72, 0.5, 0.38), true, 2, ""],
 	["太极八段锦", "慢动作跟练修身养性\n适合全家一起练", Color(0.52, 0.6, 0.52), true, 3, ""],
 ]
-const ENTRIES := ["档案", "成就", "周报", "设置"]
+const ENTRIES := ["档案", "成就", "周报", "设置", "验证"]
 const PROFILE_DEFAULT := {"name": "Neal", "level": 1, "history": {}, "unlocked": []}
 
 func _ready() -> void:
@@ -204,7 +204,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			focus = (focus + 1) % n
 		KEY_UP, KEY_W, KEY_DOWN, KEY_S:
 			row = 1 - row
-			focus = mini(focus, 3) if row == 1 else focus
+			focus = mini(focus, ENTRIES.size() - 1) if row == 1 else focus
 		KEY_ENTER, KEY_KP_ENTER, KEY_SPACE:
 			_activate()
 	queue_redraw()
@@ -224,6 +224,7 @@ func _activate() -> void:
 			1: page = "achieve"
 			2: page = "report"
 			3: page = "settings"; settings_idx = 0
+			4: get_tree().change_scene_to_file("res://camera_check.tscn")
 	queue_redraw()
 
 func _switch_profile() -> void:
@@ -390,7 +391,7 @@ func _draw() -> void:
 	for i in 4:
 		_game_card(Rect2(40 + i * (cw + 16), 206, cw, 352), i)
 	# 底部入口
-	for i in 4:
+	for i in ENTRIES.size():
 		var r := Rect2(40 + i * 190, 584, 176, 72)
 		var focused := row == 1 and focus == i
 		_rect(r, CARD, 16, ACCENT if focused else LINE, 4 if focused else 1)

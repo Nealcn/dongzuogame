@@ -20,6 +20,7 @@ const MAX_PACKETS_PER_FRAME := 8
 const MAX_PLAYERS := 2
 const MAX_EVENTS_PER_PLAYER := 16
 const MAX_BONES := 32
+const MAX_DEBUG_POINTS := 33
 const SEEN_ID_CAP := 512
 
 var port := 9527
@@ -34,6 +35,7 @@ var last_event := ""
 var clock_offset := 0.0  # 游戏时钟 - 感知时钟（滑动窗口最小值估计）
 var last_latency_ms := -1.0
 var player_status: Array = [{}, {}]  # [{status, calib}, ...]
+var last_debug := {}  # player_id -> {points: PackedVector2Array, metrics: Dictionary, at: float}（验证页）
 var swapped := false
 var stats := {}
 var last_frame_at := -99.0
@@ -245,6 +247,7 @@ func _handle(data: Dictionary) -> void:
 		handled_players += 1
 		player_status[pid] = {"status": str(pl.get("status", "tracking")).left(24),
 			"calib": clampf(_finite(pl.get("calib"), 1.0), 0.0, 1.0)}
+		_parse_debug(pl.get("debug", {}), pid, recv)
 		var pose := _parse_pose(pl.get("pose", {}))
 		if not pose.is_empty():
 			_last_poses[pid] = pose
@@ -257,6 +260,30 @@ func _handle(data: Dictionary) -> void:
 			for e in events.slice(0, MAX_EVENTS_PER_PLAYER):
 				if e is Dictionary:
 					_handle_event(e, pid, recv)
+
+## 验证页 debug 数据：骨骼图像点 + 阈值指标。不可信输入逐项校验钳制。
+func _parse_debug(dbg: Variant, pid: int, recv: float) -> void:
+	if not (dbg is Dictionary):
+		return
+	var pts := PackedVector2Array()
+	var pts_in: Variant = dbg.get("points", [])
+	if pts_in is Array:
+		for pt in pts_in.slice(0, MAX_DEBUG_POINTS):
+			if pt is Array and pt.size() == 2:
+				var x := _finite(pt[0], NAN)
+				var y := _finite(pt[1], NAN)
+				if is_finite(x) and is_finite(y):
+					pts.append(Vector2(clampf(x, -0.3, 1.3), clampf(y, -0.3, 1.3)))
+	var metrics := {}
+	var m_in: Variant = dbg.get("metrics", {})
+	if m_in is Dictionary:
+		for k in m_in:
+			if k is String and k.length() <= 24 and metrics.size() < 16:
+				var v := _finite(m_in[k], NAN)
+				if is_finite(v):
+					metrics[k] = clampf(v, -5.0, 5.0)
+	if not pts.is_empty() or not metrics.is_empty():
+		last_debug[pid] = {"points": pts, "metrics": metrics, "at": recv}
 
 func _handle_event(e: Dictionary, pid: int, recv: float) -> void:
 	var action_v: Variant = e.get("action", "")

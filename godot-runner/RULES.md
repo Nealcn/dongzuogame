@@ -277,3 +277,14 @@
 - 设置「摄像头自动启动」开关（首页/跑酷设置，默认开），摄像头序号存档 `perception_camera`；`--no-perception`/演示/录制/headless 不拉起。
 - 打包配置 `fitness-platform/perception/packaging/`：perception.spec（one-folder）、requirements-perception.txt 依赖锁定、build_windows.bat、README-打包说明.md。Windows 实机构建待验。
 - 验证：架构自检新增守护决策 10 项（36 项全过）；真进程崩溃测试 `tools/supervisor_crash_test.gd` 注入立即退出进程，自动重启 2 次 PASS。
+
+## §29 摄像头验证页（2026-12-30）
+- 独立场景 `camera_check.tscn`，首页底部「验证」入口：左骨骼叠加
+  （绿左橙右、镜像显示、取景参考框、双人 P2 半透明），右 KayKit 角色
+  实时镜像；16 动作计数（蹲/跳/踏1-4/手四方位/举手/出拳/平衡/抬腿/
+  暂停，最近动作高亮）；感知 FPS/推理 ms/延迟/帧数/丢弃/校准进度；
+  阈值条（髋高/左右腕过肩/踝离地，橙线=触发阈值）。
+- 数据：协议每玩家 `debug {points, metrics}`（13 骨骼图像点+阈值指标，
+  不传画面流）；感知端/模拟器同步产出，客户端校验钳制。
+- Esc 返回首页 · R 清空计数 · Tab 单/双人期望；--demo-check 合成演示。
+- 待实机：真人骨骼稳定性、阈值条与触发一致性、UDP Windows 路径。
