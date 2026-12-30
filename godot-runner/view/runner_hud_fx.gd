@@ -164,13 +164,17 @@ func _init_audio() -> void:
 		return
 	var bgm := AudioStreamPlayer.new()
 	bgm_player = bgm
-	var stream: AudioStreamWAV = load("res://assets/audio/bgm_loop.wav")
-	stream.loop_mode = AudioStreamWAV.LOOP_FORWARD
-	stream.loop_end = int(stream.get_length() * stream.mix_rate)
+	var stream: AudioStreamOggVorbis = load("res://assets/audio/bgm_loop.ogg")
+	stream.loop = true  # 16 小节分段编曲无缝循环（tools/make_runner_bgm.py）
 	bgm.stream = stream
 	call("_apply_audio_settings")
 	add_child(bgm)
 	bgm.play()
+
+# 音效分层：主音效 + 泛音/低频垫层同时触发，听感更厚（layers=[[名,音高,音量],...]）
+func play_sfx_layered(layers: Array) -> void:
+	for layer in layers:
+		play_sfx(layer[0], float(layer[1]), float(layer[2]))
 
 func play_sfx(name: String, pitch := 1.0, vol_db := -6.0) -> void:
 	var pl: AudioStreamPlayer = sfx_pool[sfx_idx % sfx_pool.size()]

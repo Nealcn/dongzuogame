@@ -248,7 +248,7 @@ func _test_rhythm_result() -> void:
 func _test_chart() -> void:
 	var songs: Array = RhythmScript.SONGS
 	var diffs: Array = RhythmScript.DIFFICULTIES
-	var expected_counts := [[106, 185, 225], [106, 192, 227]]
+	var expected_counts := [[106, 185, 225], [106, 194, 229], [106, 192, 227]]
 	for si in range(songs.size()):
 		for di in range(diffs.size()):
 			var chart: Dictionary = ChartGeneratorScript.generate(songs[si], diffs[di])

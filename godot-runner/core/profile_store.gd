@@ -1,9 +1,13 @@
 class_name ProfileStore
 extends RefCounted
-## 账号/成就/周报真实累计：profile.json 内 history 按日记录
-## {date: {seconds,kcal,sessions,runner,rhythm}}，首页今日/连续天数/周报/成就由此派生。
-const PATH := "user://profile.json"
-const DEFAULTS := {"name": "Neal", "level": 1, "history": {}, "unlocked": []}
+## 多档案账号/成就/周报：user://profiles.json {active_id, profiles:[...]}，
+## 每档案独立 history/unlocked/best_runner/best_rhythm。
+## 旧单档案 profile.json + best.json + rhythm_best.json 首次自动迁移为第一个档案。
+const PATH := "user://profiles.json"
+const LEGACY_PATH := "user://profile.json"
+const MAX_PROFILES := 6
+const DEFAULTS := {"name": "Neal", "level": 1, "history": {}, "unlocked": [],
+	"best_runner": {"score": 0, "dist": 0}, "best_rhythm": {}}
 const ACHIEVEMENTS := [
 	["first", "初次运动", "完成第 1 次运动", "sessions", 1],
 	["sessions20", "天天运动", "累计运动 20 次", "sessions", 20],
@@ -15,16 +19,151 @@ const ACHIEVEMENTS := [
 	["minutes300", "运动健将", "累计运动 300 分钟", "minutes", 300],
 ]
 
+
+static func _normalize(p: Dictionary) -> Dictionary:
+	var out := DEFAULTS.duplicate(true)
+	for k in p:
+		out[k] = p[k]
+	if not (out.get("history") is Dictionary):
+		out["history"] = {}
+	if not (out.get("unlocked") is Array):
+		out["unlocked"] = []
+	if not (out.get("best_runner") is Dictionary):
+		out["best_runner"] = {"score": 0, "dist": 0}
+	if not (out.get("best_rhythm") is Dictionary):
+		out["best_rhythm"] = {}
+	if str(out.get("id", "")) == "":
+		out["id"] = "p1"
+	return out
+
+
+static func load_all(path := PATH) -> Dictionary:
+	var d := SaveStore.load_data(path, {})
+	if d.get("profiles") is Array and not d["profiles"].is_empty():
+		var profiles: Array = []
+		for p in d["profiles"]:
+			if p is Dictionary:
+				profiles.append(_normalize(p))
+		var active := str(d.get("active_id", profiles[0]["id"]))
+		var found := false
+		for p in profiles:
+			if p["id"] == active:
+				found = true
+		if not found:
+			active = profiles[0]["id"]
+		return {"active_id": active, "profiles": profiles}
+	# 迁移旧单档案（仅默认路径读旧文件，测试自定义路径从空白开始）
+	var first := _normalize({})
+	if path == PATH:
+		first = _normalize(SaveStore.load_data(LEGACY_PATH, {}))
+		first["best_runner"] = SaveStore.load_data("user://best.json",
+			{"score": 0, "dist": 0})
+		var rb := SaveStore.load_data("user://rhythm_best.json", {})
+		if rb.has("score"):
+			rb = {"neon": {"normal": rb}}
+		first["best_rhythm"] = rb
+	first["id"] = "p1"
+	var data := {"active_id": "p1", "profiles": [first]}
+	save_all(data, path)
+	return data
+
+
+static func save_all(data: Dictionary, path := PATH) -> void:
+	SaveStore.save_data(path, data)
+
+
+static func list_profiles(path := PATH) -> Array:
+	return load_all(path)["profiles"]
+
+
+static func active_id(path := PATH) -> String:
+	return str(load_all(path)["active_id"])
+
+
 static func load_profile(path := PATH) -> Dictionary:
-	var p := SaveStore.load_data(path, DEFAULTS)
-	if not (p.get("history") is Dictionary):
-		p["history"] = {}
-	if not (p.get("unlocked") is Array):
-		p["unlocked"] = []
-	return p
+	var data := load_all(path)
+	for p in data["profiles"]:
+		if p["id"] == data["active_id"]:
+			return p
+	return data["profiles"][0]
+
 
 static func save_profile(p: Dictionary, path := PATH) -> void:
-	SaveStore.save_data(path, p)
+	var data := load_all(path)
+	var norm := _normalize(p)
+	for i in range(data["profiles"].size()):
+		if data["profiles"][i]["id"] == norm["id"]:
+			data["profiles"][i] = norm
+			save_all(data, path)
+			return
+	data["profiles"].append(norm)
+	save_all(data, path)
+
+
+static func create_profile(name: String, path := PATH) -> Dictionary:
+	var data := load_all(path)
+	if data["profiles"].size() >= MAX_PROFILES:
+		return {}
+	var names := {}
+	for p in data["profiles"]:
+		names[str(p["name"])] = true
+	var final_name := name.strip_edges()
+	if final_name == "":
+		final_name = "家人"
+	if names.has(final_name):
+		var n := 2
+		while names.has(final_name + str(n)):
+			n += 1
+		final_name = final_name + str(n)
+	var p := _normalize({"name": final_name})
+	p["id"] = "p%d" % (data["profiles"].size() + 1)
+	while _id_exists(data, p["id"]):
+		p["id"] = p["id"] + "x"
+	data["profiles"].append(p)
+	data["active_id"] = p["id"]
+	save_all(data, path)
+	return p
+
+
+static func _id_exists(data: Dictionary, pid: String) -> bool:
+	for p in data["profiles"]:
+		if p["id"] == pid:
+			return true
+	return false
+
+
+static func switch_profile(pid: String, path := PATH) -> bool:
+	var data := load_all(path)
+	if not _id_exists(data, pid):
+		return false
+	data["active_id"] = pid
+	save_all(data, path)
+	return true
+
+
+static func best_runner(path := PATH) -> Dictionary:
+	return load_profile(path).get("best_runner", {"score": 0, "dist": 0})
+
+
+static func save_best_runner(score: int, dist: int, path := PATH) -> Dictionary:
+	var p := load_profile(path)
+	var best: Dictionary = p.get("best_runner", {"score": 0, "dist": 0})
+	if score > int(best.get("score", 0)):
+		best = {"score": score, "dist": dist}
+		p["best_runner"] = best
+		save_profile(p, path)
+	return best
+
+
+static func best_rhythm(path := PATH) -> Dictionary:
+	return load_profile(path).get("best_rhythm", {})
+
+
+static func save_best_rhythm(best_all: Dictionary, path := PATH) -> void:
+	var p := load_profile(path)
+	p["best_rhythm"] = best_all
+	save_profile(p, path)
+
 
 static func date_key(offset_days := 0) -> String:
 	var t := Time.get_unix_time_from_system() + offset_days * 86400
@@ -82,7 +221,7 @@ static func achievements(p: Dictionary) -> Array:
 			"progress": cur, "target": float(a[4]), "unlocked": cur >= float(a[4])})
 	return out
 
-# 结算累计入口：返回新解锁成就名列表
+# 结算累计入口（当前档案）：返回新解锁成就名列表
 static func record_session(game: String, seconds: float, kcal: float, path := PATH) -> Array:
 	var p := load_profile(path)
 	var hist: Dictionary = p["history"]

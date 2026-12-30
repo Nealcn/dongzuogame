@@ -19,6 +19,7 @@ func _settings_rows() -> Array:
 		"音乐音量　◀ %d ▶" % music_volume,
 		"音效音量　◀ %d ▶" % sfx_volume,
 		"画质档位　◀ %s ▶" % QUALITY_NAMES[quality],
+		"自适应画质　◀ %s ▶" % ("开" if GameSettings.auto_quality else "关"),
 		"关卡主题　◀ %s ▶" % ("未来赛道" if theme_choice == "future" else "田园"),
 		"开发半速　◀ %s ▶" % ("开" if dev_slow else "关"),
 		"镜像上身　◀ %d%% ▶" % GameSettings.mirror_upper,
@@ -66,8 +67,14 @@ func _settings_adjust(dir: int) -> void:
 			call("play_sfx", "coin", 1.0, -10.0)
 		2:
 			quality = clampi(quality + dir, 0, 2)
+			adaptive.reset(quality)
 			call("_apply_quality")
 		3:
+			GameSettings.auto_quality = not GameSettings.auto_quality
+			if not GameSettings.auto_quality:
+				adaptive.reset(quality)
+			call("_apply_quality")
+		4:
 			theme_choice = "pastoral" if theme_choice == "future" else "future"
 			_save_settings()
 			_refresh_settings()
@@ -75,32 +82,32 @@ func _settings_adjust(dir: int) -> void:
 				settings_reopen = true
 				get_tree().reload_current_scene()
 			return  # 暂停中改主题：回大厅后生效，不打断本局
-		4:
+		5:
 			dev_slow = not dev_slow
 			if not paused_game:
 				call("_apply_dev_slow")
-		5:
-			GameSettings.mirror_upper = clampi(GameSettings.mirror_upper + dir * 10, 0, 100)
 		6:
+			GameSettings.mirror_upper = clampi(GameSettings.mirror_upper + dir * 10, 0, 100)
+		7:
 			GameSettings.mirror_lower = clampi(GameSettings.mirror_lower + dir * 10, 0, 100)
 	_save_settings()
 	_refresh_settings()
 
 func _settings_activate() -> void:
 	match settings_idx:
-		7:
-			get_tree().change_scene_to_file("res://latency_calib.tscn")
 		8:
-			settings_body.text = "单人/P1：W跳 S蹲 Q左手 E右手\nF出拳 R单脚 T高抬腿 空格道具\n双人P2：↑跳 ↓蹲 1左手 2右手\n3出拳 4单脚 5高抬腿 回车道具\nEsc暂停 · F9半速 · F10画质\n摄像头版：做对应动作即可\n\n按任意方向键返回设置"
-			settings_idx = 8
+			get_tree().change_scene_to_file("res://latency_calib.tscn")
 		9:
+			settings_body.text = "单人/P1：W跳 S蹲 Q左手 E右手\nF出拳 R单脚 T高抬腿 空格道具\n双人P2：↑跳 ↓蹲 1左手 2右手\n3出拳 4单脚 5高抬腿 回车道具\nEsc暂停 · F9半速 · F10画质\n摄像头版：做对应动作即可\n\n按任意方向键返回设置"
+			settings_idx = 9
+		10:
 			_close_settings()
 			if paused_game:
 				_resume_game()
 			if two_p_layer != null:
 				call("_exit_two_player")
 			_enter_state("tutorial")
-		10:
+		11:
 			_close_settings()
 		_:
 			_settings_adjust(1)
@@ -397,9 +404,12 @@ func _tutorial_refresh() -> void:
 		tutorial_idx + 1, TUTORIAL_KINDS.size(), LABELS[kind],
 		TUTORIAL_KEYS[kind], TUTORIAL_TIPS[kind],
 		("\n" + tutorial_msg) if tutorial_msg != "" else "\n摄像头版：直接做这个动作"]
-	# 只展示当前教学障碍，放在人物前方
+	# 只展示当前教学障碍（同种只取第一个），放在人物前方
+	var shown := false
 	for ob in obstacles:
-		ob.visible = ob.get_meta("kind") == kind
+		ob.visible = ob.get_meta("kind") == kind and not shown
+		if ob.visible:
+			shown = true
 		# 教学模式保留徽章+文字标签提示（正式跑酷已去掉，v30）
 		if ob.has_meta("label"):
 			ob.get_meta("label").visible = ob.visible

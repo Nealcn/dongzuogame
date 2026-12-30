@@ -14,6 +14,11 @@ var action_amp := 1.0
 var amp_from_camera := false
 var movers: Array = []
 var rng := RandomNumberGenerator.new()  # 场景随机种子（阶段5）：--seed=N 复现路边景物
+var obstacle_seed := 20261230  # 障碍序列种子（--seed 同步）：同种子同序列保证可过
+var obstacle_seq: Array = []  # ObstacleGenerator 生成 [{kind,gap_m}]
+var obstacle_cycle_m := 0.0  # 序列总长，障碍循环回收距离
+var adaptive := AdaptiveQuality.new()  # 自适应画质监测
+var _adaptive_last_ms := 0
 var _batch_pending: Dictionary = {}  # material -> [{anchor,size,offset}]
 var _batches: Array = []  # [{mm, items}]
 var obstacles: Array = []
@@ -258,7 +263,7 @@ func _apply_quality() -> void:
 	if split_view:
 		return
 	var vp := get_viewport()
-	match quality:
+	match adaptive.effective:
 		2:
 			vp.msaa_3d = Viewport.MSAA_4X
 			vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
@@ -277,7 +282,7 @@ func _apply_shadow_quality() -> void:
 	# 阴影档位：高=4 级联/60m、中=2 级联/45m、低=2 级联/35m
 	if sun == null:
 		return
-	match quality:
+	match adaptive.effective:
 		2:
 			sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 			sun.directional_shadow_max_distance = 60.0
@@ -287,9 +292,9 @@ func _apply_shadow_quality() -> void:
 		0:
 			sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 			sun.directional_shadow_max_distance = 35.0
-	RenderingServer.directional_shadow_atlas_set_size(4096 if quality >= 2 else 2048, false)
+	RenderingServer.directional_shadow_atlas_set_size(4096 if adaptive.effective >= 2 else 2048, false)
 	# 六技柔和阴影：blur 随档位，法线偏移加大防法线贴图地面痤疮
-	sun.shadow_blur = [0.8, 1.3, 1.8][quality]
+	sun.shadow_blur = [0.8, 1.3, 1.8][adaptive.effective]
 	sun.shadow_bias = 0.18
 	sun.shadow_normal_bias = 0.9
 
@@ -533,6 +538,7 @@ func _ready() -> void:
 			theme_choice = arg.trim_prefix("--theme=")
 		elif arg.begins_with("--seed="):
 			rng.seed = int(arg.trim_prefix("--seed="))
+			obstacle_seed = rng.seed
 		elif arg == "--demo2p":
 			demo = true
 			mode_2p = true
@@ -564,6 +570,7 @@ func _ready() -> void:
 		elif arg == "--perf":
 			perf_log = true
 	call("_apply_dev_slow")
+	adaptive.reset(quality)
 	_apply_quality()
 	theme = theme_choice
 	var future := _is_future()
@@ -736,9 +743,15 @@ func _ready() -> void:
 	if not future:
 		_build_hills_clouds()  # v29：三层剪影山 + 扁底云（替圆锥山/球云）
 	_finalize_batches()  # 路面/绿化带/立柱合批（阶段5）
-	# --- 障碍 ---
-	for i in range(8):
-		_spawn_obstacle(KINDS[i % KINDS.size()], -26.0 - i * 19.0)
+	# --- 障碍：种子序列生成（间距按动作切换时间保证可过，循环校验） ---
+	obstacle_seq = ObstacleGenerator.generate(obstacle_seed, 16, SPEED)
+	obstacle_cycle_m = float(ObstacleGenerator.validate(obstacle_seq, SPEED)["total_m"])
+	var ob_z := -26.0
+	for i in range(obstacle_seq.size()):
+		if i > 0:
+			ob_z -= float(obstacle_seq[i]["gap_m"])
+		_spawn_obstacle(obstacle_seq[i]["kind"], ob_z)
+		obstacles[obstacles.size() - 1].set_meta("wrap", obstacle_cycle_m)
 	# --- Avatar 背影 ---
 	avatar = Avatar.new()
 	avatar.position = Vector3(0, 0, 2.4)
@@ -1354,10 +1367,8 @@ func _ui_font() -> Font:
 	return _cached_font
 
 func _load_best() -> void:
-	best = SaveStore.load_data("user://best.json", {"score": 0, "dist": 0})
+	best = ProfileStore.best_runner()  # 当前档案最佳（多档案）
 
 func _save_best() -> void:
-	if score > int(best.get("score", 0)):
-		best = {"score": score, "dist": int(dist)}
-	SaveStore.save_data("user://best.json", best)
+	best = ProfileStore.save_best_runner(score, int(dist))
 

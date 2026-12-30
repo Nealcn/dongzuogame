@@ -22,6 +22,9 @@ var shake_t := 0.0
 var shot_path := ""
 var record_v31 := false
 var demo_profile := false
+var profiles: Array = []
+var profile_idx := 0
+const PROFILE_NAMES := ["家人", "孩子", "爸爸", "妈妈", "爷爷", "奶奶"]
 var rec_t := 0.0
 var rec_stage := 0
 
@@ -39,7 +42,7 @@ const GAMES := [
 	["篮球运球", "左右手运球与变向\n球感和协调训练", Color(0.72, 0.5, 0.38), true, 2, ""],
 	["太极八段锦", "慢动作跟练修身养性\n适合全家一起练", Color(0.52, 0.6, 0.52), true, 3, ""],
 ]
-const ENTRIES := ["成就", "周报", "设置"]
+const ENTRIES := ["档案", "成就", "周报", "设置"]
 const PROFILE_DEFAULT := {"name": "Neal", "level": 1, "history": {}, "unlocked": []}
 
 func _ready() -> void:
@@ -54,6 +57,9 @@ func _ready() -> void:
 			page = a.trim_prefix("--shot-page=")
 		elif a == "--demo-profile":
 			demo_profile = true
+		elif a == "--demo-profiles":
+			demo_profile = true
+			page = "profiles"
 	font = load("res://assets/fonts/NotoSansSC-Bold-subset.ttf")
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	_load_profile()
@@ -68,6 +74,10 @@ func _ready() -> void:
 
 func _load_profile() -> void:
 	profile = ProfileStore.load_profile()
+	profiles = ProfileStore.list_profiles()
+	for i in range(profiles.size()):
+		if profiles[i]["id"] == profile.get("id", ""):
+			profile_idx = i
 	if demo_profile:
 		# 截图演示数据（不写盘）：本周五天有记录
 		var hist := {}
@@ -78,11 +88,21 @@ func _load_profile() -> void:
 			if mins[i] > 0:
 				hist[ProfileStore.date_key(monday + i)] = {"seconds": mins[i] * 60.0,
 					"kcal": mins[i] * 7.0, "sessions": 2, "runner": 1, "rhythm": 1}
-		profile = {"name": "Neal", "level": 3, "history": hist, "unlocked": []}
+		profile = {"id": "p1", "name": "Neal", "level": 3, "history": hist,
+			"unlocked": [], "best_runner": {"score": 2548, "dist": 320},
+			"best_rhythm": {"neon": {"normal": {"score": 2714, "stars": 3}}}}
+		profiles = [profile,
+			{"id": "p2", "name": "孩子", "level": 2, "history": {},
+				"unlocked": ["first"], "best_runner": {"score": 860, "dist": 140},
+				"best_rhythm": {}},
+			{"id": "p3", "name": "妈妈", "level": 1, "history": {},
+				"unlocked": [], "best_runner": {"score": 0, "dist": 0},
+				"best_rhythm": {}}]
+		profile_idx = 0
 
 func _load_bests() -> void:
-	best_runner = int(SaveStore.load_data("user://best.json", {}).get("score", 0))
-	var d := SaveStore.load_data("user://rhythm_best.json", {})
+	best_runner = int(profile.get("best_runner", {}).get("score", 0))
+	var d: Dictionary = profile.get("best_rhythm", {})
 	if d.has("score"):
 		best_rhythm = int(d.get("score", 0))
 	else:
@@ -139,20 +159,34 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_ESCAPE:
 				page = ""
 			KEY_UP, KEY_W:
-				settings_idx = (settings_idx + 8) % 9
+				settings_idx = (settings_idx + 9) % 10
 			KEY_DOWN, KEY_S:
-				settings_idx = (settings_idx + 1) % 9
+				settings_idx = (settings_idx + 1) % 10
 			KEY_LEFT, KEY_A:
 				_settings_adjust(-1)
 			KEY_RIGHT, KEY_D:
 				_settings_adjust(1)
 			KEY_ENTER, KEY_KP_ENTER, KEY_SPACE:
-				if settings_idx == 8:
+				if settings_idx == 9:
 					page = ""
-				elif settings_idx == 7:
+				elif settings_idx == 8:
 					get_tree().change_scene_to_file("res://latency_calib.tscn")
 				else:
 					_settings_adjust(1)
+		queue_redraw()
+		return
+	if page == "profiles":
+		match kc:
+			KEY_ESCAPE:
+				page = ""
+			KEY_UP, KEY_W:
+				profile_idx = (profile_idx + profiles.size() - 1) % maxi(profiles.size(), 1)
+			KEY_DOWN, KEY_S:
+				profile_idx = (profile_idx + 1) % maxi(profiles.size(), 1)
+			KEY_N:
+				_create_profile()
+			KEY_ENTER, KEY_KP_ENTER, KEY_SPACE:
+				_switch_profile()
 		queue_redraw()
 		return
 	if page != "":
@@ -162,14 +196,14 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	match kc:
 		KEY_LEFT, KEY_A:
-			var n := 4 if row == 0 else 3
+			var n := 4
 			focus = (focus + n - 1) % n
 		KEY_RIGHT, KEY_D:
-			var n := 4 if row == 0 else 3
+			var n := 4
 			focus = (focus + 1) % n
 		KEY_UP, KEY_W, KEY_DOWN, KEY_S:
 			row = 1 - row
-			focus = mini(focus, 2) if row == 1 else focus
+			focus = mini(focus, 3) if row == 1 else focus
 		KEY_ENTER, KEY_KP_ENTER, KEY_SPACE:
 			_activate()
 	queue_redraw()
@@ -185,10 +219,45 @@ func _activate() -> void:
 			get_tree().change_scene_to_file(g[5])
 	else:
 		match focus:
-			0: page = "achieve"
-			1: page = "report"
-			2: page = "settings"; settings_idx = 0
+			0: page = "profiles"
+			1: page = "achieve"
+			2: page = "report"
+			3: page = "settings"; settings_idx = 0
 	queue_redraw()
+
+func _switch_profile() -> void:
+	if profiles.is_empty() or demo_profile:
+		page = ""
+		return
+	var target: Dictionary = profiles[profile_idx]
+	if ProfileStore.switch_profile(str(target["id"])):
+		_load_profile()
+		_load_bests()
+		toast = "已切换到 %s" % str(profile.get("name", ""))
+		toast_t = 1.6
+	page = ""
+
+func _create_profile() -> void:
+	if demo_profile:
+		return
+	if profiles.size() >= ProfileStore.MAX_PROFILES:
+		toast = "档案已满"
+		toast_t = 1.6
+		return
+	var used := {}
+	for pr in profiles:
+		used[str(pr["name"])] = true
+	var name := "家人"
+	for cand in PROFILE_NAMES:
+		if not used.has(cand):
+			name = cand
+			break
+	var created := ProfileStore.create_profile(name)
+	if not created.is_empty():
+		_load_profile()
+		_load_bests()
+		toast = "已新建并切换到 %s" % str(profile.get("name", ""))
+		toast_t = 1.6
 
 func _settings_adjust(dir: int) -> void:
 	match settings_idx:
@@ -199,12 +268,14 @@ func _settings_adjust(dir: int) -> void:
 		2:
 			GameSettings.quality = clampi(GameSettings.quality + dir, 0, 2)
 		3:
-			GameSettings.theme_choice = "pastoral" if GameSettings.theme_choice == "future" else "future"
+			GameSettings.auto_quality = not GameSettings.auto_quality
 		4:
-			GameSettings.dev_slow = not GameSettings.dev_slow
+			GameSettings.theme_choice = "pastoral" if GameSettings.theme_choice == "future" else "future"
 		5:
-			GameSettings.mirror_upper = clampi(GameSettings.mirror_upper + dir * 10, 0, 100)
+			GameSettings.dev_slow = not GameSettings.dev_slow
 		6:
+			GameSettings.mirror_upper = clampi(GameSettings.mirror_upper + dir * 10, 0, 100)
+		7:
 			GameSettings.mirror_lower = clampi(GameSettings.mirror_lower + dir * 10, 0, 100)
 	_save_settings()
 
@@ -316,13 +387,13 @@ func _draw() -> void:
 	for i in 4:
 		_game_card(Rect2(40 + i * (cw + 16), 206, cw, 352), i)
 	# 底部入口
-	for i in 3:
-		var r := Rect2(40 + i * 216, 584, 200, 72)
+	for i in 4:
+		var r := Rect2(40 + i * 190, 584, 176, 72)
 		var focused := row == 1 and focus == i
 		_rect(r, CARD, 16, ACCENT if focused else LINE, 4 if focused else 1)
 		_txt_c(ENTRIES[i], r.get_center().x, r.get_center().y + 9, 24,
 			ACCENT if focused else INK)
-	_txt("方向键选择 · 回车进入", Vector2(980, 632), 18, MUTED)
+	_txt("方向键选择 · 回车进入", Vector2(1000, 632), 18, MUTED)
 	if toast_t > 0.0:
 		var tw := font.get_string_size(toast, HORIZONTAL_ALIGNMENT_LEFT, -1, 24).x + 56.0
 		var tr := Rect2((size.x - tw) / 2.0, 500, tw, 56)
@@ -335,12 +406,15 @@ func _draw_page() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color(0.05, 0.07, 0.1, 0.45))
 	var panel := Rect2(290, 110, 700, 500)
 	_rect(panel, CARD, 24, LINE, 1)
-	if page == "settings":
+	if page == "profiles":
+		_draw_profiles(panel)
+	elif page == "settings":
 		_txt_c("设置", 640, 190, 40)
 		var rows := [
 			"音乐音量　◀ %d ▶" % GameSettings.music_volume,
 			"音效音量　◀ %d ▶" % GameSettings.sfx_volume,
 			"画质档位　◀ %s ▶" % ["低", "中", "高"][GameSettings.quality],
+			"自适应画质　◀ %s ▶" % ("开" if GameSettings.auto_quality else "关"),
 			"关卡主题　◀ %s ▶" % ("未来赛道" if GameSettings.theme_choice == "future" else "田园"),
 			"开发半速　◀ %s ▶" % ("开" if GameSettings.dev_slow else "关"),
 			"镜像上身　◀ %d%% ▶" % GameSettings.mirror_upper,
@@ -349,7 +423,7 @@ func _draw_page() -> void:
 			"关闭",
 		]
 		for i in rows.size():
-			var y := 240.0 + i * 40.0
+			var y := 232.0 + i * 37.0
 			if i == settings_idx:
 				_rect(Rect2(370, y - 36, 540, 48), Color(0.92, 0.94, 0.96), 12)
 			_txt_c(rows[i], 640, y, 28, ACCENT if i == settings_idx else INK)
@@ -358,6 +432,27 @@ func _draw_page() -> void:
 		_draw_achieve(panel)
 	else:
 		_draw_report(panel)
+
+func _draw_profiles(panel: Rect2) -> void:
+	_txt_c("选择档案", 640, panel.position.y + 64, 40)
+	for i in range(profiles.size()):
+		var pr: Dictionary = profiles[i]
+		var r := Rect2(panel.position.x + 70, panel.position.y + 92 + i * 62, 560, 52)
+		var is_active: bool = pr.get("id", "") == profile.get("id", "")
+		_rect(r, Color(0.92, 0.95, 0.97) if i == profile_idx else Color(0.97, 0.97, 0.98),
+			14, ACCENT if i == profile_idx else LINE, 3 if i == profile_idx else 1)
+		var saved := profile
+		profile = pr
+		_avatar(r.position + Vector2(34, 26), 19)
+		profile = saved
+		_txt(str(pr.get("name", "")), r.position + Vector2(66, 35), 24, INK)
+		_txt("等级 Lv.%d" % int(pr.get("level", 1)), r.position + Vector2(210, 35), 18, MUTED)
+		var br := int(pr.get("best_runner", {}).get("score", 0))
+		_txt("跑酷最佳 %d" % br if br > 0 else "尚未游玩",
+			r.position + Vector2(330, 35), 18, MUTED)
+		if is_active:
+			_txt("当前", r.position + Vector2(492, 35), 20, ACCENT)
+	_txt_c("↑↓选择 · 回车切换 · N 新建档案 · Esc 返回", 640, panel.end.y - 24, 18, MUTED)
 
 func _draw_achieve(panel: Rect2) -> void:
 	_txt_c("成就", 640, panel.position.y + 64, 40)

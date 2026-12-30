@@ -84,7 +84,8 @@ func _on_item_used(used: String) -> void:
 			play_sfx("combo", 1.15, -6.0)
 
 func _on_milestone_reached(meters: int) -> void:
-	play_sfx("milestone", 1.0, -8.0)
+	play_sfx_layered([["milestone", 1.0, -8.0], ["combo", 1.25, -12.0],
+		["star", 1.5, -14.0]])
 	_fx_milestone()
 	_show_popup("%d 米！" % meters)
 
@@ -109,8 +110,9 @@ func _on_obstacle_resolved(result: Dictionary) -> void:
 	if amp_from_camera:
 		_show_popup(quality_text(action_amp))
 	_pop(hud_panel, 1.1)
-	play_sfx("success", 1.0 + combo * 0.04, -8.0)
-	play_sfx("coin", 1.0 + combo * 0.03, -12.0)
+	play_sfx_layered([["success", 1.0 + combo * 0.04, -8.0],
+		["coin", 1.0 + combo * 0.03, -12.0],
+		["star", 2.0 + combo * 0.04, -18.0]])  # 主音+金币+高八度闪光三层
 	if result["combo_milestone"]:
 		play_sfx("combo", 1.0, -6.0)
 		_fx_combo5()
@@ -140,6 +142,7 @@ func _item_hud_text() -> String:
 	return txt
 
 func _process(delta: float) -> void:
+	_adaptive_tick()
 	# 镜像只在单人游玩/教学/倒计时覆盖程序姿态；大厅选人保持待机展示，
 	# 双人主实例 Avatar 非 P1 本体，暂不镜像（双人骨骼分离待联调）
 	if perception != null:
@@ -401,6 +404,25 @@ func _process(delta: float) -> void:
 		_enter_state("result")
 	elif record and not split_view and t > 10.0:
 		get_tree().quit()
+
+func _adaptive_tick() -> void:
+	# 自适应画质：真实帧率监测（半速 time_scale 不影响 Engine FPS 读数），
+	# 演示/录制/分屏不参与（软件渲染帧率无参考价值）
+	if split_view or demo or record or freeze_pose != "":
+		return
+	var now := Time.get_ticks_msec()
+	if _adaptive_last_ms == 0:
+		_adaptive_last_ms = now
+		return
+	var real_delta := float(now - _adaptive_last_ms) / 1000.0
+	_adaptive_last_ms = now
+	if real_delta <= 0.0 or real_delta > 0.5:
+		return
+	if adaptive.sample(float(Engine.get_frames_per_second()), real_delta,
+			quality, GameSettings.auto_quality):
+		_apply_quality()
+		print("adaptive quality -> ", QUALITY_NAMES[adaptive.effective],
+			" (ceiling ", QUALITY_NAMES[quality], ")")
 
 func _action_envelope(u: float) -> float:
 	# 平滑包络：进出都用 smoothstep，无导数突变（旧 sin 包络起止有顿挫跳变）
@@ -708,9 +730,12 @@ func _reset_run() -> void:
 	action_name = ""; item_use_t = -1.0
 	if glide_board != null:
 		glide_board.visible = false
+	var ob_z := -18.0 if demo else -26.0
 	for i in range(obstacles.size()):
 		var ob: Node3D = obstacles[i]
-		ob.position.z = (-18.0 - i * 13.0) if demo else (-26.0 - i * 19.0)
+		if i > 0 and i < obstacle_seq.size():
+			ob_z -= float(obstacle_seq[i]["gap_m"]) * (0.68 if demo else 1.0)
+		ob.position.z = ob_z
 		ob.set_meta("done", false)
 		ob.set_meta("triggered", false)
 		ob.set_meta("cleared", false)
@@ -778,10 +803,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_ESCAPE:
 				_close_settings()
 			KEY_UP, KEY_W:
-				settings_idx = (settings_idx + 10) % 11
+				settings_idx = (settings_idx + 11) % 12
 				_refresh_settings()
 			KEY_DOWN, KEY_S:
-				settings_idx = (settings_idx + 1) % 11
+				settings_idx = (settings_idx + 1) % 12
 				_refresh_settings()
 			KEY_LEFT, KEY_A:
 				_settings_adjust(-1)
@@ -810,6 +835,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if kc == KEY_F10:
 		quality = (quality + 1) % 3
+		adaptive.reset(quality)
 		_apply_quality()
 		_save_settings()
 		if state == "lobby":

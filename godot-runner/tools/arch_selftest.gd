@@ -40,7 +40,7 @@ func _init() -> void:
 		and RunnerData.MODEL_PATHS.size() == 9 and RunnerData.MODEL_ANIMS.size() == 9)
 	_check("data obstacles 7 kinds", RunnerData.LABELS.size() == 7
 		and RunnerData.KIND_COLORS.size() == 7 and RunnerData.KINDS.size() == 8)
-	_check("data songs/difficulties", RhythmData.SONGS.size() == 2
+	_check("data songs/difficulties", RhythmData.SONGS.size() == 3
 		and RhythmData.DIFFICULTIES.size() == 3 and RhythmData.ACTIONS.size() == 8)
 	# 输入路由 player_id
 	_check("input p1/p2 split", InputRouter.key_action(0, KEY_W, true) == "mudpit"
@@ -66,6 +66,52 @@ func _init() -> void:
 	_check("quality text tiers", RunnerView.quality_text(0.9) == "完美动作！"
 		and RunnerView.quality_text(0.6) == "不错，继续！"
 		and RunnerView.quality_text(0.3) == "再深一点！")
+	# 多档案：新建切换各自成绩/累计隔离
+	var mp := "user://profiles_selftest.json"
+	DirAccess.remove_absolute(mp)
+	ProfileStore.record_session("runner", 300.0, 40.0, mp)
+	ProfileStore.save_best_runner(1000, 200, mp)
+	var created := ProfileStore.create_profile("孩子", mp)
+	_check("multi create+switch", not created.is_empty()
+		and ProfileStore.load_profile(mp)["name"] == "孩子"
+		and int(ProfileStore.best_runner(mp)["score"]) == 0
+		and ProfileStore.today(ProfileStore.load_profile(mp))["sessions"] == 0)
+	ProfileStore.record_session("rhythm", 120.0, 15.0, mp)
+	_check("multi switch back isolation",
+		ProfileStore.switch_profile("p1", mp)
+		and int(ProfileStore.best_runner(mp)["score"]) == 1000
+		and ProfileStore.today(ProfileStore.load_profile(mp))["sessions"] == 1
+		and ProfileStore.list_profiles(mp).size() == 2)
+	DirAccess.remove_absolute(mp)
+	# 自适应画质：低帧降档/高帧升档不超上限/关闭回上限
+	var aq := AdaptiveQuality.new()
+	aq.reset(2)
+	for i in range(30):
+		aq.sample(30.0, 0.1, 2, true)
+	_check("adaptive downgrade", aq.effective == 1)
+	for i in range(200):
+		aq.sample(60.0, 0.1, 2, true)
+	_check("adaptive upgrade to ceiling", aq.effective == 2)
+	for i in range(30):
+		aq.sample(30.0, 0.1, 2, true)
+	aq.sample(30.0, 0.1, 2, false)
+	_check("adaptive disabled restores ceiling", aq.effective == 2)
+	# 障碍种子：确定性 + 约束校验 + 多种子全过
+	var seq1 := ObstacleGenerator.generate(20261230, 16, 8.5)
+	var seq2 := ObstacleGenerator.generate(20261230, 16, 8.5)
+	var same_seq: bool = seq1.size() == seq2.size()
+	for i in range(seq1.size()):
+		if seq1[i]["kind"] != seq2[i]["kind"] \
+				or absf(float(seq1[i]["gap_m"]) - float(seq2[i]["gap_m"])) > 0.0001:
+			same_seq = false
+	_check("obstacle seed deterministic", same_seq)
+	var all_valid := true
+	for seed_v in [1, 42, 20261230, 777, 99999]:
+		var v := ObstacleGenerator.validate(
+			ObstacleGenerator.generate(seed_v, 16, 8.5), 8.5)
+		if not v["violations"].is_empty():
+			all_valid = false
+	_check("obstacle constraints all seeds", all_valid)
 	print("ARCH SELFTEST %d checks, %s" % [_count,
 		"ALL PASS" if _fails == 0 else "%d FAIL" % _fails])
 	quit(1 if _fails > 0 else 0)

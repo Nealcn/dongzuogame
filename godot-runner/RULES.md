@@ -253,3 +253,19 @@
 - 摄像头状态：`core/camera_status.gd` 共享 HUD + 跑酷小窗，状态 disconnected/no_frame/no_person/calibrating（进度%）/waiting/swapped/tracking。
 - PAUSE 检测器：双腕胸前交叉（越中线、髋~肩高）保持 0.5s 触发，解开复位；跑酷/律动已接暂停。
 - 待实机：Tasks 双人帧率/身份稳定性、PAUSE 阈值、镜像比例手感、校准偏差真实值、UDP Windows。
+
+## §27 打磨五项（2026-12-30，不做速度递增）
+- 音效 BGM 升级：跑酷 BGM 改 16 小节 120BPM 分段编曲（前奏/主歌/副歌/收尾，
+  tools/make_runner_bgm.py 生成 bgm_loop.ogg 无缝循环，替 16s wav）；
+  音效分层 play_sfx_layered（成功=主音+金币+高八度闪光，撞击=撞击+失败+低频垫，
+  里程碑三层）。
+- 性能自适应画质：core/adaptive_quality.gd 纯逻辑，帧率 <45 持续 2s 降一档、
+  >57 持续 8s 升一档（不超用户设定画质上限），调整后 3s 冷却防抖；
+  设置「自适应画质」可关（关=固定设定档）。跑酷/律动共用，演示录制不参与。
+- 障碍种子生成保证可过：logic/obstacle_generator.gd 同种子同序列（--seed 同步），
+  16 个障碍循环，间距按动作恢复+准备时间（>=1.75s，难切换更长）保证可过，
+  7 种动作全覆盖、不三连同，validate() 循环校验（含末尾->首个间距）。
+- 律动新歌：《晨光跃动》第三首，三难度谱面约束校验通过（见 RULES-rhythm §11）。
+- 多档案切换：user://profiles.json 多档案（最多 6 个），首页「档案」入口
+  ↑↓选择/回车切换/N 新建（预设家人名），各档案独立历史/成就/跑酷与律动最佳；
+  旧 profile.json+best.json+rhythm_best.json 首次自动迁移为第一个档案。

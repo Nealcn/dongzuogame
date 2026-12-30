@@ -119,6 +119,8 @@ var leader_note_idx := -1
 var bgm_player: AudioStreamPlayer
 var sfx_pool: Array = []
 var sfx_idx := 0
+var adaptive := AdaptiveQuality.new()
+var _adaptive_last_ms := 0
 var music_volume := 80
 var sfx_volume := 90
 
@@ -241,6 +243,9 @@ func _ready() -> void:
 		RenderingServer.viewport_set_scaling_3d_scale(
 			get_viewport().get_viewport_rid(), 0.8)
 	_load_settings_volumes()
+	adaptive.reset(GameSettings.quality)
+	if not demo:
+		_apply_adaptive_quality()
 	_load_best()
 	_build_scene()
 	_build_leader()
@@ -266,12 +271,40 @@ func _load_settings_volumes() -> void:
 	music_volume = GameSettings.music_volume
 	sfx_volume = GameSettings.sfx_volume
 
+func _apply_adaptive_quality() -> void:
+	var vp := get_viewport()
+	match adaptive.effective:
+		2:
+			vp.msaa_3d = Viewport.MSAA_4X
+			vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
+			vp.scaling_3d_scale = 1.25
+		1:
+			vp.msaa_3d = Viewport.MSAA_2X
+			vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
+			vp.scaling_3d_scale = 1.0
+		0:
+			vp.msaa_3d = Viewport.MSAA_DISABLED
+			vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+			vp.scaling_3d_scale = 0.85
+
+func _adaptive_tick() -> void:
+	if demo:
+		return
+	var now := Time.get_ticks_msec()
+	if _adaptive_last_ms == 0:
+		_adaptive_last_ms = now
+		return
+	var real_delta := float(now - _adaptive_last_ms) / 1000.0
+	_adaptive_last_ms = now
+	if real_delta <= 0.0 or real_delta > 0.5:
+		return
+	if adaptive.sample(float(Engine.get_frames_per_second()), real_delta,
+			GameSettings.quality, GameSettings.auto_quality):
+		_apply_adaptive_quality()
+		print("rhythm adaptive quality -> ", adaptive.effective)
+
 func _load_best() -> void:
-	var d := SaveStore.load_data("user://rhythm_best.json", {})
-	if d.has("score"):  # 旧版扁平格式迁移为霓虹热身/普通
-		best_all = {"neon": {"normal": d}}
-	elif not d.is_empty():
-		best_all = d
+	best_all = ProfileStore.best_rhythm()  # 当前档案最佳（多档案）
 
 func _best_for(si: int, di: int) -> Dictionary:
 	var by_diff: Dictionary = best_all.get(SONGS[si]["id"], {})
@@ -284,7 +317,7 @@ func _save_best(stars: int) -> void:
 		if not best_all.has(sid):
 			best_all[sid] = {}
 		best_all[sid][did] = {"score": score, "stars": stars}
-	SaveStore.save_data("user://rhythm_best.json", best_all)
+	ProfileStore.save_best_rhythm(best_all)
 
 func _build_scene() -> void:
 	leader_root = Node3D.new()
@@ -1069,6 +1102,10 @@ func _init_audio() -> void:
 func _vol_db(pct: int) -> float:
 	return -40.0 if pct <= 0 else lerpf(-24.0, 0.0, float(pct) / 100.0)
 
+func play_sfx_layered(layers: Array) -> void:
+	for layer in layers:
+		play_sfx(layer[0], float(layer[1]), float(layer[2]))
+
 func play_sfx(name: String, pitch := 1.0, vol_db := -6.0) -> void:
 	var pl: AudioStreamPlayer = sfx_pool[sfx_idx % sfx_pool.size()]
 	sfx_idx += 1
@@ -1239,7 +1276,8 @@ func _on_note_hit(result: Dictionary) -> void:
 	var action: String = result["action"]
 	if result["perfect"]:
 		_show_popup("Perfect 太棒了！", Color(1.0, 0.78, 0.20))
-		play_sfx("coin", 1.0 + combo * 0.02, -10.0)
+		play_sfx_layered([["coin", 1.0 + combo * 0.02, -10.0],
+			["star", 2.0 + combo * 0.02, -18.0]])  # Perfect 金币+高八度闪光
 	else:
 		_show_popup("Good 很好！", Color(0.45, 0.90, 0.55))
 		play_sfx("success", 1.0, -10.0)
@@ -1248,7 +1286,7 @@ func _on_note_hit(result: Dictionary) -> void:
 	elif PAD_X.has(action):
 		play_sfx("punch", 0.9, -14.0)
 	if result["combo_milestone"]:
-		play_sfx("combo", 1.0, -8.0)
+		play_sfx_layered([["combo", 1.0, -8.0], ["milestone", 1.25, -14.0]])
 		_show_popup("连击 x%d！" % combo, Color(1.0, 0.55, 0.80))
 	burst.color = _fp_color(action) if view_mode == "fp" else ACTIONS[action]["color"]
 	if view_mode == "fp":
@@ -1357,6 +1395,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				_do_action(action)
 
 func _process(delta: float) -> void:
+	_adaptive_tick()
 	if perception != null:
 		perception.mirror_active = view_mode == "fp"
 	t += delta
