@@ -63,6 +63,14 @@ leftLowerLeg, rightLowerLeg, leftFoot, rightFoot`
 `BALANCE` 单脚平衡 · `HIGH_KNEE` 高抬腿 · `TWIST` 扭腰 ·
 `DODGE_LEFT` / `DODGE_RIGHT` 左右躲 · `DRIBBLE` 拍球（data 带 hand/height，M2 扩展）
 
+律动八动作（2026-12-30 感知端补齐，阈值待真人验证）：
+`STEP_1` 踏左外 · `STEP_2` 踏左内 · `STEP_3` 踏右内 · `STEP_4` 踏右外
+（抬脚-落脚判定，落点横向分区触发，左脚只出 1/2、右脚只出 3/4）·
+`HAND_LEFT_UP` 左上 · `HAND_LEFT_DOWN` 左下 · `HAND_RIGHT_UP` 右上 ·
+`HAND_RIGHT_DOWN` 右下（手腕相对肩/髋中线的象限判定，须离中线足够远）。
+上举只发一个事件：斜上伸手进上方位象限发 `HAND_*_UP`（取代 `RAISE_*`，
+防律动里两者映射同一动作时双触发）；贴近中线直举仍发 `RAISE_*`。
+
 ## 实现
 
 - 发送端参考：`perception/simulator.py`（模拟器）；真实感知端替换骨骼来源即可

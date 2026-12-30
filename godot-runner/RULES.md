@@ -30,8 +30,8 @@
 |---|---|---|---|---|---|---|
 | mudpit | 污泥坑（宽深棕泥+气泡） | 跳 | JUMP | W / ↑ | 棕+蓝水光（未来=品红能量坑） | 跳过泥坑！ |
 | bar | 红白横杆 | 蹲 | SQUAT | S / ↓ | 红 | 下蹲！ |
-| star_left | 左上方金星 | 举左手 | RAISE_LEFT | Q | 金 | 左手摘星！ |
-| star_right | 右上方金星 | 举右手 | RAISE_RIGHT | E | 金 | 右手摘星！ |
+| star_left | 左上方金星 | 举左手 | RAISE_LEFT / HAND_LEFT_UP（别名） | Q | 金 | 左手摘星！ |
+| star_right | 右上方金星 | 举右手 | RAISE_RIGHT / HAND_RIGHT_UP（别名） | E | 金 | 右手摘星！ |
 | brick | 砖墙（带靶心） | 出拳 | PUNCH | F | 橙 | 出拳！ |
 | beam | 独木桥 | 单脚平衡 | BALANCE | R | 青 | 单脚平衡！ |
 | puddle | 浅水洼（小蓝水面） | 高抬腿 | HIGH_KNEE | T | 蓝 | 高抬腿过水洼！ |

@@ -77,27 +77,53 @@ def landmarks_to_pose(world, flip_x=False):
         "right_thigh_raise": bones["rightUpperLeg"][0],
         "left_ankle_y": m[L_ANK][1], "right_ankle_y": m[R_ANK][1],
         "left_wrist": m[L_WR], "right_wrist": m[R_WR],
+        # STEP/HAND 象限判定用（模型空间；--flip-x 时 x 符号整体翻转，
+        # 检测器以校准基线推导左右符号，不假设左=+X）
+        "left_ankle": m[L_ANK], "right_ankle": m[R_ANK],
+        "hip_center": hips_c, "shoulder_center": sh_c,
     }
     return {"hips_y": 0.0, "bones": bones, "dirs": dirs}, feat
 
 
 class ActionDetector:
-    """阈值+迟滞+冷却的动作判定。校准: 前 2 秒站立采集基线。"""
+    """阈值+迟滞+冷却的动作判定。校准: 前 2 秒站立采集基线。
+
+    律动八动作（STEP_1..4 / HAND_*_UP/DOWN）阈值均为保守可调常量，
+    针对 1.5m 小房间原地动作；真人验证后按实测幅度回写。单位米，
+    多数按躯干长缩放（scale=torso/0.55，钳 0.8~1.2，兼容儿童体型）。
+    """
+    # STEP: 抬脚-落脚判定，落点横向位置分区（左外/左内/右内/右外）
+    STEP_LIFT_ON = 0.045    # 踝离地超过此值视为抬脚 episode 开始
+    STEP_LIFT_PEAK = 0.07   # episode 峰值离地须达到此值才算踏步（防小挪步）
+    STEP_LAND = 0.02        # 踝离地回落到此值以下视为落脚，此时触发
+    STEP_OUT_MIN = 0.19     # 外侧方块边界下限（距髋中线，scale 缩放）
+    STEP_OUT_EXTRA = 0.08   # 边界 = 校准站姿半宽 + 此值（与下限取大、上限取小）
+    STEP_OUT_MAX = 0.26     # 外侧边界上限（小房间横移有限，防够不着）
+    STEP_CROSS_MAX = 0.06   # 脚落到对侧超过此值不触发（防左右串扰/交叉步误判）
+    STEP_MAX_AIR = 1.2      # 抬脚超过此秒数视为平衡/停留，落脚不触发 STEP
+    # HAND: 手腕象限判定（横向须离中线足够远，防垂手/中线附近误触）
+    HAND_UP_ABOVE = 0.10    # 上方位: 腕高过肩此值
+    HAND_UP_LAT = 0.20      # 上方位: 腕离肩中线横向此值（垂手约 0.26 但高度不满足）
+    HAND_DOWN_LAT = 0.36    # 下方位: 腕离中线横向此值（垂手约 0.26，不触发）
+    HAND_DOWN_MAX_ABOVE_HIP = 0.12  # 下方位: 腕不高于髋中线以上此值
+    HAND_DOWN_LAT_OFF = 0.28     # 下方位复位迟滞
+    RHYTHM_COOLDOWN = 0.30  # STEP/HAND 冷却（120BPM 半拍 0.25s，0.5 太长）
 
     def __init__(self, calib_seconds=2.0):
         self.calib_seconds = calib_seconds
         self.t0 = None
         self.samples = []
-        self.baseline = None  # {hip_y, ankle_y, torso}
+        self.baseline = None  # {hip_y, ankle_y, torso, hip_cx, ankle_x/y 分脚, left_sign}
         self.state = {}       # action -> bool 在动作中
         self.cooldown_until = {}
         self.prev_wrist = {}
         self.prev_t = None
+        self.step_ep = {}     # side -> {t0, peak, jump_like} 抬脚 episode
 
-    def _fire(self, events, action, amp, t):
+    def _fire(self, events, action, amp, t, cooldown=0.5):
         if t >= self.cooldown_until.get(action, 0.0):
             events.append({"action": action, "amplitude": round(max(0.0, min(1.0, amp)), 2)})
-            self.cooldown_until[action] = t + 0.5
+            self.cooldown_until[action] = t + cooldown
 
     def update(self, feat, t):
         """返回 (events, hips_y_m)。校准期返回 ([], 0)。"""
@@ -107,10 +133,23 @@ class ActionDetector:
             self.samples.append(feat)
             if t - self.t0 >= self.calib_seconds and self.samples:
                 n = len(self.samples)
+                def avg(key, idx=None):
+                    vals = [(s[key][idx] if idx is not None else s[key])
+                            for s in self.samples if key in s]
+                    return sum(vals) / len(vals) if vals else 0.0
+                hip_cx = avg("hip_center", 0)
+                l_ank_x, r_ank_x = avg("left_ankle", 0), avg("right_ankle", 0)
                 self.baseline = {
                     "hip_y": sum(s["hip_center_model_y"] for s in self.samples) / n,
                     "ankle_y": sum(min(s["left_ankle_y"], s["right_ankle_y"]) for s in self.samples) / n,
                     "torso": sum(s["torso_len"] for s in self.samples) / n,
+                    "hip_cx": hip_cx,
+                    "left_ankle_x": l_ank_x, "right_ankle_x": r_ank_x,
+                    "left_ankle_y": avg("left_ankle_y"), "right_ankle_y": avg("right_ankle_y"),
+                    # 左侧在模型空间的符号（正常 +1，--flip-x 时 -1）：
+                    # STEP/HAND 的「向外」一律乘此符号，左右映射与 flip 一致
+                    "left_sign": 1.0 if l_ank_x >= hip_cx else -1.0,
+                    "stance_half": (abs(l_ank_x - hip_cx) + abs(r_ank_x - hip_cx)) / 2,
                 }
                 print("calibrated:", self.baseline, flush=True)
             return [], 0.0
@@ -120,10 +159,10 @@ class ActionDetector:
         events = []
         st = self.state
 
-        def edge(name, on, off, amp):
+        def edge(name, on, off, amp, cooldown=0.5):
             if not st.get(name) and on:
                 st[name] = True
-                self._fire(events, name, amp, t)
+                self._fire(events, name, amp, t, cooldown)
             elif st.get(name) and off:
                 st[name] = False
 
@@ -132,11 +171,40 @@ class ActionDetector:
              hips_y > -0.06, abs(hips_y) / 0.45)
         # 跳跃: 双脚离地 > 0.06m 且髋上升
         edge("JUMP", ankle_lift > 0.06 and hips_y > 0.04, ankle_lift < 0.02, hips_y / 0.4)
-        # 举手: 手腕高过肩 0.25m
-        edge("RAISE_LEFT", feat["left_wrist_above_shoulder"] > 0.25,
-             feat["left_wrist_above_shoulder"] < 0.05, feat["left_wrist_above_shoulder"] / 0.6)
-        edge("RAISE_RIGHT", feat["right_wrist_above_shoulder"] > 0.25,
-             feat["right_wrist_above_shoulder"] < 0.05, feat["right_wrist_above_shoulder"] / 0.6)
+        # 手部四方位 + 举手（统一 episode，防双触发）:
+        # 律动里 RAISE_LEFT 与 HAND_LEFT_UP 映射同一动作，若同一次上举两个都发，
+        # 第二个会误判下一音符。故每次上举只发一个、先到者胜：斜上伸手先进入
+        # 上方位象限 → HAND_*_UP 取代 RAISE；贴近中线直举不进象限 → 仍发
+        # RAISE（runner 抓星星靠它）。episode 在腕回落到肩下附近时复位。
+        scale = max(0.8, min(1.2, b["torso"] / 0.55)) if b["torso"] else 1.0
+        left_sign = b.get("left_sign", 1.0)
+        sh_cx = feat.get("shoulder_center", (b["hip_cx"], 0, 0))[0]
+        hip_cy = feat.get("hip_center", (0, b["hip_y"], 0))[1]
+        for side, sign in (("left", left_sign), ("right", -left_sign)):
+            wrist = feat[side + "_wrist"]
+            lat = (wrist[0] - sh_cx) * sign  # 向外为正（flip-x 已由 sign 吸收）
+            above = feat[side + "_wrist_above_shoulder"]
+            up_name = "HAND_" + side.upper() + "_UP"
+            raise_name = "RAISE_" + side.upper()
+            in_up_quad = above > self.HAND_UP_ABOVE * scale and lat > self.HAND_UP_LAT * scale
+            if not st.get(up_name) and not st.get(raise_name):
+                if in_up_quad:
+                    st[up_name] = st[raise_name] = True  # RAISE 视为已消费
+                    self._fire(events, up_name,
+                               (above / 0.5 + lat / 0.5) / 2, t, self.RHYTHM_COOLDOWN)
+                elif above > 0.25:
+                    st[up_name] = st[raise_name] = True  # HAND_UP 视为已消费
+                    self._fire(events, raise_name, above / 0.6, t)
+            elif above < 0.03:  # 腕回落肩附近：上举 episode 结束（迟滞）
+                st[up_name] = st[raise_name] = False
+            # 下方位: 向外下方伸手；垂手 lat≈0.26 不够阈值，站立不误触
+            down_name = "HAND_" + side.upper() + "_DOWN"
+            edge(down_name,
+                 lat > self.HAND_DOWN_LAT * scale
+                 and wrist[1] < hip_cy + self.HAND_DOWN_MAX_ABOVE_HIP * scale,
+                 lat < self.HAND_DOWN_LAT_OFF * scale
+                 or wrist[1] > hip_cy + 0.25 * scale,
+                 lat / 0.55, self.RHYTHM_COOLDOWN)
         # 单脚平衡: 一脚离地 > 0.15m、另一脚贴地、髋不升（区别于跳）
         l_up = feat["left_ankle_y"] - b["ankle_y"] > 0.15 and feat["right_ankle_y"] - b["ankle_y"] < 0.05
         r_up = feat["right_ankle_y"] - b["ankle_y"] > 0.15 and feat["left_ankle_y"] - b["ankle_y"] < 0.05
@@ -145,6 +213,38 @@ class ActionDetector:
         edge("HIGH_KNEE", max(feat["left_thigh_raise"], feat["right_thigh_raise"]) > 55,
              max(feat["left_thigh_raise"], feat["right_thigh_raise"]) < 25,
              max(feat["left_thigh_raise"], feat["right_thigh_raise"]) / 90.0)
+        # 踏方块 STEP_1..4: 抬脚-落脚判定，落点分区定方块（左脚只出 1/2、
+        # 右脚只出 3/4，防串扰）。落脚时刻触发与节拍踩点一致；只抬不落、
+        # 小挪步（峰值不够）、久抬（平衡）都不触发。双脚同抬且髋上升是跳跃，
+        # 不出 STEP（防跳跃双踏误判）。
+        out_bound = min(max(self.STEP_OUT_MIN * scale,
+                            b["stance_half"] + self.STEP_OUT_EXTRA * scale),
+                        self.STEP_OUT_MAX * scale)
+        lifts = {side: feat[side + "_ankle_y"] - b[side + "_ankle_y"]
+                 for side in ("left", "right")}
+        for side, sign, inner, outer in (("left", left_sign, "STEP_2", "STEP_1"),
+                                         ("right", -left_sign, "STEP_3", "STEP_4")):
+            lift, other = lifts[side], lifts["right" if side == "left" else "left"]
+            ep = self.step_ep.get(side)
+            if ep is None:
+                if lift > self.STEP_LIFT_ON:
+                    self.step_ep[side] = {"t0": t, "peak": lift,
+                                          "jump_like": other > self.STEP_LIFT_ON and hips_y > 0.04}
+            else:
+                ep["peak"] = max(ep["peak"], lift)
+                ep["jump_like"] = ep["jump_like"] or (other > self.STEP_LIFT_ON and hips_y > 0.04)
+                if lift < self.STEP_LAND:  # 落脚
+                    del self.step_ep[side]
+                    ankle_x = feat.get(side + "_ankle", (b[side + "_ankle_x"], 0, 0))[0]
+                    outward = (ankle_x - b["hip_cx"]) * sign  # 向外为正
+                    if (ep["peak"] >= self.STEP_LIFT_PEAK and not ep["jump_like"]
+                            and t - ep["t0"] <= self.STEP_MAX_AIR
+                            and outward > -self.STEP_CROSS_MAX * scale):
+                        action = outer if outward > out_bound else inner
+                        amp = ep["peak"] / 0.25 * 0.6 + abs(outward) / 0.35 * 0.4
+                        self._fire(events, action, amp, t, self.RHYTHM_COOLDOWN)
+                elif t - ep["t0"] > self.STEP_MAX_AIR:
+                    del self.step_ep[side]  # 久抬取消，之后落脚不再触发
         # 出拳: 手腕朝摄像头速度 > 1.6 m/s（模型 +Z）
         if self.prev_t is not None and t > self.prev_t:
             for side in ("left", "right"):
@@ -299,6 +399,10 @@ def run_camera(args):
                         "hips_y %+.2f  (squat < -0.18)  ankle_lift %+.2f (jump > 0.06)" % (hips_y, ankle_lift),
                         "wrist_above_sh L %+.2f R %+.2f  (raise > 0.25)" % (
                             feat["left_wrist_above_shoulder"], feat["right_wrist_above_shoulder"]),
+                        "ankle_x L %+.2f R %+.2f lift L %+.2f R %+.2f  (step peak > 0.07, out > ~0.19)" % (
+                            feat["left_ankle"][0], feat["right_ankle"][0],
+                            feat["left_ankle_y"] - (det.baseline["left_ankle_y"] if det.baseline else feat["left_ankle_y"]),
+                            feat["right_ankle_y"] - (det.baseline["right_ankle_y"] if det.baseline else feat["right_ankle_y"])),
                         "knee L %5.1f R %5.1f (squat > 45)  thigh L %5.1f R %5.1f (high_knee > 55)" % (
                             feat["left_knee_angle"], feat["right_knee_angle"],
                             feat["left_thigh_raise"], feat["right_thigh_raise"]),
@@ -328,7 +432,8 @@ def run_camera(args):
 
 def selftest():
     """合成骨骼点验证换算方向。world 坐标: x 图像右, y 下, z 小=近摄像头。"""
-    def person(left_arm="down", squat=0.0, jump=0.0):
+    def person(left_arm="down", squat=0.0, jump=0.0, lw=None, rw=None, la=None, ra=None):
+        # lw/rw/la/ra: (x,y) world 坐标覆盖左/右腕、左/右踝（STEP/HAND 用例）
         # 站立: 髋原点, 肩 y=-0.55, 头 y=-0.75, 膝 y=0.45, 踝 y=0.9
         p = [(0.0, 0.0, 0.0)] * 33
         p = list(p)
@@ -339,11 +444,14 @@ def selftest():
         knee_fwd = -0.25 * (squat / 0.4) if squat else 0.0  # 蹲时膝朝摄像头(z-)
         p[L_KNEE], p[R_KNEE] = (0.11, 0.45, knee_fwd), (-0.11, 0.45, knee_fwd)
         p[L_ANK], p[R_ANK] = (0.11, 0.90 - jump, 0.05 * (squat / 0.4)), (-0.11, 0.90 - jump, 0.05 * (squat / 0.4))
-        if left_arm == "up":
-            p[L_EL], p[L_WR] = (0.24, -0.85 + dy, 0.0), (0.26, -1.15 + dy, 0.0)
+        if left_arm == "up":  # 贴近中线直举（不进上方位象限 → RAISE）
+            p[L_EL], p[L_WR] = (0.20, -0.85 + dy, 0.0), (0.16, -1.15 + dy, 0.0)
         else:
             p[L_EL], p[L_WR] = (0.24, -0.28 + dy, 0.0), (0.26, -0.02 + dy, 0.0)
         p[R_EL], p[R_WR] = (-0.24, -0.28 + dy, 0.0), (-0.26, -0.02 + dy, 0.0)
+        for idx, ov in ((L_WR, lw), (R_WR, rw), (L_ANK, la), (R_ANK, ra)):
+            if ov is not None:
+                p[idx] = (ov[0], ov[1], p[idx][2])
         return p
 
     fails = []
@@ -380,6 +488,49 @@ def selftest():
         e, hy = det.update(f, t); ev += e; t += 1 / 30
     check("举左手触发 RAISE_LEFT 不触发 RIGHT",
           any(e["action"] == "RAISE_LEFT" for e in ev) and not any(e["action"] == "RAISE_RIGHT" for e in ev))
+    # --- STEP_1..4 / HAND 四方位（每例新鲜检测器校准后动作） ---
+    def run_case(frames, flip=False):
+        d = ActionDetector(calib_seconds=1.0)
+        tt = 0.0
+        for _ in range(40):
+            _, f = landmarks_to_pose(person(), flip)
+            d.update(f, tt); tt += 1 / 30
+        out = []
+        for kw in frames:
+            _, f = landmarks_to_pose(person(**kw), flip)
+            e, _ = d.update(f, tt); out += [x["action"] for x in e]; tt += 1 / 30
+        return out
+
+    def step_frames(side, x, lift=0.12):
+        key = "la" if side == "left" else "ra"
+        return [{key: (x, 0.90 - lift)}] * 6 + [{key: (x, 0.90)}] * 6
+
+    def hand_frames(key, xy):
+        return [{key: xy}] * 10
+
+    ev = run_case([{}] * 60)
+    check("站立静止不误触 STEP/HAND",
+          not any(a.startswith(("STEP", "HAND")) for a in ev))
+    for name, frames, want, forbid in (
+            ("STEP_1 左脚落左外", step_frames("left", 0.30), "STEP_1", ("STEP_3", "STEP_4")),
+            ("STEP_2 左脚原地踏左内", step_frames("left", 0.11), "STEP_2", ("STEP_1",)),
+            ("STEP_3 右脚原地踏右内", step_frames("right", -0.11), "STEP_3", ("STEP_4",)),
+            ("STEP_4 右脚落右外", step_frames("right", -0.30), "STEP_4", ("STEP_1", "STEP_2")),
+            ("HAND_LEFT_UP 左上伸手", hand_frames("lw", (0.42, -0.85)), "HAND_LEFT_UP", ("RAISE_LEFT",)),
+            ("HAND_LEFT_DOWN 左下伸手", hand_frames("lw", (0.48, 0.15)), "HAND_LEFT_DOWN", ()),
+            ("HAND_RIGHT_UP 右上伸手", hand_frames("rw", (-0.42, -0.85)), "HAND_RIGHT_UP", ("RAISE_RIGHT",)),
+            ("HAND_RIGHT_DOWN 右下伸手", hand_frames("rw", (-0.48, 0.15)), "HAND_RIGHT_DOWN", ())):
+        ev = run_case(frames)
+        check(name + " 触发且不串扰/不双触发",
+              ev.count(want) == 1 and not any(a in ev for a in forbid))
+    ev = run_case(hand_frames("lw", (0.03, -0.85)))  # 中线附近高举
+    check("手在中线附近不触发 HAND_LEFT_UP", "HAND_LEFT_UP" not in ev)
+    ev = run_case(step_frames("left", 0.30, lift=0.03))  # 小挪步
+    check("小挪步(峰值<0.07)不触发 STEP", not any(a.startswith("STEP") for a in ev))
+    ev = run_case(step_frames("left", 0.30), flip=True)
+    check("--flip-x 左脚落左外仍 STEP_1", ev.count("STEP_1") == 1)
+    ev = run_case(hand_frames("lw", (0.42, -0.85)), flip=True)
+    check("--flip-x 左上伸手仍 HAND_LEFT_UP", ev.count("HAND_LEFT_UP") == 1)
     print("SELFTEST", "ALL PASS" if not fails else f"FAILURES {fails}")
     return 1 if fails else 0
 

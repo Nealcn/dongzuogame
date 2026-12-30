@@ -100,6 +100,12 @@ const LABELS := {"mudpit": "跳过泥坑！", "bar": "下蹲！",
 const EVENTS := {"mudpit": "JUMP", "bar": "SQUAT", "star_left": "RAISE_LEFT",
 	"star_right": "RAISE_RIGHT", "brick": "PUNCH", "beam": "BALANCE",
 	"puddle": "HIGH_KNEE"}
+# 感知事件 -> 判定 kind。感知端斜上伸手只发 HAND_LEFT_UP/HAND_RIGHT_UP
+# （不再同时发 RAISE_*，避免律动双触发），跑酷里等同 RAISE_LEFT/RIGHT 抓星。
+const EVENT_TO_KIND := {"JUMP": "mudpit", "SQUAT": "bar",
+	"RAISE_LEFT": "star_left", "HAND_LEFT_UP": "star_left",
+	"RAISE_RIGHT": "star_right", "HAND_RIGHT_UP": "star_right",
+	"PUNCH": "brick", "BALANCE": "beam", "HIGH_KNEE": "puddle"}
 # 障碍颜色编码（标签/HUD 同色）：跳=棕 蹲=红 拳=橙 星=金 单脚=青 高抬腿=蓝
 # 泥坑必须与浅水洼拉开（RULES §3 硬规则）：田园=暖棕，未来=品红能量坑（见 _kind_color）
 const KIND_COLORS := {"mudpit": Color(0.80, 0.48, 0.22), "bar": Color(1.0, 0.42, 0.36),
@@ -1004,6 +1010,12 @@ func _ready() -> void:
 	_load_best()
 	_build_flow_ui()
 	_build_settings_pause_ui()
+	# 感知事件路由：摄像头事件与键盘走同一判定入口；Web 无 UDP 不绑，
+	# 双人 embedded 实例不绑（主实例统一收，路由给 P1，避免多实例抢端口）
+	if not embedded and not OS.has_feature("web"):
+		var pc := PerceptionClient.new()
+		add_child(pc)
+		pc.action_event.connect(_on_perception_event)
 	if embedded:
 		_enter_state("countdown")
 		state_t = 2.65  # 分屏倒计时缩短：约 1 秒
@@ -2675,6 +2687,24 @@ func _do_action(kind: String) -> void:
 				nearest = ob
 	if nearest != null and nearest.get_meta("kind") == kind:
 		nearest.set_meta("cleared", true)
+
+func _on_perception_event(event_name: String, _amplitude: float) -> void:
+	if event_name == "PAUSE":  # 双手胸前打叉暂停/继续
+		if paused_game:
+			_resume_game()
+		elif state == "play" or two_p_layer != null:
+			_pause_game()
+		return
+	if paused_game or settings_open or not EVENT_TO_KIND.has(event_name):
+		return
+	var kind: String = EVENT_TO_KIND[event_name]
+	if two_p_layer != null:  # 双人感知暂只驱动 P1（双人骨骼分离待摄像头联调）
+		if not two_p_done and two_p_players.size() > 0:
+			two_p_players[0]._do_action(kind)
+	elif state == "tutorial":
+		_tutorial_action(kind)
+	elif state == "play":
+		_do_action(kind)
 
 func handle_key(keycode: int) -> void:
 	# 双人键盘映射：P1 WASD+QEFRT+空格道具；P2 方向键+数字键1-5+回车/小键盘0道具
