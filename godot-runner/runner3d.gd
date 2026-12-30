@@ -117,6 +117,10 @@ const KINDS := ["mudpit", "bar", "star_left", "brick", "beam", "puddle", "star_r
 const LABELS := {"mudpit": "跳过泥坑！", "bar": "下蹲！",
 	"star_left": "左手摘星！", "star_right": "右手摘星！",
 	"brick": "出拳！", "beam": "单脚平衡！", "puddle": "高抬腿过水洼！"}
+# 单字徽章（v29 风格统一）：圆形徽章只放一个字，远处靠颜色+形状+徽章识别，
+# 文字标签只留最近一个障碍（见 _process_play 标签逻辑）
+const BADGES := {"mudpit": "跳", "bar": "蹲", "star_left": "左",
+	"star_right": "右", "brick": "拳", "beam": "衡", "puddle": "抬"}
 # 判定事件名（与 perception 协议对齐）
 const EVENTS := {"mudpit": "JUMP", "bar": "SQUAT", "star_left": "RAISE_LEFT",
 	"star_right": "RAISE_RIGHT", "brick": "PUNCH", "beam": "BALANCE",
@@ -221,6 +225,10 @@ var demo_item_queue: Array = []
 var glide_board: MeshInstance3D
 # 人物扎实感（v17）：接触阴影/双脚 AO/触地校正
 var blob_shadow: MeshInstance3D
+var player_ring: MeshInstance3D  # 玩家色脚下光环（v29）
+var cam_panel: PanelContainer  # 右上摄像头状态小窗占位（v29）
+var cam_status: Label
+var cam_dot: PanelContainer
 var foot_blobs: Array = []
 var ground_offset := 0.0
 var ground_clamp := 0.12
@@ -447,7 +455,7 @@ func _build_overlay_panel(title: String, w: float, h: float) -> Array:
 	panel.offset_left = -w * 0.5; panel.offset_right = w * 0.5
 	panel.offset_top = -h * 0.5; panel.offset_bottom = h * 0.5
 	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.99, 0.96, 0.88, 0.98)
+	sb.bg_color = Color(1.0, 1.0, 1.0, 0.98)
 	sb.set_corner_radius_all(28)
 	sb.set_content_margin_all(34)
 	sb.border_width_bottom = 6
@@ -1009,16 +1017,8 @@ func _ready() -> void:
 	# --- 远山与云 / 未来：城市剪影 + 星空 ---
 	if future:
 		_build_city_skyline()
-	for i in range(0 if future else 8):
-		cone(self, randf_range(15, 25), randf_range(11, 19),
-			Vector3(-62 + i * 18, 4.5, -105), Color(0.4, 0.56, 0.66))
-	for i in range(0 if future else 7):
-		var cl := Node3D.new()
-		cl.position = Vector3(randf_range(-45, 45), randf_range(14, 22), randf_range(-90, -55))
-		add_child(cl)
-		ball(cl, 2.6, Vector3.ZERO, Color(0.86, 0.9, 0.94))
-		ball(cl, 1.9, Vector3(2.4, -0.4, 0), Color(0.86, 0.9, 0.94))
-		ball(cl, 1.7, Vector3(-2.3, -0.5, 0), Color(0.82, 0.87, 0.92))
+	if not future:
+		_build_hills_clouds()  # v29：三层剪影山 + 扁底云（替圆锥山/球云）
 	# --- 障碍 ---
 	for i in range(8):
 		_spawn_obstacle(KINDS[i % KINDS.size()], -26.0 - i * 19.0)
@@ -1067,6 +1067,18 @@ func _ready() -> void:
 	blob.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	blob.position = Vector3(0, 0.06, 2.4)
 	add_child(blob)
+	# 玩家色脚下光环（v29）：P1 蓝 / P2 橙，与 HUD 强调色同色
+	player_ring = MeshInstance3D.new()
+	var rtm := TorusMesh.new()
+	rtm.inner_radius = 0.52
+	rtm.outer_radius = 0.64
+	rtm.rings = 36
+	rtm.ring_segments = 8
+	player_ring.mesh = rtm
+	player_ring.material_override = mat(_player_accent(), 0.0, _player_accent() * 0.55)
+	player_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	player_ring.position = Vector3(0, 0.07, 2.4)
+	add_child(player_ring)
 	# 双脚 AO 暗斑：跟随脚掌投影，脚越低越实——扎地感主要来源
 	for fi in range(2):
 		var fb := MeshInstance3D.new()
@@ -1449,6 +1461,53 @@ func _house_detail(parent: Node3D, bname: String, brot: float) -> void:
 		Color(0.45, 0.3, 0.2), 0.008)  # 门
 	ball(d, 0.035, Vector3(0.09, 0.31, 0.56), Color(0.95, 0.78, 0.3))  # 门把手
 
+func _build_hills_clouds() -> void:
+	# 三层剪影山：远浅近深三排扁锥（压扁 z 做剪影感），颜色取色板蓝绿梯度
+	var layers := [
+		{"z": -118.0, "h": 17.0, "r": 30.0, "c": Color(0.55, 0.72, 0.78), "n": 6, "x0": -78.0, "dx": 30.0},
+		{"z": -102.0, "h": 13.0, "r": 24.0, "c": Color(0.38, 0.62, 0.62), "n": 7, "x0": -72.0, "dx": 24.0},
+		{"z": -88.0, "h": 9.0, "r": 18.0, "c": Color(0.28, 0.55, 0.45), "n": 8, "x0": -66.0, "dx": 19.0}]
+	for li in range(layers.size()):
+		var L: Dictionary = layers[li]
+		for i in range(int(L["n"])):
+			var hill := cone(self, float(L["r"]), float(L["h"]),
+				Vector3(float(L["x0"]) + i * float(L["dx"]) + (li * 7.0),
+					float(L["h"]) * 0.32, float(L["z"])), L["c"])
+			hill.scale.z = 0.35  # 压扁成剪影
+			hill.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# 扁底云：三球压扁 + 平底盒，白色平涂
+	for i in range(7):
+		var cl := Node3D.new()
+		cl.position = Vector3(-42.0 + i * 14.0 + randf_range(-3, 3),
+			randf_range(15, 21), randf_range(-92, -60))
+		add_child(cl)
+		var cw := Color(0.98, 0.99, 1.0)
+		var b1 := ball(cl, 2.6, Vector3.ZERO, cw)
+		b1.scale.y = 0.45
+		var b2 := ball(cl, 1.9, Vector3(2.4, -0.25, 0), cw)
+		b2.scale.y = 0.45
+		var b3 := ball(cl, 1.7, Vector3(-2.3, -0.3, 0), Color(0.92, 0.95, 0.98))
+		b3.scale.y = 0.45
+		box(cl, Vector3(6.4, 0.55, 2.6), Vector3(0, -0.75, 0), cw)  # 扁底
+		for ch in cl.get_children():
+			(ch as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+func _white_card(accent: Color, radius := 18) -> StyleBoxFlat:
+	# UI 一套化（v29）：白色圆角卡 + 玩家色底边 + 柔和投影
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(1.0, 1.0, 1.0, 0.96)
+	sb.set_corner_radius_all(radius)
+	sb.border_width_bottom = 5
+	sb.border_color = accent
+	sb.shadow_color = Color(0.1, 0.2, 0.35, 0.22)
+	sb.shadow_size = 6
+	sb.shadow_offset = Vector2(0, 3)
+	sb.content_margin_left = 18
+	sb.content_margin_right = 18
+	sb.content_margin_top = 10
+	sb.content_margin_bottom = 10
+	return sb
+
 func _spawn_obstacle(kind: String, z: float) -> void:
 	var ob := Node3D.new()
 	ob.position.z = z
@@ -1544,12 +1603,51 @@ func _spawn_obstacle(kind: String, z: float) -> void:
 			p.scale = Vector3(1.15, 1, 0.72)
 			var p2 := cyl(ob, 0.7, 0.08, Vector3(-0.35, 0.06, 0.15), Color(0.62, 0.84, 0.96))
 			p2.scale = Vector3(1.2, 1, 0.6)
+	# 地面动作色垫（v29）：障碍下方整块动作色，远处先读颜色再读形状
+	var pad_len := 5.4 if kind == "beam" else 2.6
+	var pad_x := -1.05 if kind == "star_left" else (1.05 if kind == "star_right" else 0.0)
+	var pad_w := 1.7 if kind in ["star_left", "star_right"] else 3.3
+	var pad := box(ob, Vector3(pad_w, 0.045, pad_len), Vector3(pad_x, 0.035, 0),
+		_kind_color(kind))
+	pad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# 单字圆形徽章（v29）：动作色圆盘 + 白字，billboard 朝向玩家
+	var badge_pos := {
+		"mudpit": Vector3(0, 1.55, 0), "puddle": Vector3(0, 1.45, 0),
+		"bar": Vector3(0, 2.75, 0), "brick": Vector3(0, 2.62, 0),
+		"beam": Vector3(0, 1.75, 0),
+		"star_left": Vector3(-1.05, 3.55, 0), "star_right": Vector3(1.05, 3.55, 0)}
+	var badge := Node3D.new()
+	badge.position = badge_pos.get(kind, Vector3(0, 2.2, 0))
+	ob.add_child(badge)
+	var disc := cyl(badge, 0.40, 0.07, Vector3.ZERO, _kind_color(kind), 0.018)
+	disc.rotation_degrees.x = 90
+	var rim := MeshInstance3D.new()
+	var tm2 := TorusMesh.new()
+	tm2.inner_radius = 0.39
+	tm2.outer_radius = 0.47
+	tm2.rings = 24
+	tm2.ring_segments = 6
+	rim.mesh = tm2
+	rim.material_override = mat(Color(1, 1, 1))
+	rim.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	badge.add_child(rim)
+	var blab := Label3D.new()
+	blab.font = _ui_font()
+	blab.text = BADGES[kind]
+	blab.font_size = 128
+	blab.pixel_size = 0.0044
+	blab.position = Vector3(0, 0, 0.07)
+	blab.modulate = Color.WHITE
+	blab.outline_size = 10
+	blab.outline_modulate = _kind_color(kind).darkened(0.35)
+	badge.add_child(blab)
+	ob.set_meta("badge", badge)
 	# 动作提示标签：按障碍本体位置贴（地面障碍标签贴近地面，金星标签抬高不压住星体）
 	var lab := Label3D.new()
 	lab.font = _ui_font()
 	lab.text = LABELS[kind]
-	lab.font_size = 96
-	lab.pixel_size = 0.005
+	lab.font_size = 80
+	lab.pixel_size = 0.0042
 	var lab_pos := {
 		"mudpit": Vector3(0, 1.05, 0), "puddle": Vector3(0, 0.95, 0),
 		"bar": Vector3(0, 2.62, 0), "brick": Vector3(0, 2.48, 0),
@@ -1768,17 +1866,8 @@ func _build_hud() -> void:
 	panel.anchor_bottom = 0.0
 	panel.offset_left = 18.0
 	panel.offset_top = hud_y
-	var sb := StyleBoxFlat.new()
-	# 分数面板：P1 深蓝灰 / P2 深暖棕，底部玩家色描边
-	sb.bg_color = (Color(0.13, 0.3, 0.44, 0.9) if player_id == 0 else Color(0.46, 0.26, 0.16, 0.9)) if embedded else Color(0.1, 0.26, 0.4, 0.9)
-	sb.set_corner_radius_all(16)
-	sb.border_width_bottom = 5
-	sb.border_color = accent
-	sb.content_margin_left = 18
-	sb.content_margin_right = 18
-	sb.content_margin_top = 10
-	sb.content_margin_bottom = 10
-	panel.add_theme_stylebox_override("panel", sb)
+	# v29 UI 一套化：白色圆角卡 + 玩家色底边（P1 蓝 / P2 橙）
+	panel.add_theme_stylebox_override("panel", _white_card(accent, 18))
 	layer.add_child(panel)
 	hud_panel = panel
 	var vb := VBoxContainer.new()
@@ -1787,19 +1876,19 @@ func _build_hud() -> void:
 	hud_score = Label.new()
 	hud_score.add_theme_font_override("font", _ui_font())
 	hud_score.add_theme_font_size_override("font_size", 34 if embedded else 46)
-	hud_score.add_theme_color_override("font_color", Color(1.0, 0.95, 0.78))
-	hud_score.add_theme_color_override("font_outline_color", Color(0.05, 0.14, 0.28))
-	hud_score.add_theme_constant_override("outline_size", 6)
+	hud_score.add_theme_color_override("font_color", Color(0.13, 0.22, 0.38))
+	hud_score.add_theme_color_override("font_outline_color", Color(1, 1, 1))
+	hud_score.add_theme_constant_override("outline_size", 0)
 	vb.add_child(hud_score)
 	hud_lives = Label.new()
 	hud_lives.add_theme_font_override("font", _ui_font())
 	hud_lives.add_theme_font_size_override("font_size", 22 if embedded else 26)
-	hud_lives.add_theme_color_override("font_color", Color(0.99, 0.97, 0.92))
+	hud_lives.add_theme_color_override("font_color", Color(0.85, 0.25, 0.3))
 	vb.add_child(hud_lives)
 	hud_sub = Label.new()
 	hud_sub.add_theme_font_override("font", _ui_font())
 	hud_sub.add_theme_font_size_override("font_size", 20 if embedded else 24)
-	hud_sub.add_theme_color_override("font_color", Color(0.78, 0.86, 0.94))
+	hud_sub.add_theme_color_override("font_color", Color(0.35, 0.45, 0.58))
 	vb.add_child(hud_sub)
 	var panel2 := PanelContainer.new()
 	# 右上角锚点 + 向左生长：贴着右边缘，宽度随文字自适应
@@ -1811,16 +1900,7 @@ func _build_hud() -> void:
 	panel2.offset_left = -18.0
 	panel2.offset_right = -18.0
 	panel2.offset_top = hud_y
-	var sb2 := StyleBoxFlat.new()
-	sb2.bg_color = Color(0.99, 0.96, 0.88, 0.96)  # 奶油色预告条
-	sb2.set_corner_radius_all(14)
-	sb2.border_width_bottom = 5
-	sb2.border_color = accent
-	sb2.content_margin_left = 18
-	sb2.content_margin_right = 18
-	sb2.content_margin_top = 11
-	sb2.content_margin_bottom = 11
-	panel2.add_theme_stylebox_override("panel", sb2)
+	panel2.add_theme_stylebox_override("panel", _white_card(accent, 16))
 	layer.add_child(panel2)
 	hud_next_panel = panel2
 	hud_next = Label.new()
@@ -1845,6 +1925,75 @@ func _build_hud() -> void:
 	hud_popup.offset_top = 296.0
 	hud_popup.offset_bottom = 296.0
 	layer.add_child(hud_popup)
+	_build_cam_window(layer)
+
+func _build_cam_window(layer: CanvasLayer) -> void:
+	# 右上摄像头状态小窗占位（v29）：状态点+文字+骨骼占位框；
+	# 摄像头联调后此处换真人画面/骨骼流（律动左下预留区同理）
+	if embedded:
+		return
+	cam_panel = PanelContainer.new()
+	cam_panel.anchor_left = 1.0
+	cam_panel.anchor_right = 1.0
+	cam_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	cam_panel.offset_left = -18.0
+	cam_panel.offset_right = -18.0
+	cam_panel.offset_top = 118.0
+	cam_panel.add_theme_stylebox_override("panel", _white_card(_player_accent(), 14))
+	layer.add_child(cam_panel)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 2)
+	cam_panel.add_child(vb)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	vb.add_child(row)
+	cam_dot = PanelContainer.new()  # 状态圆点（字体子集无 ●，程序绘制）
+	cam_dot.custom_minimum_size = Vector2(14, 14)
+	cam_dot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_set_cam_dot(Color(0.75, 0.75, 0.75))
+	row.add_child(cam_dot)
+	cam_status = Label.new()
+	cam_status.text = "摄像头未连接"
+	cam_status.add_theme_font_override("font", _ui_font())
+	cam_status.add_theme_font_size_override("font_size", 19)
+	cam_status.add_theme_color_override("font_color", Color(0.25, 0.35, 0.48))
+	row.add_child(cam_status)
+	var frame := PanelContainer.new()
+	frame.custom_minimum_size = Vector2(150, 84)
+	var fsb := StyleBoxFlat.new()
+	fsb.bg_color = Color(0.08, 0.14, 0.26, 0.95)
+	fsb.set_corner_radius_all(10)
+	frame.add_theme_stylebox_override("panel", fsb)
+	vb.add_child(frame)
+	var stick := Label.new()
+	stick.text = "真人画面预留"
+	stick.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	stick.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	stick.add_theme_font_override("font", _ui_font())
+	stick.add_theme_font_size_override("font_size", 17)
+	stick.add_theme_color_override("font_color", Color(0.55, 0.85, 0.95))
+	frame.add_child(stick)
+
+func _set_cam_dot(c: Color) -> void:
+	if cam_dot == null:
+		return
+	var dsb := StyleBoxFlat.new()
+	dsb.bg_color = c
+	dsb.set_corner_radius_all(7)
+	cam_dot.add_theme_stylebox_override("panel", dsb)
+
+func _update_cam_window() -> void:
+	if cam_status == null:
+		return
+	if perception != null and perception.pose_fresh(1.0):
+		_set_cam_dot(Color(0.2, 0.8, 0.35))
+		cam_status.text = "摄像头已连接"
+	elif perception != null and perception.frames_received > 0:
+		_set_cam_dot(Color(0.95, 0.7, 0.15))
+		cam_status.text = "等待真人"
+	else:
+		_set_cam_dot(Color(0.75, 0.75, 0.75))
+		cam_status.text = "摄像头未连接"
 
 func _load_avatar_model() -> void:
 	avatar.outline_width = 0.0 if embedded else MODEL_OUTLINE[sel_idx]
@@ -1946,6 +2095,7 @@ func _process(delta: float) -> void:
 	# 双人主实例 Avatar 非 P1 本体，暂不镜像（双人骨骼分离待联调）
 	if perception != null:
 		perception.mirror_active = two_p_layer == null and state in ["play", "tutorial", "countdown"]
+	_update_cam_window()
 	_dev_observe(delta)
 	if record_v20 and not embedded:
 		_v20_tick()
@@ -2105,16 +2255,19 @@ func _process(delta: float) -> void:
 		m.queue_free()
 	# 障碍判定与自动演示
 	var next_ob: Node3D = null
+	for ob in obstacles:  # 先定最近障碍，标签只留它一个（v29）
+		if not ob.get_meta("done") and (next_ob == null or ob.position.z > next_ob.position.z):
+			next_ob = ob
 	for ob in obstacles:
 		if ob.get_meta("done"):
 			continue
-		if next_ob == null or ob.position.z > next_ob.position.z:
-			next_ob = ob  # 最近未判定障碍（含道具加的砖墙，数组顺序不代表远近）
+		pass  # next_ob 已预计算
 		var z: float = ob.position.z
 		if ob.has_meta("label"):
+			# v29：文字标签只留最近一个未判定障碍，其余靠徽章+色垫+形状；
 			# 靠近时渐隐（z=-3.5 前 1.5m 内线性淡出），不再硬切闪一下
 			var lab: Label3D = ob.get_meta("label")
-			lab.visible = z < -2.0
+			lab.visible = ob == next_ob and z < -2.0
 			lab.modulate.a = clampf((-3.5 - z) / 1.5, 0.0, 1.0)
 		if glide_t > 0.0 and JudgementSystemScript.glide_auto_clear(z):
 			ob.set_meta("cleared", true)  # 滑行路期间自动通过
@@ -2155,9 +2308,9 @@ func _process(delta: float) -> void:
 	hud_lives.text = "%s   连击 x%d%s" % ["♥".repeat(max(lives, 0)), combo,
 		" · 半速" if dev_slow else ""]
 	if combo >= 5:
-		hud_lives.add_theme_color_override("font_color", Color(1.0, 0.82, 0.3))
+		hud_lives.add_theme_color_override("font_color", Color(0.9, 0.55, 0.05))
 	else:
-		hud_lives.add_theme_color_override("font_color", Color(0.99, 0.97, 0.92))
+		hud_lives.add_theme_color_override("font_color", Color(0.85, 0.25, 0.3))  # 白卡上红心
 	hud_sub.text = "%dm · %s" % [int(dist), _item_hud_text()]
 	if popup_t > 0:
 		popup_t -= delta
@@ -2477,6 +2630,10 @@ func _ground_avatar(delta: float) -> void:
 	avatar.position.y = ground_offset
 	# 接触阴影：腾空越高越淡越大（物理直觉），落地最实
 	var air: float = clampf((min_y - ankle) / 0.55, 0.0, 1.0)
+	if player_ring != null:
+		player_ring.position.x = avatar.position.x
+		var rp: float = 1.0 + sin(t * 4.2) * 0.045  # 呼吸脉冲
+		player_ring.scale = Vector3(rp, 1.0, rp)
 	if blob_shadow != null:
 		var bs: float = 1.0 + air * 0.45
 		blob_shadow.scale = Vector3(bs, 1.0, bs)
@@ -2545,9 +2702,7 @@ func _build_flow_ui() -> void:
 	ui_panel.anchor_top = 0.5; ui_panel.anchor_bottom = 0.5
 	ui_panel.offset_left = -320; ui_panel.offset_right = 320
 	ui_panel.offset_top = -280; ui_panel.offset_bottom = 280
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.05, 0.14, 0.28, 0.94)
-	sb.set_corner_radius_all(28)
+	var sb := _white_card(_player_accent(), 28)  # v29 白卡一套化
 	sb.set_content_margin_all(28)
 	ui_panel.add_theme_stylebox_override("panel", sb)
 	ui_layer.add_child(ui_panel)
@@ -2558,19 +2713,19 @@ func _build_flow_ui() -> void:
 	ui_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	ui_title.add_theme_font_override("font", _ui_font())
 	ui_title.add_theme_font_size_override("font_size", 64)
-	ui_title.add_theme_color_override("font_color", Color(1.0, 0.86, 0.5))
+	ui_title.add_theme_color_override("font_color", Color(0.13, 0.35, 0.62))
 	vb.add_child(ui_title)
 	ui_body = Label.new()
 	ui_body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	ui_body.add_theme_font_override("font", _ui_font())
 	ui_body.add_theme_font_size_override("font_size", 32)
-	ui_body.add_theme_color_override("font_color", Color.WHITE)
+	ui_body.add_theme_color_override("font_color", Color(0.16, 0.22, 0.32))
 	vb.add_child(ui_body)
 	ui_hint = Label.new()
 	ui_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	ui_hint.add_theme_font_override("font", _ui_font())
 	ui_hint.add_theme_font_size_override("font_size", 26)
-	ui_hint.add_theme_color_override("font_color", Color(0.72, 0.8, 0.78))
+	ui_hint.add_theme_color_override("font_color", Color(0.42, 0.52, 0.62))
 	vb.add_child(ui_hint)
 	ui_count = Label.new()
 	ui_count.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -2587,12 +2742,8 @@ func _build_flow_ui() -> void:
 	tutorial_panel.anchor_left = 0.5; tutorial_panel.anchor_right = 0.5
 	tutorial_panel.offset_left = -430; tutorial_panel.offset_right = 430
 	tutorial_panel.offset_top = 28; tutorial_panel.offset_bottom = 168
-	var tsb := StyleBoxFlat.new()
-	tsb.bg_color = Color(0.99, 0.96, 0.88, 0.97)
-	tsb.set_corner_radius_all(24)
+	var tsb := _white_card(Color(0.35, 0.62, 0.95), 24)
 	tsb.set_content_margin_all(20)
-	tsb.border_width_bottom = 6
-	tsb.border_color = Color(0.35, 0.62, 0.95)
 	tutorial_panel.add_theme_stylebox_override("panel", tsb)
 	tutorial_panel.visible = false
 	ui_layer.add_child(tutorial_panel)
@@ -3073,7 +3224,7 @@ func _start_two_player() -> void:
 	timer_panel.offset_left = -54; timer_panel.offset_right = 54
 	timer_panel.offset_top = 168; timer_panel.offset_bottom = 218  # 提示下移，与 HUD 同档
 	var tsb := StyleBoxFlat.new()
-	tsb.bg_color = Color(0.99, 0.96, 0.88, 0.95)
+	tsb.bg_color = Color(1.0, 1.0, 1.0, 0.96)
 	tsb.set_corner_radius_all(25)
 	tsb.border_width_bottom = 4
 	tsb.border_color = Color(0.45, 0.68, 0.48)
@@ -3094,7 +3245,7 @@ func _start_two_player() -> void:
 	two_p_result_panel.offset_left = -360; two_p_result_panel.offset_right = 360
 	two_p_result_panel.offset_top = -250; two_p_result_panel.offset_bottom = 250
 	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.99, 0.96, 0.88, 0.97)
+	sb.bg_color = Color(1.0, 1.0, 1.0, 0.97)
 	sb.set_corner_radius_all(28)
 	sb.set_content_margin_all(36)
 	two_p_result_panel.add_theme_stylebox_override("panel", sb)
