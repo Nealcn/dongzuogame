@@ -1130,6 +1130,7 @@ func _enter_state(st: String) -> void:
 		_set_prompt("准备！", "《%s》· %s难度" % [SONGS[song_idx]["title"],
 			DIFFICULTIES[diff_idx]["label"]], Color(0.20, 0.24, 0.30))
 		session.reset()
+		_profile_recorded = false
 		song_t = 0.0; last_beat = -1; last_section = -1; last_count = -1
 		countin_t = 0.0
 		leader_note_idx = -1
@@ -1153,6 +1154,9 @@ func _enter_state(st: String) -> void:
 		var summary: Dictionary = session.result_summary()
 		var stars: int = summary["stars"]
 		_save_best(stars)
+		if not demo and not _profile_recorded:
+			_profile_recorded = true
+			ProfileStore.record_session("rhythm", song_dur, float(summary["kcal"]))
 		panel_title.text = "太棒了！" if stars >= 2 else "完成啦！"
 		panel_body.text = "《%s》· %s难度\n%s\n分数  ★ %d\nPerfect %d · Good %d · Miss %d\n最高连击  x%d\n消耗约  %.1f 千卡\n\n最佳  ★ %d" % [
 			SONGS[song_idx]["title"], DIFFICULTIES[diff_idx]["label"],
@@ -1163,7 +1167,10 @@ func _enter_state(st: String) -> void:
 		print("RHYTHM RESULT score=", score, " perfect=", n_perfect,
 			" good=", n_good, " miss=", n_miss, " max_combo=", max_combo)
 		play_sfx("milestone", 1.0, -6.0)
-		burst.restart()
+		burst.amount = int(24.0 * (0.4 + 0.6 * action_amp))
+	burst.restart()
+	if amp_from_camera:
+		_show_popup("完美动作！" if action_amp >= 0.8 else ("不错，继续！" if action_amp >= 0.5 else "再深一点！"), Color(1.0, 0.85, 0.4))
 
 func _set_prompt(text: String, key_text: String, color: Color) -> void:
 	prompt_label.text = text
@@ -1203,7 +1210,13 @@ func _beat_phase() -> float:
 func _next_note() -> Dictionary:
 	return session.next_note()
 
-func _do_action(action: String, at_song_t := -1.0) -> void:
+var action_amp := 1.0
+var amp_from_camera := false
+var _profile_recorded := false
+
+func _do_action(action: String, at_song_t := -1.0, amplitude := 1.0) -> void:
+	action_amp = clampf(amplitude, 0.15, 1.0)
+	amp_from_camera = at_song_t >= 0.0
 	# 键盘与感知事件统一入口。错动作不消耗音符（儿童友好）。
 	# 感知事件传 at_song_t=动作发生时刻的歌曲时间（延迟补偿），键盘 -1 用当前帧。
 	# 判定在 RhythmSession，命中表现经 note_hit 信号处理。
@@ -1270,7 +1283,7 @@ func _flash_ring(c: Color) -> void:
 	var tw := create_tween()
 	tw.tween_property(ring, "scale", Vector2.ONE, 0.25)
 
-func _on_perception_event(action_name: String, _amplitude: float, t_event_game: float) -> void:
+func _on_perception_event(action_name: String, amplitude: float, t_event_game: float) -> void:
 	if action_name == "PAUSE":  # 双手胸前打叉暂停（预留）
 		if state == "play":
 			_toggle_pause()
@@ -1278,7 +1291,7 @@ func _on_perception_event(action_name: String, _amplitude: float, t_event_game: 
 	if EVENT_TO_ACTION.has(action_name):
 		# 事件发生时刻的歌曲时间 = 当前歌曲时间 - 事件年龄（时钟已对齐）
 		var age := clampf(Time.get_ticks_msec() / 1000.0 - t_event_game, 0.0, 0.6)
-		_do_action(EVENT_TO_ACTION[action_name], song_t - age)
+		_do_action(EVENT_TO_ACTION[action_name], song_t - age, amplitude)
 
 func _toggle_pause() -> void:
 	paused_game = not paused_game

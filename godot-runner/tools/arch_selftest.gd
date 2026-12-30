@@ -50,6 +50,22 @@ func _init() -> void:
 		and InputRouter.key_action(1, KEY_3, true) == "brick")
 	_check("input perception alias", InputRouter.perception_kind("HAND_LEFT_UP") == "star_left"
 		and InputRouter.perception_kind("NOPE") == "")
+	# 成就周报真实累计 + amplitude 质量评价
+	var pp := "user://profile_selftest.json"
+	DirAccess.remove_absolute(pp)
+	var fresh := ProfileStore.record_session("runner", 600.0, 70.0, pp)
+	ProfileStore.record_session("rhythm", 180.0, 25.0, pp)
+	var prof := ProfileStore.load_profile(pp)
+	var td := ProfileStore.today(prof)
+	_check("profile today accumulate", int(td["minutes"]) == 13 and int(td["kcal"]) == 95
+		and int(td["sessions"]) == 2 and int(td["streak"]) == 1)
+	_check("profile first achievement", fresh.size() == 1
+		and ProfileStore.achievements(prof)[0]["unlocked"])
+	_check("profile week totals", ProfileStore.week(prof).size() == 7)
+	DirAccess.remove_absolute(pp)
+	_check("quality text tiers", RunnerView.quality_text(0.9) == "完美动作！"
+		and RunnerView.quality_text(0.6) == "不错，继续！"
+		and RunnerView.quality_text(0.3) == "再深一点！")
 	print("ARCH SELFTEST %d checks, %s" % [_count,
 		"ALL PASS" if _fails == 0 else "%d FAIL" % _fails])
 	quit(1 if _fails > 0 else 0)

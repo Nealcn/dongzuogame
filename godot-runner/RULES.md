@@ -240,3 +240,8 @@
 - 随机种子：场景随机走 `rng`（默认种子 20261230，`--seed=N` 覆盖），路边景物可复现。
 - 演示/调试外置：录制流程与观测工具移到 `tools/dev/dev_harness.gd`（DevHarness），游戏逻辑只留开关字段与调用点。
 - 2D pygame 遗留归档 `fitness-platform/legacy/`，README 主入口改为 Godot+感知端。
+
+## §25 视图拆分/成就周报/amplitude（2026-12-30）
+- runner 视图层拆分：view/runner_scene.gd（场景生成/材质/障碍）→ view/runner_menus.gd（菜单设置暂停教学）→ view/runner_hud_fx.gd（HUD/特效/音频）→ runner3d.gd（主循环/Avatar/输入协调），行为不变。
+- 成就周报真实累计：core/profile_store.gd 按日 history 记录时长/千卡/次数（跑酷结算 play_seconds+session.kcal，律动结算 song_dur+summary.kcal，演示不计），首页今日/连续天数、成就 8 项、周报周一至周日柱状图由此派生。
+- amplitude 动作质量：感知幅度驱动动画包络（0.45+0.55amp）、成功粒子数量与飘字评价（≥0.8 完美动作/≥0.5 不错继续/<0.5 再深一点），不进计分；键盘默认满值不评价。

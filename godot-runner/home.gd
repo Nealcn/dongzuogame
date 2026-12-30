@@ -21,6 +21,7 @@ var toast_t := 0.0
 var shake_t := 0.0
 var shot_path := ""
 var record_v31 := false
+var demo_profile := false
 var rec_t := 0.0
 var rec_stage := 0
 
@@ -39,8 +40,7 @@ const GAMES := [
 	["太极八段锦", "慢动作跟练修身养性\n适合全家一起练", Color(0.52, 0.6, 0.52), true, 3, ""],
 ]
 const ENTRIES := ["成就", "周报", "设置"]
-const PROFILE_DEFAULT := {"name": "Neal", "level": 12, "today_minutes": 25,
-	"today_kcal": 186, "streak_days": 7}
+const PROFILE_DEFAULT := {"name": "Neal", "level": 1, "history": {}, "unlocked": []}
 
 func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
@@ -50,6 +50,10 @@ func _ready() -> void:
 			focus = clampi(int(a.trim_prefix("--shot-focus=")), 0, 3)
 		elif a == "--record-v31":
 			record_v31 = true
+		elif a.begins_with("--shot-page="):
+			page = a.trim_prefix("--shot-page=")
+		elif a == "--demo-profile":
+			demo_profile = true
 	font = load("res://assets/fonts/NotoSansSC-Bold-subset.ttf")
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	_load_profile()
@@ -63,9 +67,18 @@ func _ready() -> void:
 		get_tree().quit()
 
 func _load_profile() -> void:
-	profile = SaveStore.load_data("user://profile.json", PROFILE_DEFAULT)
-	if not FileAccess.file_exists("user://profile.json"):
-		SaveStore.save_data("user://profile.json", profile)
+	profile = ProfileStore.load_profile()
+	if demo_profile:
+		# 截图演示数据（不写盘）：本周五天有记录
+		var hist := {}
+		var mins := [18, 25, 0, 32, 22, 15, 26]
+		var now := Time.get_datetime_dict_from_system()
+		var monday := -((int(now["weekday"]) + 6) % 7)
+		for i in 7:
+			if mins[i] > 0:
+				hist[ProfileStore.date_key(monday + i)] = {"seconds": mins[i] * 60.0,
+					"kcal": mins[i] * 7.0, "sessions": 2, "runner": 1, "rhythm": 1}
+		profile = {"name": "Neal", "level": 3, "history": hist, "unlocked": []}
 
 func _load_bests() -> void:
 	best_runner = int(SaveStore.load_data("user://best.json", {}).get("score", 0))
@@ -282,9 +295,10 @@ func _draw() -> void:
 	_avatar(Vector2(102, 76), 33)
 	_txt(str(profile.get("name", "Neal")), Vector2(152, 72), 30)
 	_txt("等级 Lv.%d" % int(profile.get("level", 1)), Vector2(152, 104), 18, MUTED)
-	var stats := [["今日运动", "%d 分钟" % int(profile.get("today_minutes", 0))],
-		["消耗热量", "%d 千卡" % int(profile.get("today_kcal", 0))],
-		["连续运动", "%d 天" % int(profile.get("streak_days", 0))]]
+	var td := ProfileStore.today(profile)
+	var stats := [["今日运动", "%d 分钟" % int(td["minutes"])],
+		["消耗热量", "%d 千卡" % int(td["kcal"])],
+		["连续运动", "%d 天" % int(td["streak"])]]
 	for i in stats.size():
 		var sx := 620.0 + i * 205.0
 		_txt(stats[i][0], Vector2(sx, 62), 16, MUTED)
@@ -331,7 +345,47 @@ func _draw_page() -> void:
 				_rect(Rect2(370, y - 36, 540, 48), Color(0.92, 0.94, 0.96), 12)
 			_txt_c(rows[i], 640, y, 28, ACCENT if i == settings_idx else INK)
 		_txt_c("↑↓选择 · ←→调整 · Esc返回", 640, 582, 18, MUTED)
+	elif page == "achieve":
+		_draw_achieve(panel)
 	else:
-		_txt_c("成就" if page == "achieve" else "周报", 640, 240, 44)
-		_txt_c("功能开发中 · 敬请期待", 640, 330, 26, MUTED)
-		_txt_c("Esc 返回首页", 640, 420, 20, MUTED)
+		_draw_report(panel)
+
+func _draw_achieve(panel: Rect2) -> void:
+	_txt_c("成就", 640, panel.position.y + 64, 40)
+	var list := ProfileStore.achievements(profile)
+	for i in list.size():
+		var a: Dictionary = list[i]
+		var col := i % 2
+		var rowi := i / 2
+		var r := Rect2(panel.position.x + 36 + col * 324, panel.position.y + 96 + rowi * 92, 308, 80)
+		_rect(r, Color(0.94, 0.97, 0.94) if a["unlocked"] else Color(0.96, 0.96, 0.97), 14,
+			Color(0.42, 0.62, 0.55) if a["unlocked"] else LINE, 2 if a["unlocked"] else 1)
+		_txt(("★ " if a["unlocked"] else "☆ ") + a["name"],
+			r.position + Vector2(16, 32), 22, INK if a["unlocked"] else MUTED)
+		_txt(a["desc"], r.position + Vector2(16, 58), 16, MUTED)
+		_txt("%d / %d" % [mini(int(a["progress"]), int(a["target"])), int(a["target"])],
+			r.position + Vector2(232, 32), 16, ACCENT)
+	_txt_c("Esc 返回首页", 640, panel.end.y - 24, 18, MUTED)
+
+func _draw_report(panel: Rect2) -> void:
+	_txt_c("本周运动周报", 640, panel.position.y + 64, 40)
+	var wk := ProfileStore.week(profile)
+	var tot_min := 0.0
+	var tot_kcal := 0.0
+	var tot_sess := 0
+	var max_min := 1.0
+	for d in wk:
+		tot_min += float(d["minutes"]); tot_kcal += float(d["kcal"])
+		tot_sess += int(d["sessions"]); max_min = maxf(max_min, float(d["minutes"]))
+	_txt_c("本周 %d 分钟 · %d 千卡 · %d 次" % [int(tot_min), int(tot_kcal), tot_sess],
+		640, panel.position.y + 108, 24, ACCENT)
+	var base_y := panel.position.y + 400.0
+	for i in 7:
+		var d: Dictionary = wk[i]
+		var x := panel.position.x + 70 + i * 84.0
+		var h := 220.0 * float(d["minutes"]) / max_min
+		_rect(Rect2(x, base_y - h, 52, maxf(h, 4.0)),
+			Color(0.42, 0.62, 0.55) if h > 4.0 else LINE, 8)
+		_txt_c("%d" % int(d["minutes"]), x + 26, base_y - h - 12, 18, INK)
+		_txt_c(d["label"], x + 26, base_y + 32, 18, MUTED)
+	_txt_c("单位：分钟 · Esc 返回首页", 640, panel.end.y - 24, 18, MUTED)
