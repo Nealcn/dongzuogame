@@ -1,5 +1,10 @@
 extends Node3D
 ## 3D 跑酷小样：Avatar 背影 + 单跑道 + 六种障碍 + 自动演示
+## 规则层（架构阶段2）：判定/计分/连击/生命/道具在 logic/run_session.gd
+## 与 logic/judgement_system.gd 纯逻辑，本脚本只做表现并监听 session 信号。
+const RunSessionScript := preload("res://logic/run_session.gd")
+const JudgementSystemScript := preload("res://logic/judgement_system.gd")
+var session := RunSessionScript.new()
 var t := 0.0
 var movers: Array = []
 var obstacles: Array = []
@@ -7,9 +12,16 @@ var avatar: Avatar
 var perception: PerceptionClient
 var cam: Camera3D
 var sun: DirectionalLight3D
-var score := 0
-var combo := 0
-var dist := 0.0
+# 以下状态委托给 session（双人每实例一份），保持既有读写点不变
+var score: int:
+	get: return session.score
+	set(v): session.score = v
+var combo: int:
+	get: return session.combo
+	set(v): session.combo = v
+var dist: float:
+	get: return session.dist
+	set(v): session.dist = v
 var action_name := ""
 var action_t := 0.0
 var shake := 0.0
@@ -21,14 +33,22 @@ var hud_next: Label
 var hud_popup: Label
 var popup_t := 0.0
 var flash_rect: ColorRect
-var resolved := 0
+var resolved: int:
+	get: return session.resolved
+	set(v): session.resolved = v
 var sfx_pool: Array = []
 var sfx_idx := 0
-var milestone_m := 100
+var milestone_m: int:
+	get: return session.milestone_m
+	set(v): session.milestone_m = v
 var state := "lobby"  # lobby/select/countdown/play/result
 var state_t := 0.0
-var lives := 3
-var max_combo := 0
+var lives: int:
+	get: return session.lives
+	set(v): session.lives = v
+var max_combo: int:
+	get: return session.max_combo
+	set(v): session.max_combo = v
 var best := {"score": 0, "dist": 0}
 var demo := false
 var ui_layer: CanvasLayer
@@ -181,11 +201,21 @@ var two_p_result_panel: PanelContainer
 var two_p_result_body: Label
 # 道具系统
 const ITEM_NAMES := {"glide": "滑行路", "attack": "加砖墙", "shield": "护盾", "double": "双倍分"}
-var item := ""
-var shield := false
-var double_t := 0.0
-var glide_t := 0.0
-var success_count := 0
+var item: String:
+	get: return session.item
+	set(v): session.item = v
+var shield: bool:
+	get: return session.shield
+	set(v): session.shield = v
+var double_t: float:
+	get: return session.double_t
+	set(v): session.double_t = v
+var glide_t: float:
+	get: return session.glide_t
+	set(v): session.glide_t = v
+var success_count: int:
+	get: return session.success_count
+	set(v): session.success_count = v
 var item_use_t := -1.0
 var demo_item_queue: Array = []
 var glide_board: MeshInstance3D
@@ -740,6 +770,11 @@ func _apply_idle_pose(delta: float) -> void:
 	_ground_avatar(delta)
 
 func _ready() -> void:
+	# 规则层信号 -> 表现反馈（飘字/粒子/音效/震屏），规则不反向依赖表现
+	session.milestone_reached.connect(_on_milestone_reached)
+	session.obstacle_resolved.connect(_on_obstacle_resolved)
+	session.item_granted.connect(_on_item_granted)
+	session.item_used.connect(_on_item_used)
 	_load_settings()
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--pose="):
@@ -1291,18 +1326,21 @@ func _add_multimesh(mesh: Mesh, xforms: Array, material: Material) -> MultiMeshI
 	add_child(mi)
 	return mi
 
-# ---------- 道具系统 ----------
+# ---------- 道具系统（规则在 RunSession，表现监听信号） ----------
+func _pick_item_candidate() -> String:
+	if demo and not demo_item_queue.is_empty():
+		return demo_item_queue.pop_front()
+	var keys := ITEM_NAMES.keys()
+	return keys[randi() % keys.size()]
+
 func _grant_item() -> void:
-	if item != "":
-		score += 20
+	session.grant_item(_pick_item_candidate)
+
+func _on_item_granted(result: Dictionary) -> void:
+	if not result["granted"]:
 		_show_popup("道具已满 +20")
 		return
-	if demo and not demo_item_queue.is_empty():
-		item = demo_item_queue.pop_front()
-	else:
-		var keys := ITEM_NAMES.keys()
-		item = keys[randi() % keys.size()]
-	_show_popup("得到道具：" + ITEM_NAMES[item])
+	_show_popup("得到道具：" + ITEM_NAMES[result["item"]])
 	play_sfx("coin", 1.25, -8.0)
 	if demo:
 		item_use_t = 0.9  # 演示自动使用，展示道具互扔
@@ -1310,12 +1348,12 @@ func _grant_item() -> void:
 func _use_item() -> void:
 	if item == "" or state != "play":
 		return
-	var used := item
-	item = ""
 	item_use_t = -1.0
+	session.use_item()
+
+func _on_item_used(used: String) -> void:
 	match used:
 		"glide":
-			glide_t = 5.0
 			glide_board.visible = true
 			_show_popup("滑行路！加速")
 			_burst(Vector3(0, 0.5, 2.4), Color(0.3, 0.85, 0.95), 26, 3.4, 0.03, 0.8)
@@ -1326,30 +1364,52 @@ func _use_item() -> void:
 			if peer != null:
 				peer.receive_attack()
 		"shield":
-			shield = true
 			_show_popup("护盾开启")
 			_burst(Vector3(0, 1.2, 2.4), Color(0.45, 0.8, 1.0), 24, 2.6, 0.03, 0.8)
 			play_sfx("success", 1.2, -8.0)
 		"double":
-			double_t = 30.0
 			_show_popup("双倍分 30 秒！")
 			_fx_combo5()
 			play_sfx("combo", 1.15, -6.0)
 
+func _on_milestone_reached(meters: int) -> void:
+	play_sfx("milestone", 1.0, -8.0)
+	_fx_milestone()
+	_show_popup("%d 米！" % meters)
+
+func _on_obstacle_resolved(result: Dictionary) -> void:
+	if not result["success"]:
+		if result["shield_blocked"]:
+			_show_popup("护盾抵挡！")
+			_burst(Vector3(0, 1.2, 2.4), Color(0.45, 0.8, 1.0), 30, 3.6, 0.032, 0.8)
+			play_sfx("success", 0.8, -6.0)
+		else:
+			shake = 1.0
+			flash = 1.0
+			_show_popup("撞上了！")
+			_fx_fail()
+			play_sfx("hit", 0.9, -2.0)
+			play_sfx("fail", 1.0, -8.0)
+		return
+	if result["grant_eligible"]:
+		_grant_item()
+	_show_popup("+%d" % int(result["gain"]))
+	_fx_success(result["kind"])
+	_pop(hud_panel, 1.1)
+	play_sfx("success", 1.0 + combo * 0.04, -8.0)
+	play_sfx("coin", 1.0 + combo * 0.03, -12.0)
+	if result["combo_milestone"]:
+		play_sfx("combo", 1.0, -6.0)
+		_fx_combo5()
+		_show_popup("连击 x%d！" % combo)
+
 func receive_attack() -> void:
 	# 对方道具：在自己跑道前方加一块砖墙，避开现有障碍保证间距可通过
-	var z := -16.0
-	var guard := 0
-	while guard < 8:
-		var clash := false
-		for ob in obstacles:
-			if not ob.get_meta("done") and abs(ob.position.z - z) < 7.0:
-				clash = true
-				break
-		if not clash:
-			break
-		z -= 7.0
-		guard += 1
+	var zs: Array = []
+	for ob in obstacles:
+		if not ob.get_meta("done"):
+			zs.append(ob.position.z)
+	var z := JudgementSystemScript.attack_z(zs)
 	_spawn_obstacle("brick", z)
 	obstacles[obstacles.size() - 1].set_meta("extra", true)
 	_show_popup("对方加了砖墙！")
@@ -2020,22 +2080,13 @@ func _process(delta: float) -> void:
 				get_tree().quit()
 		return
 	t += delta
-	double_t = max(0.0, double_t - delta)
-	if glide_t > 0.0:
-		glide_t -= delta
-		if glide_t <= 0.0:
-			glide_board.visible = false
+	if session.tick_timers(delta):
+		glide_board.visible = false
 	if demo and item != "" and item_use_t > 0.0:
 		item_use_t -= delta
 		if item_use_t <= 0.0:
 			_use_item()
-	var speed_now: float = SPEED * (1.45 if glide_t > 0.0 else 1.0)
-	dist += speed_now * delta
-	if dist >= milestone_m:
-		milestone_m += 100
-		play_sfx("milestone", 1.0, -8.0)
-		_fx_milestone()
-		_show_popup("%d 米！" % (milestone_m - 100))
+	var speed_now: float = session.advance_distance(delta)
 	var to_remove: Array = []
 	for m in movers:
 		m.position.z += speed_now * delta
@@ -2065,7 +2116,7 @@ func _process(delta: float) -> void:
 			var lab: Label3D = ob.get_meta("label")
 			lab.visible = z < -2.0
 			lab.modulate.a = clampf((-3.5 - z) / 1.5, 0.0, 1.0)
-		if glide_t > 0.0 and z > -7.0 and z < 1.4:
+		if glide_t > 0.0 and JudgementSystemScript.glide_auto_clear(z):
 			ob.set_meta("cleared", true)  # 滑行路期间自动通过
 		if z > -2.7 and z < -1.9 and action_name == "" and not ob.get_meta("triggered"):
 			ob.set_meta("triggered", true)
@@ -2080,40 +2131,11 @@ func _process(delta: float) -> void:
 					_do_action(ob.get_meta("kind"))
 			else:
 				ob.set_meta("will_fail", not ob.get_meta("cleared", false))
-		if z >= 1.4:
+		if z >= JudgementSystemScript.WINDOW_MAX_Z:
 			ob.set_meta("done", true)
-			if (demo and ob.get_meta("will_fail", false) and action_name == "" and glide_t <= 0.0) or (not demo and not ob.get_meta("cleared", false)):
-				combo = 0
-				if shield:
-					shield = false
-					_show_popup("护盾抵挡！")
-					_burst(Vector3(0, 1.2, 2.4), Color(0.45, 0.8, 1.0), 30, 3.6, 0.032, 0.8)
-					play_sfx("success", 0.8, -6.0)
-				else:
-					lives -= 1
-					shake = 1.0
-					flash = 1.0
-					_show_popup("撞上了！")
-					_fx_fail()
-					play_sfx("hit", 0.9, -2.0)
-					play_sfx("fail", 1.0, -8.0)
-			else:
-				combo += 1
-				max_combo = max(max_combo, combo)
-				success_count += 1
-				var gain := (50 + combo * 5) * (2 if double_t > 0.0 else 1)
-				score += gain
-				if ob.get_meta("kind") in ["star_left", "star_right"] or success_count % 3 == 0:
-					_grant_item()
-				_show_popup("+%d" % gain)
-				_fx_success(ob.get_meta("kind"))
-				_pop(hud_panel, 1.1)
-				play_sfx("success", 1.0 + combo * 0.04, -8.0)
-				play_sfx("coin", 1.0 + combo * 0.03, -12.0)
-				if combo > 0 and combo % 5 == 0:
-					play_sfx("combo", 1.0, -6.0)
-					_fx_combo5()
-					_show_popup("连击 x%d！" % combo)
+			session.resolve_obstacle(ob.get_meta("kind"),
+				ob.get_meta("cleared", false), demo,
+				ob.get_meta("will_fail", false), action_name != "")
 	if next_ob != null:
 		hud_next.text = "下一个：" + LABELS[next_ob.get_meta("kind")]
 		hud_next.add_theme_color_override("font_color",
@@ -2679,7 +2701,7 @@ func _enter_state(st: String) -> void:
 		var f_score := score
 		var f_dist := int(dist)
 		var f_combo := max_combo
-		var f_kcal := dist * 0.055 + max_combo * 0.4
+		var f_kcal: float = session.kcal()
 		var f_best := int(best.get("score", 0))
 		_result_tween = create_tween()
 		_result_tween.tween_method(func(k: float) -> void:
@@ -2739,10 +2761,8 @@ func _reset_run() -> void:
 			obstacles.erase(ob)
 			movers.erase(ob)
 			ob.queue_free()
-	score = 0; combo = 0; max_combo = 0; dist = 0.0; lives = 3
-	resolved = 0; action_name = ""; milestone_m = 100
-	item = ""; shield = false; double_t = 0.0; glide_t = 0.0
-	success_count = 0; item_use_t = -1.0
+	session.reset()
+	action_name = ""; item_use_t = -1.0
 	if glide_board != null:
 		glide_board.visible = false
 	for i in range(obstacles.size()):
@@ -2762,22 +2782,17 @@ func _do_action(kind: String, t_event_game := -1.0) -> void:
 		"brick": play_sfx("punch", 1.0, -4.0)
 	# 判定按动作发生时刻的障碍位置（感知事件带 t_event_game，链路延迟 80~150ms
 	# 不再吃判定窗）；键盘 t_event_game=-1 即当前帧，行为不变。
-	# 障碍以当前速度匀速接近，回推 z_at = z_now - speed * (now - t_event)。
+	# 障碍快照喂纯逻辑层，命中才回写 cleared 标记。
 	var age := 0.0
 	if t_event_game >= 0.0:
 		age = clampf(Time.get_ticks_msec() / 1000.0 - t_event_game, 0.0, 0.6)
-	var speed_now: float = SPEED * (1.45 if glide_t > 0.0 else 1.0)
-	var nearest: Node3D = null
-	var nearest_z := -999.0
+	var snapshot: Array = []
 	for ob in obstacles:
-		if ob.get_meta("done") or ob.get_meta("cleared", false):
-			continue
-		var z_at: float = ob.position.z - speed_now * age
-		if z_at > -7.0 and z_at < 1.4 and z_at > nearest_z:
-			nearest = ob
-			nearest_z = z_at
-	if nearest != null and nearest.get_meta("kind") == kind:
-		nearest.set_meta("cleared", true)
+		snapshot.append({"kind": ob.get_meta("kind"), "z": ob.position.z,
+			"done": ob.get_meta("done"), "cleared": ob.get_meta("cleared", false)})
+	var hit: int = session.try_clear(kind, snapshot, age)
+	if hit >= 0:
+		obstacles[hit].set_meta("cleared", true)
 
 func _on_perception_event(event_name: String, _amplitude: float, t_event_game: float) -> void:
 	if event_name == "PAUSE":  # 双手胸前打叉暂停/继续

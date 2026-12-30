@@ -5,6 +5,13 @@ extends Node3D
 ## 复用三层架构：感知事件（PerceptionClient 信号）/ Avatar 领舞 / 本游戏层。
 ## 规则见 RULES-rhythm.md。键盘模拟与摄像头事件走同一 _do_action 入口。
 
+## 规则层（架构阶段2）：谱面生成 logic/chart_generator.gd 纯函数，
+## 判定/计分 logic/rhythm_session.gd + rhythm_judgement.gd 纯逻辑，
+## 本脚本只做表现并监听 session 信号。
+const RhythmSessionScript := preload("res://logic/rhythm_session.gd")
+const ChartGeneratorScript := preload("res://logic/chart_generator.gd")
+var session := RhythmSessionScript.new()
+var chart_validation := {}  # 最近谱面感知约束校验报告（同动作/判定窗重叠）
 const TOON := preload("res://assets/shaders/toon.gdshader")
 const OUTLINE := preload("res://assets/shaders/outline.gdshader")
 const ENERGY_WALL := preload("res://assets/shaders/energy_wall.gdshader")
@@ -73,7 +80,9 @@ var song_idx := 0
 var diff_idx := 1  # 默认普通
 var sections: Array = []  # 运行时段落 {name,kind,bpm,beats,spb,start}
 var beat_times: Array = []  # 每拍起始时刻（拍点脉冲用，与音符解耦）
-var notes: Array = []  # {action,time,bpm,section,judged}
+var notes: Array:  # {action,time,bpm,section,judged}，委托 session
+	get: return session.notes
+	set(v): session.load_chart(v)
 var fp_pools := {}  # action -> Array[Node3D] 音符节点池（整首歌音符多，不逐个建节点）
 var lane_pool: Array = []
 var demo_stage := 0
@@ -86,12 +95,24 @@ var countin_t := 0.0
 var last_count := -1
 var last_beat := -1
 var last_section := -1
-var score := 0
-var combo := 0
-var max_combo := 0
-var n_perfect := 0
-var n_good := 0
-var n_miss := 0
+var score: int:
+	get: return session.score
+	set(v): session.score = v
+var combo: int:
+	get: return session.combo
+	set(v): session.combo = v
+var max_combo: int:
+	get: return session.max_combo
+	set(v): session.max_combo = v
+var n_perfect: int:
+	get: return session.n_perfect
+	set(v): session.n_perfect = v
+var n_good: int:
+	get: return session.n_good
+	set(v): session.n_good = v
+var n_miss: int:
+	get: return session.n_miss
+	set(v): session.n_miss = v
 var best_all := {}  # {song_id: {diff_id: {score, stars}}}
 var paused_game := false
 var t := 0.0
@@ -237,6 +258,8 @@ func _cyl(parent: Node3D, r_top: float, r_bot: float, h: float, pos: Vector3, c:
 	return mi
 
 func _ready() -> void:
+	session.note_hit.connect(_on_note_hit)
+	session.note_missed.connect(_on_note_missed)
 	for arg in OS.get_cmdline_user_args():
 		if arg in ["--record-v22", "--record-v23", "--record-v24", "--record-v25",
 				"--record-v26", "--record-v27", "--demo-rhythm"]:
@@ -1123,116 +1146,15 @@ func _ensure_pools() -> void:
 		lane_pool.append(node)
 
 func _build_chart() -> void:
-	# 按当前曲目+难度生成整首歌时间轴与谱面（种子确定性，同组合每次一致）
-	var song: Dictionary = SONGS[song_idx]
-	var diff: Dictionary = DIFFICULTIES[diff_idx]
-	sections.clear()
-	beat_times.clear()
-	notes.clear()
-	var tcur := 0.0
-	for spec in song["sections"]:
-		var eff_bpm := int(round(float(diff["bpm"]) * float(spec[1]) / float(song["peak"])))
-		var beats: int = int(spec[2]) * 4
-		var spb := 60.0 / eff_bpm
-		sections.append({"name": spec[0], "kind": spec[3], "bpm": eff_bpm,
-			"beats": beats, "spb": spb, "start": tcur})
-		for b in range(beats):
-			beat_times.append(tcur + b * spb)
-		tcur += beats * spb
-	song_dur = tcur
-	var rng := RandomNumberGenerator.new()
-	rng.seed = hash(song["id"] + "_" + diff["id"] + "_v27")
-	var total_beats := beat_times.size()
-	var last_action := ""
-	var repeat := 0
-	var since_hand := 99
-	for si in range(sections.size()):
-		var sec: Dictionary = sections[si]
-		var kind: String = sec["kind"]
-		var interval := 1
-		match diff["id"]:
-			"easy":
-				interval = 2 if kind in ["verse", "chorus"] else 4
-			"normal":
-				interval = 1 if kind in ["verse", "chorus"] else 2
-			"hard":
-				interval = 1 if kind in ["verse", "chorus"] else 2
-		var beat := 0
-		while beat < int(sec["beats"]):
-			var global_beat := 0
-			for sj in range(si):
-				global_beat += int(sections[sj]["beats"])
-			global_beat += beat
-			# 首小节纯音乐引入、尾声末小节渐弱，均不出音符
-			if global_beat < 4 or global_beat >= total_beats - 4:
-				beat += 1
-				continue
-			if diff["id"] == "hard" and kind in ["verse", "chorus"] and beat % 4 == 0:
-				# 困难组合串：4 拍一组动作串，副歌半拍加音
-				var patterns := [
-					["step_1", "step_2", "step_3", "step_4"],
-					["step_4", "step_3", "step_2", "step_1"],
-					["step_1", "step_4", "hand_lu", "step_4"],
-					["hand_lu", "hand_ru", "hand_ld", "hand_rd"],
-					["step_2", "step_3", "step_2", "step_3"],
-					["step_1", "hand_lu", "step_4", "hand_ru"],
-					["hand_ld", "step_3", "hand_rd", "step_2"],
-					["hand_ru", "step_1", "step_4", "hand_lu"]]
-				var pat: Array = patterns[rng.randi_range(0, patterns.size() - 1)]
-				for k in range(4):
-					if beat + k >= int(sec["beats"]):
-						break
-					var nt: float = float(sec["start"]) + (beat + k) * float(sec["spb"])
-					notes.append({"action": pat[k], "time": nt, "bpm": sec["bpm"],
-						"section": si, "judged": ""})
-					if kind == "chorus" and k in [1, 3] and rng.randf() < 0.35:
-						var off: String = ["step_1", "step_4", "hand_lu", "hand_ru"][rng.randi_range(0, 3)]
-						notes.append({"action": off,
-							"time": nt + float(sec["spb"]) * 0.5,
-							"bpm": sec["bpm"], "section": si, "judged": ""})
-				beat += 4
-				continue
-			if beat % interval != 0:
-				beat += 1
-				continue
-			# 普通主歌/副歌少量休止拍（小节首拍不休）
-			if diff["id"] == "normal" and kind in ["verse", "chorus"] \
-					and beat % 4 != 0 and rng.randf() < (0.25 if kind == "verse" else 0.12):
-				beat += 1
-				continue
-			var action := _pick_action(rng, diff["id"], kind, beat % 4,
-				last_action, repeat, since_hand)
-			repeat = repeat + 1 if action == last_action else 1
-			last_action = action
-			since_hand = 0 if action in HAND_ACTIONS else since_hand + 1
-			notes.append({"action": action,
-				"time": float(sec["start"]) + beat * float(sec["spb"]),
-				"bpm": sec["bpm"], "section": si, "judged": ""})
-			beat += 1
-	notes.sort_custom(func(a, b): return float(a["time"]) < float(b["time"]))
-
-func _pick_action(rng: RandomNumberGenerator, diff_id: String, kind: String,
-		beat_in_bar: int, last_action: String, repeat: int, since_hand: int) -> String:
-	# 加权抽取：踏方块为主、手部四方位为辅；同动作不连出 3 次；
-	# 简单只踏方块+上方位，普通/困难四方位全开（无拍手/扭腰）
-	var steps := ["step_1", "step_2", "step_3", "step_4"]
-	var hands := ["hand_lu", "hand_ld", "hand_ru", "hand_rd"]
-	for tries in range(8):
-		var r := rng.randf()
-		var a := ""
-		if diff_id == "easy":
-			a = steps[rng.randi_range(0, 3)] if r < 0.70 else \
-				("hand_lu" if rng.randf() < 0.5 else "hand_ru")
-		elif r < 0.56:
-			a = steps[rng.randi_range(0, 3)]
-		elif kind in ["verse", "chorus"] or since_hand >= 4:
-			a = hands[rng.randi_range(0, 3)]
-		else:
-			a = steps[rng.randi_range(0, 3)]
-		if a == last_action and repeat >= 2:
-			continue
-		return a
-	return "step_1" if last_action != "step_1" else "step_4"
+	# 谱面生成纯函数在 logic/chart_generator.gd（种子确定性 + 感知约束校验），
+	# 本层只接结果做呈现；validation 供验收/调试量化同动作与判定窗重叠。
+	var chart: Dictionary = ChartGeneratorScript.generate(
+		SONGS[song_idx], DIFFICULTIES[diff_idx])
+	sections = chart["sections"]
+	beat_times = chart["beat_times"]
+	notes = chart["notes"]
+	song_dur = chart["song_dur"]
+	chart_validation = chart["validation"]
 
 func _enter_state(st: String) -> void:
 	state = st
@@ -1252,8 +1174,7 @@ func _enter_state(st: String) -> void:
 	elif st == "countin":
 		_set_prompt("准备！", "《%s》· %s难度" % [SONGS[song_idx]["title"],
 			DIFFICULTIES[diff_idx]["label"]], Color(0.20, 0.24, 0.30))
-		score = 0; combo = 0; max_combo = 0
-		n_perfect = 0; n_good = 0; n_miss = 0
+		session.reset()
 		song_t = 0.0; last_beat = -1; last_section = -1; last_count = -1
 		countin_t = 0.0
 		leader_note_idx = -1
@@ -1268,24 +1189,20 @@ func _enter_state(st: String) -> void:
 			# 演示从第一段副歌切入展示密集谱面（整首歌太长不全录）
 			demo_seek = float(sections[2]["start"]) - float(sections[2]["spb"]) * 2.0
 			song_t = demo_seek
-			for n in notes:
-				if float(n["time"]) < demo_seek:
-					n["judged"] = "skip"
+			session.mark_skip_before(demo_seek)
 			bgm_player.play(demo_seek)
 		else:
 			bgm_player.play()
 	elif st == "result":
 		bgm_player.stop()
-		var total := maxi(1, n_perfect + n_good + n_miss)
-		var hit := n_perfect + n_good
-		var rate := float(hit) / float(total)
-		var stars := 3 if rate >= 0.9 else (2 if rate >= 0.7 else (1 if rate >= 0.4 else 0))
+		var summary: Dictionary = session.result_summary()
+		var stars: int = summary["stars"]
 		_save_best(stars)
 		panel_title.text = "太棒了！" if stars >= 2 else "完成啦！"
 		panel_body.text = "《%s》· %s难度\n%s\n分数  ★ %d\nPerfect %d · Good %d · Miss %d\n最高连击  x%d\n消耗约  %.1f 千卡\n\n最佳  ★ %d" % [
 			SONGS[song_idx]["title"], DIFFICULTIES[diff_idx]["label"],
 			"★".repeat(maxi(1, stars)), score, n_perfect, n_good, n_miss,
-			max_combo, hit * 0.35 + max_combo * 0.2,
+			max_combo, float(summary["kcal"]),
 			int(_best_for(song_idx, diff_idx).get("score", 0))]
 		panel_hint.text = "回车再来一局 · V 切换模式 · Esc 选歌页"
 		print("RHYTHM RESULT score=", score, " perfect=", n_perfect,
@@ -1329,53 +1246,37 @@ func _beat_phase() -> float:
 	return fmod(song_t - float(sec["start"]), float(sec["spb"])) / float(sec["spb"])
 
 func _next_note() -> Dictionary:
-	for n in notes:
-		if n["judged"] == "":
-			return n
-	return {}
+	return session.next_note()
 
 func _do_action(action: String, at_song_t := -1.0) -> void:
 	# 键盘与感知事件统一入口。错动作不消耗音符（儿童友好）。
 	# 感知事件传 at_song_t=动作发生时刻的歌曲时间（延迟补偿），键盘 -1 用当前帧。
+	# 判定在 RhythmSession，命中表现经 note_hit 信号处理。
 	if state != "play" or paused_game:
 		return
 	var judge_t := song_t if at_song_t < 0.0 else at_song_t
-	var best_note: Dictionary = {}
-	var best_dt := 999.0
-	for n in notes:
-		if n["judged"] != "":
-			continue
-		var dt: float = judge_t - float(n["time"])
-		if absf(dt) <= GOOD_WIN and absf(dt) < absf(best_dt):
-			best_note = n
-			best_dt = dt
-	if best_note.is_empty():
-		return  # 窗口外动作只当热身，不判定
-	if best_note["action"] != action:
+	var result: Dictionary = session.judge(action, judge_t)
+	if result["status"] == "wrong":
+		var best_note: Dictionary = result["note"]
 		if view_mode == "leader":
 			var info: Dictionary = ACTIONS[best_note["action"]]
 			_set_prompt(info["label"], "按 %s · 摄像头直接做" % info["key"], info["color"])
 		_show_popup("看提示哦", Color(1.0, 0.62, 0.35))
-		return
-	var perfect := absf(best_dt) <= PERFECT_WIN
-	best_note["judged"] = "perfect" if perfect else "good"
-	combo += 1
-	max_combo = maxi(max_combo, combo)
-	if perfect:
-		n_perfect += 1
-		score += 100 + combo * 2
+	# status none：窗口外动作只当热身，不判定；hit 由信号处理
+
+func _on_note_hit(result: Dictionary) -> void:
+	var action: String = result["action"]
+	if result["perfect"]:
 		_show_popup("Perfect 太棒了！", Color(1.0, 0.78, 0.20))
 		play_sfx("coin", 1.0 + combo * 0.02, -10.0)
 	else:
-		n_good += 1
-		score += 60 + combo * 2
 		_show_popup("Good 很好！", Color(0.45, 0.90, 0.55))
 		play_sfx("success", 1.0, -10.0)
 	if action in HAND_ACTIONS:
 		play_sfx("punch", 1.5, -12.0)
 	elif PAD_X.has(action):
 		play_sfx("punch", 0.9, -14.0)
-	if combo in [8, 16, 24, 32, 48, 64, 96, 128]:
+	if result["combo_milestone"]:
 		play_sfx("combo", 1.0, -8.0)
 		_show_popup("连击 x%d！" % combo, Color(1.0, 0.55, 0.80))
 	burst.color = _fp_color(action) if view_mode == "fp" else ACTIONS[action]["color"]
@@ -1400,6 +1301,10 @@ func _do_action(action: String, at_song_t := -1.0) -> void:
 				.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 	burst.restart()
 	_flash_ring(ACTIONS[action]["color"])
+	_update_hud()
+
+func _on_note_missed(_note: Dictionary) -> void:
+	_show_popup("没关系，继续！", Color(0.75, 0.85, 1.0))
 	_update_hud()
 
 func _flash_ring(c: Color) -> void:
@@ -1622,14 +1527,8 @@ func _update_play(delta: float) -> void:
 				var tw2 := create_tween()
 				tw2.tween_property(prompt_panel, "scale", Vector2.ONE, 0.28) \
 					.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-	# Miss 结算
-	for n in notes:
-		if n["judged"] == "" and song_t > float(n["time"]) + GOOD_WIN:
-			n["judged"] = "miss"
-			n_miss += 1
-			combo = 0
-			_show_popup("没关系，继续！", Color(0.75, 0.85, 1.0))
-			_update_hud()
+	# Miss 结算（规则层逐个结算，表现经 note_missed 信号）
+	session.sweep_misses(song_t)
 	# 演示自动输入：多数 Perfect、一个 Good、一个 Miss 展示反馈
 	if demo:
 		var rel := 0
