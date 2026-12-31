@@ -148,5 +148,76 @@ func _init() -> void:
 		and dpts[1].x <= 1.31 and dpts[1].y >= -0.31)
 	_check("debug metrics parsed+clamped", float(dm.get("hips_y", 0.0)) == -0.24
 		and float(dm.get("wrist_l", 0.0)) <= 5.0 and not dm.has("bad"))
+
+	# 12. OpenSpec 事件质量字段：钳制/缺省/坏 confidence 丢弃计错
+	_events.clear()
+	var proto_before := pc.protocol_errors
+	pc._handle({"v": 2, "t": Time.get_ticks_msec() / 1000.0 - 100.0, "seq": 20,
+		"players": [{"id": 0, "status": "tracking", "calib": 1.0, "pose": {},
+			"events": [{"action": "SQUAT", "amplitude": 0.8, "event_id": 301,
+				"confidence": 1.7, "phase": "peak", "source": "camera",
+				"quality": {"visibility": 0.93, "stability": 2.0}}]}]})
+	_check("confidence clamped + quality fields", _events.size() == 1
+		and pc.last_event_confidence == 1.0 and pc.last_event_phase == "peak"
+		and pc.last_event_source == "camera"
+		and absf(float(pc.last_event_quality.get("visibility", 0.0)) - 0.93) < 0.001
+		and float(pc.last_event_quality.get("stability", 0.0)) == 1.0)
+	pc._handle({"v": 2, "t": Time.get_ticks_msec() / 1000.0 - 100.0, "seq": 21,
+		"players": [{"id": 0, "status": "tracking", "calib": 1.0, "pose": {},
+			"events": [{"action": "JUMP", "amplitude": 0.8, "event_id": 302,
+				"confidence": NAN},
+				{"action": "JUMP", "amplitude": 0.8, "event_id": 303,
+				"confidence": "high"}]}]})
+	_check("bad confidence dropped+counted", _events.size() == 1
+		and pc.protocol_errors == proto_before + 2)
+	pc._handle({"v": 2, "t": Time.get_ticks_msec() / 1000.0 - 100.0, "seq": 22,
+		"players": [{"id": 0, "status": "tracking", "calib": 1.0, "pose": {},
+			"events": [{"action": "PUNCH", "amplitude": 0.8, "event_id": 304}]}]})
+	_check("missing confidence default -1", _events.size() == 2
+		and pc.last_event_confidence == -1.0 and pc.last_event_phase == "")
+
+	# 13. 未知协议版本整帧丢弃
+	_events.clear()
+	proto_before = pc.protocol_errors
+	pc._handle({"v": 99, "t": Time.get_ticks_msec() / 1000.0 - 100.0, "seq": 23,
+		"players": [{"id": 0, "status": "tracking", "pose": {},
+			"events": [{"action": "SQUAT", "event_id": 305}]}]})
+	pc._handle({"v": "2", "t": Time.get_ticks_msec() / 1000.0 - 100.0, "seq": 24,
+		"players": [{"id": 0, "status": "tracking", "pose": {},
+			"events": [{"action": "SQUAT", "event_id": 306}]}]})
+	_check("unknown version dropped", _events.is_empty()
+		and pc.protocol_errors == proto_before + 2)
+
+	# 14. 序号缺口/重复/乱序 + 跟踪丢失 + 诊断/子系统
+	pc._handle({"v": 2, "t": Time.get_ticks_msec() / 1000.0 - 100.0, "seq": 29,
+		"players": [{"id": 0, "status": "tracking", "calib": 1.0, "pose": {}, "events": []}]})
+	var gaps_before := pc.seq_gaps
+	var ooo_before := pc.seq_out_of_order
+	for sq in [30, 33, 33, 31]:
+		pc._handle({"v": 2, "t": Time.get_ticks_msec() / 1000.0 - 100.0, "seq": sq,
+			"players": [{"id": 0, "status": "tracking", "calib": 1.0,
+				"pose": {}, "events": []}]})
+	_check("seq gaps/dup/ooo counted", pc.seq_gaps == gaps_before + 2
+		and pc.seq_duplicates >= 1 and pc.seq_out_of_order >= ooo_before + 2)
+	var lost_before := pc.tracking_lost_count
+	pc._handle({"v": 2, "t": Time.get_ticks_msec() / 1000.0 - 100.0, "seq": 34,
+		"players": [{"id": 0, "status": "lost", "calib": 1.0, "pose": {}, "events": []}]})
+	_check("tracking lost counted", pc.tracking_lost_count == lost_before + 1)
+	var diag := pc.diagnostics()
+	_check("diagnostics fields", diag.has("event_rate") and diag.has("seq_gaps")
+		and diag.has("protocol_errors") and diag.has("tracking_lost_count"))
+	var sub := pc.subsystem_status()
+	_check("subsystem five states", sub.size() == 5 and sub.has("camera")
+		and sub.has("pose") and sub.has("tracking") and sub.has("calibration")
+		and sub.has("transport") and sub["transport"] == "ok")
+
+	# 15. 感知重启：seq 回落清去重表，event_id 从头不被吞
+	_events.clear()
+	pc._handle({"v": 2, "t": Time.get_ticks_msec() / 1000.0 - 100.0, "seq": 1,
+		"players": [{"id": 0, "status": "tracking", "calib": 1.0, "pose": {},
+			"events": [{"action": "SQUAT", "amplitude": 0.8, "event_id": 301,
+				"confidence": 0.9}]}]})
+	_check("restart clears dedup", pc.perception_restarts >= 1
+		and _events.size() == 1)
 	print("SELFTEST ", "ALL PASS" if _fails == 0 else "%d FAIL" % _fails)
 	quit(1 if _fails > 0 else 0)

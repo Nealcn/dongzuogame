@@ -39,6 +39,8 @@ func _ready() -> void:
 	if not OS.has_feature("web"):
 		perception = PerceptionClient.new()
 		add_child(perception)
+		# 调试例外（OpenSpec 3.2）：延迟校准直连感知信号测原始事件时刻，
+		# 不经 InputRouter，避免会话/置信度过滤污染延迟样本。
 		perception.action_event.connect(_on_event)
 		cam_status = CameraStatus.new()
 		add_child(cam_status)

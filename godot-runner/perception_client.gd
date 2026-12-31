@@ -32,6 +32,19 @@ var frames_received := 0
 var frames_dropped := 0  # 积压/超限丢弃计数（stats/诊断）
 var pose_applied := 0
 var last_event := ""
+var last_event_confidence := -1.0  # -1=旧感知端未提供
+var last_event_phase := ""
+var last_event_quality := {}
+var last_event_source := ""
+var protocol_errors := 0
+var seq_gaps := 0
+var seq_out_of_order := 0
+var seq_duplicates := 0
+var tracking_lost_count := 0
+var perception_restarts := 0
+var events_received := 0
+var _last_seq := -1
+var _event_times: Array = []  # 最近事件接收时刻（事件率）
 var clock_offset := 0.0  # 游戏时钟 - 感知时钟（滑动窗口最小值估计）
 var last_latency_ms := -1.0
 var player_status: Array = [{}, {}]  # [{status, calib}, ...]
@@ -109,6 +122,56 @@ func calib_progress(player_id := 0) -> float:
 	if player_id >= 0 and player_id < player_status.size():
 		return clampf(_finite(player_status[player_id].get("calib"), 0.0), 0.0, 1.0)
 	return 0.0
+
+## 诊断指标（camera_check 显示）：事件率/序号/协议错误/跟踪丢失 + 感知端 stats 透传
+func diagnostics() -> Dictionary:
+	var now := now_game()
+	while not _event_times.is_empty() and now - float(_event_times[0]) > 10.0:
+		_event_times.pop_front()
+	var d := {"event_rate": _event_times.size() / 10.0,
+		"events_received": events_received,
+		"seq_gaps": seq_gaps, "seq_out_of_order": seq_out_of_order,
+		"seq_duplicates": seq_duplicates,
+		"tracking_lost_count": tracking_lost_count,
+		"protocol_errors": protocol_errors,
+		"perception_restarts": perception_restarts,
+		"frames_received": frames_received, "frames_dropped": frames_dropped,
+		"last_latency_ms": last_latency_ms}
+	for k in ["fps", "infer_ms", "drop"]:
+		if stats.has(k):
+			d[k] = stats[k]
+	var cam: Variant = stats.get("camera", {})
+	if cam is Dictionary:
+		d["camera_available"] = str(cam.get("state", "")) == "ready"
+		d["camera_state"] = str(cam.get("state", "unknown"))
+		d["frame_width"] = int(_finite(cam.get("width"), 0.0))
+		d["frame_height"] = int(_finite(cam.get("height"), 0.0))
+		d["read_timeout_count"] = int(_finite(cam.get("read_failures"), 0.0))
+	return d
+
+## 子系统独立状态：camera/pose/tracking/calibration/transport
+func subsystem_status() -> Dictionary:
+	var fresh := frames_received > 0 and now_game() - last_frame_at <= 2.0
+	var cam: Variant = stats.get("camera", {})
+	var cam_state := str(cam.get("state", "")) if cam is Dictionary else ""
+	var camera := "unknown"
+	if cam_state == "ready":
+		camera = "ok"
+	elif cam_state in ["unavailable", "timeout", "ended"]:
+		camera = "unavailable"
+	elif fresh:
+		camera = "ok"
+	var any_tracking := false
+	var any_calibrating := false
+	for i in range(player_status.size()):
+		var st := str(player_status[i].get("status", "absent"))
+		any_tracking = any_tracking or st == "tracking"
+		any_calibrating = any_calibrating or st == "calibrating"
+	return {"camera": camera,
+		"pose": "ok" if (any_tracking or any_calibrating) else ("unavailable" if fresh else "unknown"),
+		"tracking": "ok" if any_tracking else ("unavailable" if fresh else "unknown"),
+		"calibration": "ok" if any_tracking else ("calibrating" if any_calibrating else "unknown"),
+		"transport": "ok" if fresh else "disconnected"}
 
 static func _finite(v: Variant, fallback: float) -> float:
 	if v is int or v is float:
@@ -212,9 +275,50 @@ func _apply_pose(pose: Dictionary, target: Avatar) -> void:
 				Basis(q), prog_t.origin.lerp(mirror_t.origin, w2)))
 	pose_applied += 1
 
+## 帧序号观测：缺口/乱序/重复计数；序号回落到近 0 视为感知进程重启，
+## 清去重表（新进程 event_id 从头计，不清会吞新事件）。
+func _track_seq(seq_v: Variant) -> void:
+	var seq_f := _finite(seq_v, NAN)
+	if not is_finite(seq_f) or float(int(seq_f)) != seq_f or seq_f < 0.0:
+		return
+	var seq := int(seq_f)
+	if _last_seq < 0:
+		_last_seq = seq
+		return
+	if seq <= 1 and _last_seq > 10:
+		perception_restarts += 1
+		_seen_ids.clear()
+		_seen_ring.clear()
+		_seen_cursor = 0
+		_legacy_seen.clear()
+		_offset_samples.clear()
+		_last_seq = seq
+		GameLog.info("perception", "感知进程重启（seq %d），去重表已清" % seq)
+		return
+	if seq == _last_seq + 1:
+		pass
+	elif seq > _last_seq + 1:
+		seq_gaps += seq - _last_seq - 1
+	elif seq == _last_seq:
+		seq_duplicates += 1
+		seq_out_of_order += 1
+		return  # 重复帧不推进
+	else:
+		seq_out_of_order += 1
+		return  # 乱序旧帧不回退基准
+	_last_seq = seq
+
 func _handle(data: Dictionary) -> void:
+	# 协议版本校验：未知主版本整帧丢弃（事件不进判定），计协议错误。
+	# 缺失 v 按 v1 兼容；类型错误/非整数同样丢弃。
+	if data.has("v"):
+		var v_f := _finite(data.get("v"), NAN)
+		if not is_finite(v_f) or float(int(v_f)) != v_f or int(v_f) not in [1, 2]:
+			protocol_errors += 1
+			return
 	frames_received += 1
 	var recv := now_game()
+	_track_seq(data.get("seq"))
 	last_frame_at = recv
 	_last_frame_global = recv
 	# 时钟对齐：sample = recv - t_send = 真偏移 + 传输延迟，滑动窗口取最小。
@@ -265,7 +369,11 @@ func _handle(data: Dictionary) -> void:
 		if pid < 0 or pid >= MAX_PLAYERS or float(pid) != pid_f:
 			continue  # 坏 id 直接丢：旧实现 while 扩容可被 pid=1e9 撑爆内存
 		handled_players += 1
-		player_status[pid] = {"status": str(pl.get("status", "tracking")).left(24),
+		var prev_status := str(player_status[pid].get("status", "absent"))
+		var new_status := str(pl.get("status", "tracking")).left(24)
+		if prev_status == "tracking" and new_status in ["lost", "absent"]:
+			tracking_lost_count += 1
+		player_status[pid] = {"status": new_status,
 			"calib": clampf(_finite(pl.get("calib"), 1.0), 0.0, 1.0)}
 		_parse_debug(pl.get("debug", {}), pid, recv)
 		var pose := _parse_pose(pl.get("pose", {}))
@@ -315,6 +423,15 @@ func _handle_event(e: Dictionary, pid: int, recv: float) -> void:
 	if not (action_v is String) or action_v.is_empty() or action_v.length() > 32:
 		return
 	var action: String = action_v
+	# confidence：有限越界钳制；NaN/Infinity/类型错误丢弃事件并计协议错误。
+	# 缺失按缺省 -1（旧感知端），不据此丢弃。
+	var confidence := -1.0
+	if e.has("confidence"):
+		var c_f := _finite(e.get("confidence"), NAN)
+		if not is_finite(c_f):
+			protocol_errors += 1
+			return
+		confidence = clampf(c_f, 0.0, 1.0)
 	if e.has("event_id"):
 		var eid_f := _finite(e.get("event_id"), NAN)
 		if not is_finite(eid_f):
@@ -345,6 +462,23 @@ func _handle_event(e: Dictionary, pid: int, recv: float) -> void:
 	# 延迟校准补偿：动作到阈值的系统性滞后，判定时刻整体提前
 	t_event_game -= clampi(GameSettings.latency_offset_ms, -300, 300) / 1000.0
 	var amp := clampf(_finite(e.get("amplitude"), 0.0), 0.0, 1.0)
+	# 质量字段在信号发出前写入，消费方在 handler 里读 last_event_*
+	last_event_confidence = confidence
+	var phase_v: Variant = e.get("phase", "")
+	last_event_phase = phase_v if phase_v in ["started", "peak", "completed"] else ""
+	var source_v: Variant = e.get("source", "")
+	last_event_source = source_v if source_v in ["camera", "simulator"] else ""
+	last_event_quality = {}
+	var q_v: Variant = e.get("quality", {})
+	if q_v is Dictionary:
+		for qk in ["visibility", "stability"]:
+			var q_f := _finite(q_v.get(qk), NAN)
+			if is_finite(q_f):
+				last_event_quality[qk] = clampf(q_f, 0.0, 1.0)
+	events_received += 1
+	_event_times.append(recv)
+	if _event_times.size() > 600:
+		_event_times = _event_times.slice(_event_times.size() - 600)
 	last_event = "P%d %s amp=%.2f lat=%.0fms" % [pid + 1, action,
 		amp, maxf(last_latency_ms, 0.0)]
 	GameLog.debug("perception", "EVENT " + last_event)

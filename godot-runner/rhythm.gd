@@ -107,6 +107,8 @@ var fp_hand_flash := {}
 var fp_hand_rings := {}  # action -> Node3D 四方位目标圈
 var avatar: Avatar
 var perception: PerceptionClient
+var input_router  # InputRouter 实例（约定 API，动态调用兼容同事并行实现）
+var _router_session := -1
 var gesture: GestureNav
 var cam: Camera3D
 var arch: MeshInstance3D
@@ -300,7 +302,7 @@ func _ready() -> void:
 		add_child(perception)
 		perception.attach(avatar)  # 阶段0：骨骼镜像；fp 模式作左下真实动作预览，
 		# leader 模式是示范者不镜像（_process 按 view_mode 开关 mirror_active）
-		perception.action_event.connect(_on_perception_event)
+		_bind_input_router()
 		gesture = GestureNav.new()
 		ui_layer.add_child(gesture)
 		gesture.setup(perception)
@@ -1198,6 +1200,7 @@ func _enter_state(st: String) -> void:
 	if not _sm.go(st):
 		return
 	state_t = 0.0
+	_sync_router_session()
 	panel.visible = st in ["ready", "result"]
 	count_label.visible = st == "countin"
 	prompt_panel.visible = view_mode == "leader" and st in ["countin", "play"]
@@ -1385,6 +1388,27 @@ func _flash_ring(c: Color) -> void:
 	var tw := create_tween()
 	tw.tween_property(ring, "scale", Vector2.ONE, 0.25)
 
+
+# InputRouter 收口（OpenSpec 3.2/3.3）：动作事件只经路由消费，不再直连感知信号。
+# session_active 只表达「正式判定开关」；非 play 时路由仍转发手势导航/PAUSE 等
+# 控制事件，本场景原有状态守卫不变，故菜单手势与暂停恢复行为与改前等价。
+# min_confidence=0 为默认不过滤（置信度过滤可配置，暂不启用以免改变判定）。
+func _bind_input_router() -> void:
+	input_router = InputRouter.new()
+	input_router.min_confidence = 0.0
+	input_router.bind(perception)
+	input_router.action_event.connect(_on_perception_event)
+	_router_session = -1
+	_sync_router_session()
+
+func _sync_router_session() -> void:
+	if input_router == null:
+		return
+	var on := 1 if state == "play" else 0
+	if on != _router_session:
+		_router_session = on
+		input_router.set_session_active(on == 1)
+
 func _on_perception_event(action_name: String, amplitude: float, t_event_game: float, _player_id: int) -> void:
 	# 选歌/结算手势导航优先，不进音符判定
 	if gesture != null and gesture.active:
@@ -1509,6 +1533,7 @@ func _unhandled_input(event: InputEvent) -> void:
 func _process(delta: float) -> void:
 	if gesture != null:
 		gesture.set_active(state in ["ready", "result"] and not paused_game)
+	_sync_router_session()
 	_adaptive_tick()
 	if perception != null:
 		perception.mirror_active = view_mode == "fp"

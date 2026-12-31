@@ -44,6 +44,8 @@ var timer_left := ROUND_TIME
 var last_bomb_beat := -99
 var best_score := 0
 var perception: PerceptionClient
+var input_router  # InputRouter 实例（约定 API，动态调用兼容同事并行实现）
+var _router_session := -1
 var cam_status: CameraStatus
 var gesture: GestureNav
 var bgm: AudioStreamPlayer
@@ -89,7 +91,7 @@ func _ready() -> void:
 	if not OS.has_feature("web"):
 		perception = PerceptionClient.new()
 		add_child(perception)
-		perception.action_event.connect(_on_perception_event)
+		_bind_input_router()
 	cam_status = CameraStatus.new()
 	add_child(cam_status)
 	cam_status.setup(perception, 1)
@@ -209,6 +211,7 @@ func _process(delta: float) -> void:
 			return
 	if gesture != null:
 		gesture.set_active(state in ["ready", "result"] and not paused)
+	_sync_router_session()
 	if paused:
 		queue_redraw()
 		return
@@ -395,6 +398,27 @@ func _update_effects(delta: float) -> void:
 		pp["life"] = float(pp["life"]) - delta
 		if float(pp["life"]) <= 0.0:
 			popups.remove_at(i)
+
+
+# InputRouter 收口（OpenSpec 3.2/3.3）：动作事件只经路由消费，不再直连感知信号。
+# session_active 只表达「正式判定开关」；非 play 时路由仍转发手势导航/PAUSE 等
+# 控制事件，本场景原有状态守卫不变，故菜单手势与暂停恢复行为与改前等价。
+# min_confidence=0 为默认不过滤（置信度过滤可配置，暂不启用以免改变判定）。
+func _bind_input_router() -> void:
+	input_router = InputRouter.new()
+	input_router.min_confidence = 0.0
+	input_router.bind(perception)
+	input_router.action_event.connect(_on_perception_event)
+	_router_session = -1
+	_sync_router_session()
+
+func _sync_router_session() -> void:
+	if input_router == null:
+		return
+	var on := 1 if state == "play" and not paused else 0
+	if on != _router_session:
+		_router_session = on
+		input_router.set_session_active(on == 1)
 
 func _on_perception_event(action_name: String, _amplitude: float, _t_event: float, pid: int) -> void:
 	if gesture != null and gesture.active:

@@ -2,7 +2,9 @@ extends Control
 ## 摄像头验证页：左骨骼叠加（感知 debug 点，不传画面流）+ 动作计数 +
 ## 延迟/FPS/推理 + 阈值条，右角色实时镜像。摄像头联调第一站：
 ## 看骨骼稳不稳、动作准不准、阈值离触发还差多少，不用进游戏猜。
-## Esc 返回首页 · R 清空计数 · Tab 切换单/双人期望。
+## Esc 返回首页 · R 清空计数 · Tab 切换单/双人期望 · T 重启感知（重新校准，
+## 也可点骨骼面板右下按钮）。提示：最近事件置信/阶段/可见、事件率与序号
+## 缺口错序、人像丢失、设备/帧尺寸/读取超时、站位提示（OpenSpec 3.1/3.4/4.2/4.3/4.5）。
 ## --demo-check 合成数据演示（截图用）；--shot=/path 出图。
 
 const ACTIONS := [
@@ -36,6 +38,14 @@ var avatar: Avatar
 var counts := {}
 var last_action := ""
 var last_flash := 0.0
+var last_confidence := -1.0  # 最近事件置信度，-1=未知（旧感知端未提供）
+var last_phase := ""         # started/peak/completed，空=未知
+var last_visibility := -1.0  # 最近事件 quality.visibility，-1=未知
+var last_source := ""        # camera/simulator，空=未知
+var _retry_rect := Rect2()   # 「T 重启感知」按钮命中区（_draw 时登记）
+var _retry_msg := ""         # 重启反馈文案（临时覆盖提示行）
+var _retry_msg_t := 0.0
+var _restarting := false
 var demo := false
 var shot_path := ""
 var _demo_debug := {}
@@ -56,6 +66,8 @@ func _ready() -> void:
 		perception = PerceptionClient.new()
 		add_child(perception)
 		perception.attach(avatar)
+		# 调试例外（OpenSpec 3.2）：验证页直连感知信号看原始事件与质量字段，
+		# 不经 InputRouter，避免会话/置信度过滤掩盖待提示的问题。
 		perception.action_event.connect(_on_event)
 	if demo:
 		_setup_demo()
@@ -117,6 +129,10 @@ func _setup_demo() -> void:
 		"RAISE_RIGHT": 1, "PUNCH": 3, "BALANCE": 1, "HIGH_KNEE": 6, "PAUSE": 1}
 	last_action = "SQUAT"
 	last_flash = 1.0
+	last_confidence = 0.86
+	last_phase = "peak"
+	last_visibility = 0.93
+	last_source = "camera"
 	var pts := PackedVector2Array([
 		Vector2(0.5, 0.30), Vector2(0.58, 0.39), Vector2(0.42, 0.39),
 		Vector2(0.62, 0.52), Vector2(0.38, 0.52),
@@ -137,10 +153,235 @@ func _on_event(action: String, _amp: float, _t: float, _pid: int) -> void:
 	counts[action] = int(counts.get(action, 0)) + 1
 	last_action = action
 	last_flash = 1.0
+	# 约定 API（同事并行实现）：事件质量字段在信号发出前已写入感知端；
+	# 用 get() 动态读取，旧感知端缺失时显示未知而不是报错。
+	if perception != null:
+		last_confidence = _as_float(perception.get("last_event_confidence"), -1.0)
+		last_phase = str(perception.get("last_event_phase") or "")
+		last_source = str(perception.get("last_event_source") or "")
+		last_visibility = -1.0
+		var quality: Variant = perception.get("last_event_quality")
+		if quality is Dictionary:
+			last_visibility = _as_float(quality.get("visibility"), -1.0)
+
+static func _as_float(v: Variant, fallback: float) -> float:
+	if v is int or v is float:
+		var f := float(v)
+		if is_finite(f):
+			return f
+	return fallback
+
+# ---------- 提示数据（约定 API，缺失字段显示未知） ----------
+
+func _diagnostics() -> Dictionary:
+	if demo:
+		return {"event_rate": 0.8, "seq_gaps": 2, "seq_out_of_order": 1,
+			"tracking_lost_count": 3, "protocol_errors": 0, "fps": 29.8,
+			"infer_ms": 18.4, "camera_available": true, "frame_width": 1280,
+			"frame_height": 720, "read_timeout_count": 0}
+	if perception != null and perception.has_method("diagnostics"):
+		var d: Variant = perception.call("diagnostics")
+		if d is Dictionary:
+			return d
+	return {}
+
+func _subsystem() -> Dictionary:
+	if demo:
+		return {"camera": "ok", "pose": "ok", "tracking": "ok",
+			"calibration": "ok", "transport": "ok"}
+	if perception != null and perception.has_method("subsystem_status"):
+		var d: Variant = perception.call("subsystem_status")
+		if d is Dictionary:
+			return d
+	return {}
+
+## 先查 diagnostics 再查 stats（感知端 stats 透传），都没有返回 null
+func _diag_value(diag: Dictionary, keys: Array) -> Variant:
+	for k in keys:
+		if diag.has(k) and diag[k] != null:
+			return diag[k]
+	if perception != null:
+		for k in keys:
+			if perception.stats.has(k) and perception.stats[k] != null:
+				return perception.stats[k]
+	return null
+
+func _fmt_count(v: Variant) -> String:
+	var f := _as_float(v, NAN)
+	return "--" if not is_finite(f) else str(int(f))
+
+## 子系统/设备状态词 -> 可用/不可用/未知（认不出的词不猜，返回空串走下一来源）
+static func _status_word(v: Variant) -> String:
+	if v is bool:
+		return "可用" if v else "不可用"
+	if v is Dictionary:
+		for k in ["state", "status", "ok", "available"]:
+			if v.has(k):
+				var w := _status_word(v[k])
+				if w != "":
+					return w
+		return ""
+	var t := str(v).to_lower()
+	if t in ["ok", "available", "connected", "running", "tracking", "ready", "true"]:
+		return "可用"
+	if t in ["unavailable", "disconnected", "error", "failed", "no_frame",
+			"not_found", "stopped", "false"]:
+		return "不可用"
+	if t in ["unknown", ""]:
+		return "未知"
+	return ""
+
+func _device_text(state: String, diag: Dictionary, sub: Dictionary) -> String:
+	var word := _status_word(sub.get("camera"))
+	if word == "" or word == "未知":
+		var explicit := _status_word(_diag_value(diag, ["camera_available",
+			"device_available", "camera_ok", "device_ok", "camera_connected",
+			"camera_state", "device_state", "camera_status"]))
+		if explicit != "":
+			word = explicit
+	if word == "" or word == "未知":
+		# 有帧在进说明设备可用；断连时分不清设备/进程问题，保持未知
+		word = "未知" if state == "disconnected" else "可用"
+	return word
+
+func _frame_size_text(diag: Dictionary) -> String:
+	var w := _as_float(_diag_value(diag, ["frame_width", "width", "frame_w"]), 0.0)
+	var h := _as_float(_diag_value(diag, ["frame_height", "height", "frame_h"]), 0.0)
+	if w > 0.0 and h > 0.0:
+		return "%dx%d" % [int(w), int(h)]
+	var res: Variant = _diag_value(diag, ["resolution", "frame_size"])
+	if res is String and res != "":
+		return res
+	if res is Array and res.size() == 2:
+		return "%dx%d" % [int(_as_float(res[0], 0.0)), int(_as_float(res[1], 0.0))]
+	if res is Vector2i:
+		return "%dx%d" % [res.x, res.y]
+	return "未知"
+
+func _read_timeout_text(diag: Dictionary) -> String:
+	var v: Variant = _diag_value(diag, ["read_timeout_count", "read_timeouts",
+		"timeout_count", "camera_read_timeout", "read_timeout"])
+	if v == null:
+		return "未知"
+	if v is bool:
+		return "有" if v else "无"
+	if v is int or v is float:
+		return "%d 次" % int(v)
+	return str(v) if str(v) != "" else "未知"
+
+## 站位提示：由 13 点 debug 骨骼判断，返回 [文案, 是否良好]。
+## 左右以镜像显示为准（用户看到的骨架偏哪边就往反方向挪）。
+func _stance_hint() -> Array:
+	var pts: PackedVector2Array = _debug(0).get("points", PackedVector2Array())
+	if pts.size() < 13:
+		return ["站位：等待骨骼 · 站到镜头前约 1.5 米", false]
+	var head := pts[0]
+	var ankle_y := maxf(pts[11].y, pts[12].y)
+	var height := ankle_y - head.y
+	var cx_mirror := 1.0 - (pts[1].x + pts[2].x + pts[7].x + pts[8].x) / 4.0
+	if head.y < 0.03:
+		return ["站位：头出框 · 后退一步或降低镜头", false]
+	if ankle_y > 0.99:
+		return ["站位：脚出框 · 后退一步或抬高镜头", false]
+	if head.y < 0.09:
+		return ["站位：头太靠上 · 后退半步", false]
+	if ankle_y > 0.95:
+		return ["站位：脚太靠下 · 后退半步", false]
+	if height > 0.93:
+		return ["站位：离镜头太近 · 后退一步", false]
+	if height < 0.48:
+		return ["站位：离镜头太远 · 向前一步", false]
+	if cx_mirror < 0.36:
+		return ["站位：人偏左 · 向右移一步", false]
+	if cx_mirror > 0.64:
+		return ["站位：人偏右 · 向左移一步", false]
+	for wi in [5, 6]:
+		if pts[wi].x < 0.01 or pts[wi].x > 0.99 or pts[wi].y < 0.01:
+			return ["站位：手出框 · 向中间收一点", false]
+	return ["站位：全身入镜 · 位置很好", true]
+
+## 可执行提示文案：说清问题 + 下一步做什么（4.5）
+func _diagnosis_text(state: String, diag: Dictionary, stance_ok: bool) -> String:
+	if _retry_msg_t > 0.0 and _retry_msg != "":
+		return _retry_msg
+	match state:
+		"disconnected":
+			return "提示：未收到感知帧 · 查连接后按 T 重启"
+		"no_frame":
+			return "提示：画面中断 · 查遮挡连接或按 T 重启"
+		"no_person":
+			return "提示：未检测到人 · 站到镜头前全身入框"
+		"calibrating":
+			return "提示：校准中 · 站直不动约 2 秒"
+		"waiting":
+			return "提示：双人未就位 · 两人左右站好"
+		"swapped":
+			return "提示：双人换位 · 回到各自左右位置"
+	var proto := int(_as_float(diag.get("protocol_errors"), 0.0))
+	var gaps := int(_as_float(diag.get("seq_gaps"), 0.0))
+	var ooo := int(_as_float(diag.get("seq_out_of_order"), 0.0))
+	var lost := int(_as_float(diag.get("tracking_lost_count"), 0.0))
+	if proto > 0:
+		return "提示：协议错误 %d · 按 T 重启感知" % proto
+	if gaps > 0 or ooo > 0:
+		return "提示：传输丢包/错序 · 查 USB 与网络连接"
+	if lost > 0:
+		return "提示：人像丢失 %d 次 · 保持全身入镜" % lost
+	if not stance_ok:
+		return "提示：按上方站位提示调整后开始游戏"
+	return "提示：识别正常 · 可开始游戏"
+
+func _show_retry_msg(msg: String) -> void:
+	_retry_msg = msg
+	_retry_msg_t = 6.0
+
+## 重试入口：重启感知进程（顺带重新校准）。外部手动进程不抢，自动启动
+## 关闭时不擅自改设置，只给可执行提示。
+func _retry_perception() -> void:
+	if _restarting:
+		return
+	if demo:
+		_show_retry_msg("提示：演示模式 · 无需重启感知")
+		return
+	var sup := PerceptionSupervisor.ensure(get_tree())
+	if sup.state == "external":
+		_show_retry_msg("提示：外部感知运行中 · 请手动重启它")
+		return
+	if sup.state == "disabled":
+		_show_retry_msg("提示：感知自动启动已关 · 到设置中打开")
+		return
+	_restarting = true
+	_show_retry_msg("提示：正在重启感知 · 请站直等待校准")
+	sup.stop()
+	# 等帧龄超过守护的「外部进程」判定（1.5 秒），否则 start 会误判不拉起
+	await get_tree().create_timer(1.6).timeout
+	if not is_inside_tree():
+		return
+	sup.restart_count = 0
+	sup.start()
+	_restarting = false
+	match sup.state:
+		"starting", "running", "external":
+			_show_retry_msg("提示：感知重启中 · 站直等待校准")
+		"not_found":
+			_show_retry_msg("提示：未找到感知程序 · 检查程序文件")
+		"failed":
+			_show_retry_msg("提示：感知启动失败 · 查摄像头占用")
+		_:
+			_show_retry_msg("提示：已请求重启 · 站直等待校准")
+
+func _gui_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.pressed \
+			and event.button_index == MOUSE_BUTTON_LEFT \
+			and _retry_rect.has_point(event.position):
+		_retry_perception()
+		accept_event()
 
 func _process(delta: float) -> void:
 	if last_flash > 0.0:
 		last_flash = maxf(last_flash - delta * 1.4, 0.0)
+	if _retry_msg_t > 0.0:
+		_retry_msg_t -= delta
 	queue_redraw()
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -155,6 +396,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		KEY_TAB:
 			if perception != null:
 				perception.expected_players = 3 - perception.expected_players
+		KEY_T:
+			_retry_perception()
 
 func _debug(pid: int) -> Dictionary:
 	if demo:
@@ -258,19 +501,29 @@ func _draw() -> void:
 	var state_col := GREEN if state == "tracking" else ORANGE
 	draw_circle(Vector2(252, 42), 9, state_col)
 	_txt(STATE_TEXT.get(state, state), Vector2(272, 54), 22, MUTED)
-	_txt("Esc 返回 · R 清空计数 · Tab 单/双人", Vector2(880, 54), 18, MUTED)
+	_txt("Esc 返回 · R 清空计数 · Tab 单/双人 · T 重启感知", Vector2(796, 54), 18, MUTED)
 	# 左：骨骼叠加
 	var panel := Rect2(40, 84, 600, 430)
 	_rect(panel, Color(0.10, 0.13, 0.18), 18)
 	_txt("骨骼叠加（绿左 · 橙右）", panel.position + Vector2(18, 34), 18, Color(0.85, 0.88, 0.92))
-	var view := Rect2(panel.position + Vector2(110, 40), Vector2(380, 380))
+	var view := Rect2(panel.position + Vector2(110, 40), Vector2(380, 320))
 	# 取景参考框：全身应完整落在框内
 	draw_rect(view, Color(1, 1, 1, 0.25), false, 2.0)
 	_draw_skeleton(view, 1, 0.45)
 	_draw_skeleton(view, 0, 1.0)
 	if _debug(0).is_empty():
-		_txt_c("等待骨骼数据", panel.get_center().x, panel.get_center().y, 26, Color(0.8, 0.84, 0.9))
-		_txt_c("站到镜头前约 1.5 米，全身入框", panel.get_center().x, panel.get_center().y + 38, 18, Color(0.65, 0.7, 0.78))
+		_txt_c("等待骨骼数据", panel.get_center().x, panel.get_center().y - 30, 26, Color(0.8, 0.84, 0.9))
+		_txt_c("站到镜头前约 1.5 米，全身入框", panel.get_center().x, panel.get_center().y + 8, 18, Color(0.65, 0.7, 0.78))
+	# 站位 + 提示条（面板底部）：可执行提示 + 重试入口
+	var stance := _stance_hint()
+	_rect(Rect2(panel.position + Vector2(12, 368), Vector2(576, 52)), Color(1, 1, 1, 0.07), 12)
+	_txt(str(stance[0]), panel.position + Vector2(26, 390), 16,
+		Color(0.55, 0.95, 0.65) if stance[1] else Color(1.0, 0.78, 0.45))
+	_txt(_diagnosis_text(state, _diagnostics(), bool(stance[1])),
+		panel.position + Vector2(26, 412), 16, Color(0.85, 0.88, 0.92))
+	_retry_rect = Rect2(panel.position + Vector2(412, 376), Vector2(164, 36))
+	_rect(_retry_rect, ACCENT, 18)
+	_txt_c("T 重启感知", _retry_rect.get_center().x, _retry_rect.get_center().y + 6, 16, Color.WHITE)
 	# 右：镜像标题（3D 视口在上方）
 	_txt("角色镜像", Vector2(678, 116), 18, Color.WHITE)
 	# 底部：计数 + 指标 + 阈值
@@ -290,12 +543,35 @@ func _draw() -> void:
 		dropped = perception.frames_dropped
 		calib = perception.calib_progress(0)
 	var m: Dictionary = _debug(0).get("metrics", {})
-	_txt("感知 %.1f FPS · 推理 %.1f ms · 延迟 %s · 帧 %d · 丢 %d · 校准 %d%% · 躯干 %.2fm · 缩放 %.2f" % [
-		float(stats.get("fps", 0.0)), float(stats.get("infer_ms", 0.0)),
+	var diag := _diagnostics()
+	var sub := _subsystem()
+	var fps := _as_float(diag.get("fps"), _as_float(stats.get("fps"), 0.0))
+	var infer := _as_float(diag.get("infer_ms"), _as_float(stats.get("infer_ms"), 0.0))
+	_txt("%.1f FPS · 推理 %.1f ms · 延迟 %s · 帧 %d · 丢 %d · 校准 %d%%" % [
+		fps, infer,
 		("%.0f ms" % latency) if latency >= 0.0 else "--",
-		frames, dropped, int(calib * 100),
-		float(m.get("torso", 0.0)), float(m.get("scale", 1.0))],
-		Vector2(40, 686), 19, INK)
+		frames, dropped, int(calib * 100)],
+		Vector2(40, 686), 18, INK)
+	var rate := _as_float(diag.get("event_rate"), NAN)
+	_txt("事件 %s/秒 · 序号缺口 %s · 错序 %s · 人像丢失 %s · 协议错误 %s · 躯干 %.2fm" % [
+		("--" if not is_finite(rate) else "%.1f" % rate),
+		_fmt_count(diag.get("seq_gaps")), _fmt_count(diag.get("seq_out_of_order")),
+		_fmt_count(diag.get("tracking_lost_count")),
+		_fmt_count(diag.get("protocol_errors")), float(m.get("torso", 0.0))],
+		Vector2(40, 712), 17, MUTED)
+	# 最近事件质量（3.1）+ 设备状态（4.2），缺失显示未知/--
+	var phase_text: String = {"started": "开始", "peak": "峰值",
+		"completed": "完成"}.get(last_phase, last_phase if last_phase != "" else "未知")
+	var source_text: String = {"camera": "摄像头", "simulator": "模拟器"}.get(last_source, "")
+	_txt("最近 %s · 置信 %s · 阶段 %s · 可见 %s%s" % [
+		last_action if last_action != "" else "--",
+		("--" if last_confidence < 0.0 else "%.2f" % last_confidence), phase_text,
+		("--" if last_visibility < 0.0 else "%.2f" % last_visibility),
+		(" · " + source_text) if source_text != "" else ""],
+		Vector2(678, 686), 18, ORANGE if last_flash > 0.0 else INK)
+	_txt("设备 %s · 帧 %s · 读取超时 %s" % [_device_text(state, diag, sub),
+		_frame_size_text(diag), _read_timeout_text(diag)],
+		Vector2(678, 712), 17, MUTED)
 	# 动作计数（右下两列）
 	var cx := 678.0
 	for i in ACTIONS.size():

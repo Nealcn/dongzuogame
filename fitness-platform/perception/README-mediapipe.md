@@ -24,10 +24,16 @@ Python 3.10–3.12 兼容性最好；3.13 若装不上 mediapipe，装一个 3.1
    控制台应打印对应 `EVENT`，游戏里 Avatar 同步镜像。
    - 左右反了：加 `--flip-x` 重跑（STEP/HAND 左右映射随之自动一致）。
    - 摄像头序号不对：`--camera 1` 试。
-   - 判定太灵/太钝：改 `mediapipe_source.py` 里 `ActionDetector` 阈值
+   - 判定太灵/太钝：改 `perception_config.json` 里的阈值/冷却/滤波参数
      （蹲髋降 0.18m、举手腕高过肩 0.25m、出拳腕速 1.6m/s；
      STEP 抬脚峰值 0.07m/外侧边界约 0.19m、HAND 上方位离中线 0.20m/
-     下方位 0.36m，均为保守初值，待真人实测回写）。
+     下方位 0.36m，均为保守初值，待真人实测回写），无需改代码；
+     `--config 其它.json` 可指定配置文件，损坏自动回退默认。
+   - 校准基线可保存复用：`--calibration-file cal.json`（首次校准后保存，
+     下次直接加载；文件损坏/版本不兼容回退重新校准）。
+   - 离线回放回归：`python perception/replay.py perception/replay_samples/normal_actions.jsonl`
+     输出事件序列与误触发/漏触发/跟踪丢失/P50/P95 指标，格式见
+     `docs/replay-format.md`。
 
 ## 说明
 - 输出协议 v2 UDP 127.0.0.1:9527，与模拟器完全一致，游戏层无感知切换。

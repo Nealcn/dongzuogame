@@ -225,6 +225,36 @@ func _init() -> void:
 	_check("gesture setting off", gn.candidate == "")
 	GameSettings.gesture_nav = true
 	gn.free()
+
+	# InputRouter 实例路由：会话过滤/置信度过滤（默认不过滤）/控制事件直通
+	var fake := PerceptionClient.new()
+	root.add_child(fake)
+	var router := InputRouter.new()
+	var routed: Array = []
+	router.action_event.connect(func(a: String, _amp: float, _t: float, _pid: int) -> void:
+		routed.append(a))
+	router.bind(fake)
+	fake.last_event_confidence = 0.3
+	fake.action_event.emit("SQUAT", 0.8, 0.0, 0)
+	_check("router default no confidence filter", routed == ["SQUAT"])
+	router.min_confidence = 0.5
+	fake.action_event.emit("SQUAT", 0.8, 0.0, 0)
+	fake.last_event_confidence = -1.0
+	fake.action_event.emit("JUMP", 0.8, 0.0, 0)
+	_check("router confidence filter, unknown kept",
+		routed == ["SQUAT", "JUMP"] and router.filtered_confidence == 1)
+	router.min_confidence = 0.0
+	router.set_session_active(false)
+	fake.action_event.emit("SQUAT", 0.8, 0.0, 0)
+	fake.action_event.emit("RAISE_LEFT", 0.8, 0.0, 0)
+	fake.action_event.emit("PAUSE", 0.8, 0.0, 0)
+	_check("router session filter, control passes",
+		routed == ["SQUAT", "JUMP", "RAISE_LEFT", "PAUSE"]
+		and router.filtered_session == 1)
+	router.set_session_active(true)
+	fake.action_event.emit("SQUAT", 0.8, 0.0, 0)
+	_check("router session resume", routed.size() == 5)
+	fake.queue_free()
 	print("ARCH SELFTEST %d checks, %s" % [_count,
 		"ALL PASS" if _fails == 0 else "%d FAIL" % _fails])
 	quit(1 if _fails > 0 else 0)

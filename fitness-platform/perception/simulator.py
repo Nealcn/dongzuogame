@@ -13,6 +13,22 @@ import time
 LOOP = 13.0  # 一轮动作循环秒数
 
 
+def enrich_event(e):
+    """与真实感知端一致的事件字段：confidence/phase/quality/source。
+    confidence 由 amplitude 裕度单调推导（模拟器无真实可见度，quality=1）。"""
+    amp = max(0.0, min(1.0, float(e.get("amplitude", 0.5))))
+    margin = max(0.0, amp - 0.5) * 2.0
+    e = dict(e)
+    e["confidence"] = round(0.5 + 0.5 * (1.0 - math.exp(-margin)), 3)
+    e["phase"] = {"STEP_1": "completed", "STEP_2": "completed",
+                  "STEP_3": "completed", "STEP_4": "completed",
+                  "PAUSE": "completed", "PUNCH": "peak"}.get(
+                      e.get("action"), "started")
+    e["quality"] = {"visibility": 1.0, "stability": 1.0}
+    e["source"] = "simulator"
+    return e
+
+
 def base_pose():
     return {"hips_y": 0.0, "bones": {
         "leftUpperArm": [72.0, 0.0, 0.0],
@@ -112,7 +128,8 @@ def debug_at(pose):
                "ankle_l": round(max(hy, 0.0) * 0.5, 3),
                "ankle_r": round(max(hy, 0.0) * 0.5, 3),
                "thigh_l": round(b.get("leftUpperLeg", [0.0])[0], 1),
-               "thigh_r": round(b.get("rightUpperLeg", [0.0])[0], 1)}
+               "thigh_r": round(b.get("rightUpperLeg", [0.0])[0], 1),
+               "torso": 0.55, "scale": 1.0, "cal_quality": 1.0}
     return {"points": [[round(x, 3), round(y, 3)] for x, y in pts],
             "metrics": metrics}
 
@@ -155,6 +172,7 @@ def main():
         for pid in range(args.players):
             pose, events = pose_at(elapsed * args.speed + pid * 2.5)
             for e in events:
+                e = enrich_event(e)
                 event_seq += 1
                 e["event_id"] = event_seq
                 e["src_seq"] = frame

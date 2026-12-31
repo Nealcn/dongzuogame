@@ -16,7 +16,7 @@
 
 ```json
 {
-  "v": 1,
+  "v": 2,
   "t": 12345.678,
   "pose": {
     "hips_y": -0.21,
@@ -28,14 +28,16 @@
   },
   "seq": 1234,
   "events": [
-    {"action": "SQUAT", "amplitude": 0.85, "event_id": 42, "src_seq": 1234, "t_event": 12345.558}
+    {"action": "SQUAT", "amplitude": 0.85, "confidence": 0.85, "phase": "started",
+     "quality": {"visibility": 0.95, "stability": 0.9}, "source": "camera",
+     "event_id": 42, "src_seq": 1234, "t_event": 12345.558, "player_id": 0}
   ]
 }
 ```
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
-| `v` | int | 协议版本，当前 1 |
+| `v` | int | 协议版本，当前 2 |
 | `t` | float | 感知层单调墙钟秒（time.monotonic），时钟对齐用；视频模式也必须是墙钟不是视频时间轴 |
 | `seq` | int | 帧序号递增 |
 | `events[].event_id` | int | 事件全局递增 ID，游戏端唯一去重依据 |
@@ -46,6 +48,11 @@
 | `events` | array | 本帧触发的动作事件，可为空 |
 | `events[].action` | string | 见动作表 |
 | `events[].amplitude` | float | 动作幅度 0~1（蹲深/跳高/拳速归一化），影响动画强度与得分 |
+| `events[].confidence` | float | 判定置信度 0~1（钳制）：刚过阈值约 0.5，随阈值裕度单调上升趋近 1，关键关节可见度低时打折。缺失时接收端按缺省处理（不据此丢弃） |
+| `events[].phase` | string | `started`/`peak`/`completed`，标单事件的触发点性质（见下） |
+| `events[].quality.visibility` | float | 该动作关键关节最小可见度 0~1；无可见度数据视为 1.0 |
+| `events[].quality.stability` | float | 髋中心运动平稳度 0~1（抖动/跳变拉低）；模拟器恒 1.0 |
+| `events[].source` | string | `camera`（真实感知）/ `simulator`（模拟器） |
 
 ## 标准骨骼名
 
@@ -97,3 +104,28 @@ Tasks PoseLandmarker（num_poses=2，需 pose_landmarker.task 模型文件），
 metrics 为阈值指标（hips_y/knee_*/wrist_*/ankle_*/thigh_*，米/度，
 相对校准基线）。游戏端 `camera_check.tscn` 骨骼叠加+计数+阈值条消费，
 解析逐项校验钳制。模拟器同步合成 debug。
+
+## 事件质量字段（2026-12-31，OpenSpec 1.1/1.6）
+
+每动作仍只发**一个**事件（不发 started/peak/completed 三段，避免重复计分），
+`phase` 只标触发点：阈值穿越类（SQUAT/JUMP/RAISE_*/HAND_*/BALANCE/HIGH_KNEE）
+为 `started`；速度峰值类 PUNCH 为 `peak`；动作完成时刻触发的 STEP_1..4
+（落脚）与 PAUSE（保持满 0.8s）为 `completed`。接收端不得假设三段齐全。
+
+可见度门控：感知端按动作关键关节集合取最小 `visibility`，低于 0.5
+（配置 `vis_min`）不触发该动作；可见度恢复且动作仍在进行时补发，
+候选超过 3 秒（`candidate_timeout`）取消，须先复位。无可见度数据
+（旧模型/模拟器）视为 1.0。校准同样跳过低可见帧，有效样本 ≥15 才完成。
+
+校准基线字段（感知端内部 + `--calibration-file` 版本化保存，不随帧发送）：
+`hip_y/ankle_y/torso/hip_cx/left_ankle_x/right_ankle_x/left_ankle_y/
+right_ankle_y/left_sign/stance_half` 及新增 `shoulder_width`（肩宽，米）、
+`arm_reach_left/right`（左右臂展，上臂+前臂段长和，米）、
+`knee_angle_baseline`（站立膝角基线，度）、`calibration_quality`
+（0~1，由样本可见度/样本数/躯干长稳定性合成）。验证页
+`debug.metrics.cal_quality` 暴露校准质量分（未校准为 0）。
+校准文件缺失/损坏/版本不兼容时回退默认重新校准，不应用未知字段。
+
+阈值/冷却/滤波参数集中在 `perception/perception_config.json`
+（`--config` 可指定其它文件，损坏回退代码内默认），改配置无需改代码。
+`stats` 另带 `camera`（ready/timeout/unavailable/ended）供诊断。

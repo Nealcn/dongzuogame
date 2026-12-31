@@ -33,6 +33,8 @@ var profiles: Array = []
 var profile_idx := 0
 const PROFILE_NAMES := ["家人", "孩子", "爸爸", "妈妈", "爷爷", "奶奶"]
 var perception: PerceptionClient
+var input_router  # InputRouter 实例（约定 API，动态调用兼容同事并行实现）
+var _router_session := -1
 var gesture: GestureNav
 var demo_gesture := ""
 var rec_t := 0.0
@@ -93,7 +95,7 @@ func _ready() -> void:
 	if not OS.has_feature("web"):
 		perception = PerceptionClient.new()
 		add_child(perception)
-		perception.action_event.connect(_on_perception_event)
+		_bind_input_router()
 	gesture = GestureNav.new()
 	add_child(gesture)
 	gesture.setup(perception)
@@ -196,6 +198,27 @@ func _record_tick(delta: float) -> void:
 		8: focus = 0
 		10: get_tree().quit()
 	queue_redraw()
+
+
+# InputRouter 收口（OpenSpec 3.2/3.3）：动作事件只经路由消费，不再直连感知信号。
+# session_active 只表达「正式判定开关」；非 play 时路由仍转发手势导航/PAUSE 等
+# 控制事件，本场景原有状态守卫不变，故菜单手势与暂停恢复行为与改前等价。
+# min_confidence=0 为默认不过滤（置信度过滤可配置，暂不启用以免改变判定）。
+func _bind_input_router() -> void:
+	input_router = InputRouter.new()
+	input_router.min_confidence = 0.0
+	input_router.bind(perception)
+	input_router.action_event.connect(_on_perception_event)
+	_router_session = -1
+	_sync_router_session()
+
+func _sync_router_session() -> void:
+	if input_router == null:
+		return
+	var on := 0  # 首页无正式判定会话，全部事件为手势导航转发
+	if on != _router_session:
+		_router_session = on
+		input_router.set_session_active(on == 1)
 
 func _on_perception_event(action_name: String, _amp: float, _t: float, pid: int) -> void:
 	gesture.feed_event(action_name, pid)

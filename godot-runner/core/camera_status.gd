@@ -9,8 +9,8 @@ var _label: Label
 var _bar: ProgressBar
 
 const TEXTS := {
-	"disconnected": "摄像头未连接",
-	"no_frame": "摄像头无画面",
+	"disconnected": "摄像头未连接 · 检查连接后到验证页重试",
+	"no_frame": "摄像头无画面 · 检查遮挡与连接",
 	"no_person": "未检测到人 · 请站到镜头前",
 	"calibrating": "校准中 · 请站直不动",
 	"waiting": "双人未就位 · 等待另一位玩家",

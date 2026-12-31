@@ -145,6 +145,7 @@ func _process(delta: float) -> void:
 	if gesture != null:
 		gesture.set_active(state in ["lobby", "select"] and not settings_open
 			and not paused_game and two_p_layer == null)
+	_sync_router_session()
 	_adaptive_tick()
 	# 镜像只在单人游玩/教学/倒计时覆盖程序姿态；大厅选人保持待机展示，
 	# 双人主实例 Avatar 非 P1 本体，暂不镜像（双人骨骼分离待联调）
@@ -829,6 +830,27 @@ func _do_action(kind: String, t_event_game := -1.0, amplitude := 1.0) -> void:
 	var hit: int = session.try_clear(kind, snapshot, age)
 	if hit >= 0:
 		obstacles[hit].set_meta("cleared", true)
+
+
+# InputRouter 收口（OpenSpec 3.2/3.3）：动作事件只经路由消费，不再直连感知信号。
+# session_active 只表达「正式判定开关」；非 play 时路由仍转发手势导航/PAUSE 等
+# 控制事件，本场景原有状态守卫不变，故菜单手势与暂停恢复行为与改前等价。
+# min_confidence=0 为默认不过滤（置信度过滤可配置，暂不启用以免改变判定）。
+func _bind_input_router() -> void:
+	input_router = InputRouter.new()
+	input_router.min_confidence = 0.0
+	input_router.bind(perception)
+	input_router.action_event.connect(_on_perception_event)
+	_router_session = -1
+	_sync_router_session()
+
+func _sync_router_session() -> void:
+	if input_router == null:
+		return
+	var on := 1 if (state in ["play", "tutorial"] or two_p_layer != null) and not settings_open else 0
+	if on != _router_session:
+		_router_session = on
+		input_router.set_session_active(on == 1)
 
 func _on_perception_event(event_name: String, amplitude: float, t_event_game: float, player_id: int) -> void:
 	# 大厅/选人手势导航优先（举手移动/双手确认/打叉返回），不进游戏判定

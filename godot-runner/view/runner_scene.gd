@@ -28,6 +28,8 @@ var obstacles: Array = []
 var star_spins: Array = []  # 金星旋转节点缓存（原每帧对 16 障碍 get_meta，缺失 meta 刷 ERROR）
 var avatar: Avatar
 var perception: PerceptionClient
+var input_router  # InputRouter 实例（约定 API，动态调用兼容同事并行实现）
+var _router_session := -1
 var gesture: GestureNav
 var cam: Camera3D
 var sun: DirectionalLight3D
@@ -853,7 +855,7 @@ func _ready() -> void:
 		perception = PerceptionClient.new()
 		add_child(perception)
 		perception.attach(avatar)  # 阶段0：骨骼流镜像（此前只收事件不驱动 Avatar）
-		perception.action_event.connect(Callable(self, "_on_perception_event"))
+		call("_bind_input_router")  # 定义在 runner3d.gd（子类），同 _enter_state 的 call 模式
 		var glayer := CanvasLayer.new()
 		glayer.layer = 40
 		add_child(glayer)

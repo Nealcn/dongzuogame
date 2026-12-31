@@ -9,6 +9,9 @@ from PyInstaller.utils.hooks import collect_all
 SRC = os.path.join(SPECPATH, "..", "mediapipe_source.py")
 
 datas, binaries, hiddenimports = [], [], []
+_cfg = os.path.join(SPECPATH, "..", "perception_config.json")
+if os.path.exists(_cfg):  # 阈值集中配置随包分发（缺失时代码回退默认）
+    datas.append((_cfg, "."))
 for pkg in ("mediapipe", "cv2"):
     d, b, h = collect_all(pkg)
     datas += d
