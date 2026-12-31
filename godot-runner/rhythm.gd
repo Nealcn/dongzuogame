@@ -577,32 +577,32 @@ func _build_fp_scene() -> void:
 	var ring_palette := [Color(0.10, 0.85, 1.0), Color(0.20, 0.45, 1.0),
 		Color(0.55, 0.25, 1.0), Color(0.90, 0.20, 0.95), Color(1.0, 0.25, 0.72),
 		Color(0.65, 0.30, 1.0)]
-	for i in range(16):
+	for i in range(24):
 		var rc: Color = ring_palette[i % ring_palette.size()]
 		var mi := MeshInstance3D.new()
 		var tor2 := TorusMesh.new()
-		tor2.inner_radius = 5.98
-		tor2.outer_radius = 6.22
+		tor2.inner_radius = 5.88
+		tor2.outer_radius = 6.32
 		tor2.rings = 72
 		tor2.ring_segments = 10
 		mi.mesh = tor2
 		mi.material_override = _glow(rc)
-		mi.position = Vector3(0, 2.55, 6.0 - i * 8.0)
+		mi.position = Vector3(0, 2.55, 6.0 - i * 5.5)
 		mi.rotation_degrees.x = 90.0
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		fp_root.add_child(mi)
 		fp_rings.append(mi)
 		var halo := MeshInstance3D.new()
 		var ht := TorusMesh.new()
-		ht.inner_radius = 6.30
-		ht.outer_radius = 6.72
+		ht.inner_radius = 6.42
+		ht.outer_radius = 6.92
 		ht.rings = 72
 		ht.ring_segments = 8
 		halo.mesh = ht
 		var hm := StandardMaterial3D.new()
 		hm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		hm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		hm.albedo_color = Color(rc.r, rc.g, rc.b, 0.16)
+		hm.albedo_color = Color(rc.r, rc.g, rc.b, 0.22)
 		halo.material_override = hm
 		halo.position = mi.position
 		halo.rotation_degrees.x = 90.0
@@ -738,9 +738,12 @@ func _apply_view_mode() -> void:
 		sky_mat.ground_horizon_color = Color(0.01, 0.01, 0.04)
 		env_ref.ambient_light_color = Color(0.35, 0.45, 0.90)
 		env_ref.ambient_light_energy = 0.14
-		env_ref.adjustment_saturation = 1.12
-		env_ref.glow_intensity = 0.85
-		env_ref.glow_hdr_threshold = 0.50
+		env_ref.adjustment_saturation = 1.28
+		env_ref.adjustment_contrast = 1.08
+		env_ref.adjustment_brightness = 1.02
+		env_ref.glow_intensity = 1.15
+		env_ref.glow_strength = 1.25
+		env_ref.glow_hdr_threshold = 0.38
 		env_ref.fog_enabled = true
 		env_ref.fog_mode = Environment.FOG_MODE_DEPTH
 		env_ref.fog_light_color = Color.BLACK
@@ -866,7 +869,7 @@ func _build_ui() -> void:
 	var hp := PanelContainer.new()
 	hp.position = Vector2(18, 18)
 	hp.add_theme_stylebox_override("panel",
-		_panel_style(Color(0.10, 0.26, 0.40, 0.92), 16, Color(1.0, 0.62, 0.30), 0))
+		_panel_style(Color(0.02, 0.02, 0.08, 0.78), 16, Color(0.20, 0.80, 1.0), 3))
 	ui_layer.add_child(hp)
 	var vb := VBoxContainer.new()
 	hp.add_child(vb)
@@ -924,7 +927,7 @@ func _build_ui() -> void:
 	panel.offset_left = -340; panel.offset_right = 340
 	panel.offset_top = -290; panel.offset_bottom = 290
 	panel.add_theme_stylebox_override("panel",
-		_panel_style(Color(0.06, 0.16, 0.32, 0.95), 28))
+		_panel_style(Color(0.03, 0.03, 0.10, 0.94), 28, Color(0.55, 0.30, 1.0), 4))
 	ui_layer.add_child(panel)
 	var pb := VBoxContainer.new()
 	pb.add_theme_constant_override("separation", 14)
@@ -1055,8 +1058,8 @@ func _layout_ui() -> void:
 		prompt_panel.size = Vector2(350 * s, 112 * s)
 		popup_label.anchor_left = 1.0; popup_label.anchor_right = 1.0
 		popup_label.anchor_top = 0.0; popup_label.anchor_bottom = 0.0
-		popup_label.offset_left = -430 * s; popup_label.offset_right = -24 * s
-		popup_label.offset_top = vp.y * 0.44; popup_label.offset_bottom = vp.y * 0.44 + 64 * s
+		popup_label.offset_left = -560 * s; popup_label.offset_right = -24 * s
+		popup_label.offset_top = vp.y * 0.40; popup_label.offset_bottom = vp.y * 0.40 + 100 * s
 		popup_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	else:
 		prompt_panel.position = Vector2(vp.x * 0.5 - 330 * s, vp.y - 196 * s)
@@ -1070,15 +1073,15 @@ func _layout_ui() -> void:
 		return
 	ui_scale = s
 	hud_score.add_theme_font_size_override("font_size", int(UIStyle.SIZE_DISPLAY * s))
-	hud_combo.add_theme_font_size_override("font_size", int(UIStyle.SIZE_BODY * s))
-	hud_bpm.add_theme_font_size_override("font_size", int(UIStyle.SIZE_TITLE * s))
+	hud_combo.add_theme_font_size_override("font_size", int(54 * s))
+	hud_bpm.add_theme_font_size_override("font_size", int(38 * s))
 	prompt_label.add_theme_font_size_override("font_size", int(UIStyle.SIZE_DISPLAY * s))
 	prompt_key.add_theme_font_size_override("font_size", int(UIStyle.SIZE_SECONDARY * s))
-	popup_label.add_theme_font_size_override("font_size", int(UIStyle.SIZE_DISPLAY * s))
+	popup_label.add_theme_font_size_override("font_size", int(76 * s))
 	count_label.add_theme_font_size_override("font_size", int(190 * s))
-	panel_title.add_theme_font_size_override("font_size", int(UIStyle.SIZE_DISPLAY * s))
-	panel_body.add_theme_font_size_override("font_size", int(UIStyle.SIZE_BODY * s))
-	panel_hint.add_theme_font_size_override("font_size", int(UIStyle.SIZE_SECONDARY * s))
+	panel_title.add_theme_font_size_override("font_size", int(62 * s))
+	panel_body.add_theme_font_size_override("font_size", int(30 * s))
+	panel_hint.add_theme_font_size_override("font_size", int(22 * s))
 	ring_label.add_theme_font_size_override("font_size", int(UIStyle.SIZE_TITLE * s))
 	if mode_label != null:
 		mode_label.add_theme_font_size_override("font_size", int(UIStyle.SIZE_BODY * s))
@@ -1087,8 +1090,8 @@ func _layout_ui() -> void:
 		arrow_r_label.add_theme_font_size_override("font_size", int(UIStyle.SIZE_DISPLAY * s))
 		preview_title.add_theme_font_size_override("font_size", int(UIStyle.SIZE_BODY * s))
 		preview_sub.add_theme_font_size_override("font_size", int(UIStyle.SIZE_SECONDARY * s))
-	panel.offset_left = -340 * s; panel.offset_right = 340 * s
-	panel.offset_top = -290 * s; panel.offset_bottom = 290 * s
+	panel.offset_left = -410 * s; panel.offset_right = 410 * s
+	panel.offset_top = -320 * s; panel.offset_bottom = 320 * s
 	var rsb := ring.get_theme_stylebox("panel") as StyleBoxFlat
 	rsb.set_corner_radius_all(int(52 * s))
 	rsb.set_border_width_all(maxi(3, int(7 * s)))
@@ -1571,7 +1574,7 @@ func _process(delta: float) -> void:
 			var r: MeshInstance3D = fp_rings[ri]
 			r.position.z += scroll_speed * delta
 			if r.position.z > 7.0:
-				r.position.z -= 128.0
+				r.position.z -= 132.0
 			# 呼吸感：圆环随节拍相位+慢波轻微胀缩，越近越明显
 			var breath := 1.0 + 0.018 * sin(t * 1.6 - r.position.z * 0.10) \
 				+ 0.012 * sin(bob_phase * TAU)
