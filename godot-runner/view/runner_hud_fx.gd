@@ -223,19 +223,20 @@ func _build_hud() -> void:
 	panel.add_child(vb)
 	hud_score = Label.new()
 	hud_score.add_theme_font_override("font", call("_ui_font"))
-	hud_score.add_theme_font_size_override("font_size", 34 if split_view else 46)
+	hud_score.add_theme_font_size_override("font_size",
+		UIStyle.SIZE_TITLE if split_view else UIStyle.SIZE_DISPLAY)
 	hud_score.add_theme_color_override("font_color", Color(0.13, 0.22, 0.38))
 	hud_score.add_theme_color_override("font_outline_color", Color(1, 1, 1))
 	hud_score.add_theme_constant_override("outline_size", 0)
 	vb.add_child(hud_score)
 	hud_lives = Label.new()
 	hud_lives.add_theme_font_override("font", call("_ui_font"))
-	hud_lives.add_theme_font_size_override("font_size", 22 if split_view else 26)
+	hud_lives.add_theme_font_size_override("font_size", UIStyle.SIZE_BODY)
 	hud_lives.add_theme_color_override("font_color", Color(0.85, 0.25, 0.3))
 	vb.add_child(hud_lives)
 	hud_sub = Label.new()
-	hud_sub.add_theme_font_override("font", call("_ui_font"))
-	hud_sub.add_theme_font_size_override("font_size", 20 if split_view else 24)
+	hud_sub.add_theme_font_override("font", call("_ui_font_regular"))
+	hud_sub.add_theme_font_size_override("font_size", UIStyle.SIZE_SECONDARY)
 	hud_sub.add_theme_color_override("font_color", Color(0.35, 0.45, 0.58))
 	vb.add_child(hud_sub)
 	var panel2 := PanelContainer.new()
@@ -253,12 +254,13 @@ func _build_hud() -> void:
 	hud_next_panel = panel2
 	hud_next = Label.new()
 	hud_next.add_theme_font_override("font", call("_ui_font"))
-	hud_next.add_theme_font_size_override("font_size", 24 if split_view else 34)
+	hud_next.add_theme_font_size_override("font_size",
+		UIStyle.SIZE_BODY if split_view else UIStyle.SIZE_TITLE)
 	hud_next.add_theme_color_override("font_color", Color(0.35, 0.24, 0.14))
 	panel2.add_child(hud_next)
 	hud_popup = Label.new()
 	hud_popup.add_theme_font_override("font", call("_ui_font"))
-	hud_popup.add_theme_font_size_override("font_size", 42 if split_view else 54)
+	hud_popup.add_theme_font_size_override("font_size", UIStyle.SIZE_DISPLAY)
 	hud_popup.add_theme_color_override("font_color", Color(1.0, 0.72, 0.15))
 	hud_popup.add_theme_color_override("font_outline_color", Color(0.35, 0.2, 0.05))
 	hud_popup.add_theme_constant_override("outline_size", 10)
@@ -302,8 +304,8 @@ func _build_cam_window(layer: CanvasLayer) -> void:
 	row.add_child(cam_dot)
 	cam_status = Label.new()
 	cam_status.text = "摄像头未连接"
-	cam_status.add_theme_font_override("font", call("_ui_font"))
-	cam_status.add_theme_font_size_override("font_size", 19)
+	cam_status.add_theme_font_override("font", call("_ui_font_regular"))
+	cam_status.add_theme_font_size_override("font_size", UIStyle.SIZE_SECONDARY)
 	cam_status.add_theme_color_override("font_color", Color(0.25, 0.35, 0.48))
 	row.add_child(cam_status)
 	var frame := PanelContainer.new()
@@ -312,13 +314,15 @@ func _build_cam_window(layer: CanvasLayer) -> void:
 	fsb.bg_color = Color(0.08, 0.14, 0.26, 0.95)
 	fsb.set_corner_radius_all(10)
 	frame.add_theme_stylebox_override("panel", fsb)
+	frame.visible = false  # 未连接时折叠成状态胶囊，连接后才展开画面区
+	cam_frame = frame
 	vb.add_child(frame)
 	var stick := Label.new()
 	stick.text = "真人画面预留"
 	stick.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	stick.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	stick.add_theme_font_override("font", call("_ui_font"))
-	stick.add_theme_font_size_override("font_size", 17)
+	stick.add_theme_font_override("font", call("_ui_font_regular"))
+	stick.add_theme_font_size_override("font_size", UIStyle.SIZE_CAPTION)
 	stick.add_theme_color_override("font_color", Color(0.55, 0.85, 0.95))
 	frame.add_child(stick)
 
@@ -353,6 +357,15 @@ func _update_cam_window() -> void:
 	_cam_ui_key = key
 	_set_cam_dot(CameraStatus.COLORS.get(state, Color.GRAY))
 	cam_status.text = text
+	if cam_frame != null:
+		cam_frame.visible = state == "tracking"  # 连接后才展开画面区
+	# 面板宽度随文案（不同状态文案长度不同）：右锚定 + 左偏移按最小宽度，
+	# 否则长文案（未检测到人…）会越过窗口右缘被裁掉
+	var cw := cam_panel.get_minimum_size().x
+	cam_panel.offset_left = -18.0 - cw
+	cam_panel.offset_right = -18.0
+	GameLog.info("perception", "摄像头状态：%s（%s）cw=%.1f rect=%s win=%s" % [text, state, cw,
+		str(cam_panel.get_rect()), str(DisplayServer.window_get_size())])
 
 func _show_popup(text: String) -> void:
 	hud_popup.text = text

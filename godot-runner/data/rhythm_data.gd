@@ -1,7 +1,8 @@
 class_name RhythmData
 extends RefCounted
 ## 律动数据资源（架构阶段4）：动作/曲目/难度单一来源。
-## 曲目须与 tools/make_rhythm_bgm.py SONGS 保持一致（音频生成脚本同源校验见 RULES-rhythm）。
+## 曲目/难度/动作集/约束统一存 data/rhythm_songs.json（架构 P1-3 单一来源），
+## Python 音频生成脚本 tools/make_rhythm_bgm.py 读同一份文件，改一处即改两处。
 
 const ACTIONS := {
 	"step_1": {"label": "踏左外！", "glyph": "1", "key": "A", "event": "STEP_1",
@@ -27,34 +28,79 @@ const EVENT_TO_ACTION := {"STEP_1": "step_1", "STEP_2": "step_2",
 	"HAND_LEFT_UP": "hand_lu", "HAND_LEFT_DOWN": "hand_ld",
 	"HAND_RIGHT_UP": "hand_ru", "HAND_RIGHT_DOWN": "hand_rd",
 	"RAISE_LEFT": "hand_lu", "RAISE_RIGHT": "hand_ru"}  # 举手兼容上方位；CLAP/TWIST 不路由
-const HAND_ACTIONS := ["hand_lu", "hand_ld", "hand_ru", "hand_rd"]
+## 动作集与同动作约束统一来自 data/rhythm_songs.json（单一来源，见下方访问器）；
+## _FALLBACK_SAME_ACTION_MIN 仅当 JSON 缺键时兜底，正常路径不读它。
+const _FALLBACK_SAME_ACTION_MIN := 0.30
 # 四方位目标圈位置（画面四角，左青右粉、上亮下深）；球音符飞入圈心时触碰
 const HAND_POS := {"hand_lu": Vector3(-2.55, 3.08, 1.55),
 	"hand_ld": Vector3(-2.55, 1.70, 1.55),
 	"hand_ru": Vector3(2.55, 3.08, 1.55),
 	"hand_rd": Vector3(2.55, 1.70, 1.55)}
 const PAD_X := {"step_1": -2.43, "step_2": -0.81, "step_3": 0.81, "step_4": 2.43}
-# 整首歌曲目（与 tools/make_rhythm_bgm.py SONGS 保持一致，改一处改两处）
-# 段落: [名称, BPM, 小节数, 类型]；实际 BPM = 难度基准 x 段落BPM / 峰值BPM
-const SONGS := [
-	{"id": "neon", "title": "霓虹热身", "style": "电子律动", "peak": 116,
-		"sections": [["前奏", 96, 4, "intro"], ["主歌", 104, 12, "verse"],
-			["副歌", 112, 12, "chorus"], ["间奏", 100, 4, "interlude"],
-			["主歌", 108, 12, "verse"], ["副歌", 116, 12, "chorus"],
-			["尾声", 96, 4, "outro"]]},
-	{"id": "morning", "title": "晨光跃动", "style": "活力流行", "peak": 110,
-		"sections": [["前奏", 92, 4, "intro"], ["主歌", 100, 12, "verse"],
-			["副歌", 108, 12, "chorus"], ["间奏", 96, 4, "interlude"],
-			["主歌", 104, 12, "verse"], ["副歌", 110, 12, "chorus"],
-			["尾声", 92, 4, "outro"]]},
-	{"id": "star", "title": "星空漫步", "style": "轻柔律动", "peak": 104,
-		"sections": [["前奏", 84, 4, "intro"], ["主歌", 92, 12, "verse"],
-			["副歌", 100, 12, "chorus"], ["间奏", 88, 4, "interlude"],
-			["主歌", 96, 12, "verse"], ["副歌", 104, 12, "chorus"],
-			["尾声", 84, 4, "outro"]]},
-]
-const DIFFICULTIES := [
-	{"id": "easy", "label": "简单", "bpm": 90, "desc": "稀疏谱面 · 踏方块和上方位伸手"},
-	{"id": "normal", "label": "普通", "bpm": 105, "desc": "全动作 · 每拍一个"},
-	{"id": "hard", "label": "困难", "bpm": 120, "desc": "密集组合 · 副歌半拍加音"},
-]
+
+const SONGS_PATH := "res://data/rhythm_songs.json"
+
+## 曲目/难度表：读 data/rhythm_songs.json（与 Python 生成脚本同源）。
+## 解析失败时回退到空表并记日志，绝不崩（无头自检与正式运行共用）。
+static func _load_table() -> Dictionary:
+	if not FileAccess.file_exists(SONGS_PATH):
+		GameLog.error("rhythm", "曲目数据缺失: %s" % SONGS_PATH)
+		return {}
+	var f := FileAccess.open(SONGS_PATH, FileAccess.READ)
+	if f == null:
+		GameLog.error("rhythm", "曲目数据打开失败: %s" % SONGS_PATH)
+		return {}
+	var parsed = JSON.parse_string(f.get_as_text())
+	f.close()
+	if not (parsed is Dictionary):
+		GameLog.error("rhythm", "曲目数据格式错误（非 JSON 对象）")
+		return {}
+	return parsed
+
+static var _table: Dictionary = {}
+static var _table_loaded := false
+
+static func table() -> Dictionary:
+	if not _table_loaded:
+		_table = _load_table()
+		_table_loaded = true
+	return _table
+
+## 整首歌曲目（段落: [名称, BPM, 小节数, 类型]）
+static func songs() -> Array:
+	return table().get("songs", []) as Array
+
+## 难度表（id/label/bpm/desc）
+static func difficulties() -> Array:
+	return table().get("difficulties", []) as Array
+
+## 动作集：{"step_actions", "hand_actions", "easy_actions"}
+static func action_sets() -> Dictionary:
+	return table().get("action_sets", {}) as Dictionary
+
+static func step_actions() -> Array:
+	return action_sets().get("step_actions", []) as Array
+
+static func hand_actions() -> Array:
+	return action_sets().get("hand_actions", []) as Array
+
+static func easy_actions() -> Array:
+	return action_sets().get("easy_actions", []) as Array
+
+## 同动作最小间隔（秒）
+static func same_action_min() -> float:
+	var c: Dictionary = table().get("constraints", {}) as Dictionary
+	return float(c.get("same_action_min", _FALLBACK_SAME_ACTION_MIN))
+
+## 按 id 取曲目/难度；找不到返回 {}
+static func song_by_id(id: String) -> Dictionary:
+	for s in songs():
+		if s is Dictionary and str(s.get("id", "")) == id:
+			return s
+	return {}
+
+static func difficulty_by_id(id: String) -> Dictionary:
+	for d in difficulties():
+		if d is Dictionary and str(d.get("id", "")) == id:
+			return d
+	return {}

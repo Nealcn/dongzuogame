@@ -66,11 +66,28 @@ const EVENTS := {"mudpit": "JUMP", "bar": "SQUAT", "star_left": "RAISE_LEFT",
 # 障碍颜色编码（标签/HUD 同色）：跳=橙 蹲=红 拳=紫 星=金 单脚=青 高抬腿=蓝
 # v28 六技调色：拳由橙改紫，与跳的橙拉开（RULES §3/§11 同步）；
 # 泥坑必须与浅水洼拉开（RULES §3 硬规则）：田园=暖棕，未来=品红能量坑（见 _kind_color）
-const KIND_COLORS := {"mudpit": Color(0.95, 0.55, 0.18), "bar": Color(0.96, 0.30, 0.32),
-	"star_left": Color(1.0, 0.78, 0.16), "star_right": Color(1.0, 0.78, 0.16),
-	"brick": Color(0.62, 0.36, 0.96), "beam": Color(0.16, 0.85, 0.80),
-	"puddle": Color(0.22, 0.62, 1.0)}
 # 全局色板（16 色内，v28）：场景/障碍/UI 取色以此为准，新增颜色先入板再用
+# 架构阶段5：色板集中到 data/ 层（单一来源），表现层只读不改；
+# tools/arch_selftest.gd 有「色板外颜色为零」的自动检查。
+const PALETTE := {
+	"sky": Color(0.30, 0.60, 0.92), "horizon": Color(0.78, 0.92, 0.98),
+	"grass": Color(0.25, 0.59, 0.32), "grass_dark": Color(0.20, 0.53, 0.30),
+	"dirt": Color(0.79, 0.61, 0.42), "dirt_dark": Color(0.71, 0.53, 0.36),
+	"cream": Color(0.98, 0.94, 0.84), "wood": Color(0.62, 0.44, 0.30),
+	"jump_orange": Color(0.95, 0.55, 0.18), "squat_red": Color(0.96, 0.30, 0.32),
+	"punch_purple": Color(0.62, 0.36, 0.96), "star_gold": Color(1.0, 0.78, 0.16),
+	"balance_teal": Color(0.16, 0.85, 0.80), "knee_blue": Color(0.22, 0.62, 1.0),
+	"slate": Color(0.27, 0.32, 0.44), "neon": Color(0.16, 0.72, 1.0)}
+# 障碍 kind 取色：全部引用色板，禁止裸写 Color
+const KIND_COLORS := {"mudpit": PALETTE["jump_orange"], "bar": PALETTE["squat_red"],
+	"star_left": PALETTE["star_gold"], "star_right": PALETTE["star_gold"],
+	"brick": PALETTE["punch_purple"], "beam": PALETTE["balance_teal"],
+	"puddle": PALETTE["knee_blue"]}
+# Kenney 青绿 -> 奶油色系（按材质名校正），也统一从色板取
+const KENNEY_RECOLOR := {"leafsGreen": PALETTE["grass"],
+	"leafsDark": PALETTE["grass_dark"], "grass": PALETTE["grass"],
+	"woodBark": PALETTE["wood"], "woodBarkDark": PALETTE["dirt_dark"],
+	"dirt": PALETTE["dirt"]}
 
 const ITEM_NAMES := {"glide": "滑行路", "attack": "加砖墙", "shield": "护盾", "double": "双倍分"}
 

@@ -34,11 +34,16 @@ import numpy as np
 SR = 22050
 HOP = 512            # 帧移 ~23.2ms
 FRAME = 1024
-STEP_ACTIONS = ["step_1", "step_2", "step_3", "step_4"]
-HAND_ACTIONS = ["hand_lu", "hand_ld", "hand_ru", "hand_rd"]
-EASY_ACTIONS = STEP_ACTIONS + ["hand_lu", "hand_ru"]
+# 动作集/约束与 data/rhythm_songs.json 同源（与 GDScript RhythmData 读同一份文件）
+_DATA_JSON = os.path.join(os.path.dirname(__file__), "..", "data", "rhythm_songs.json")
+with open(_DATA_JSON, "r", encoding="utf-8") as _fh:
+    _TABLE = json.load(_fh)
+_SETS = _TABLE.get("action_sets", {})
+STEP_ACTIONS = _SETS["step_actions"]
+HAND_ACTIONS = _SETS["hand_actions"]
+EASY_ACTIONS = _SETS["easy_actions"]
 LEFT = {"step_1", "step_2", "hand_lu", "hand_ld"}
-SAME_ACTION_MIN = 0.30
+SAME_ACTION_MIN = float(_TABLE.get("constraints", {}).get("same_action_min", 0.30))
 
 
 def decode(path: str) -> np.ndarray:

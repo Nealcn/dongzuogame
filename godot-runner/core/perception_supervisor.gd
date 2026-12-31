@@ -50,9 +50,18 @@ static func backoff_delay(restarts: int) -> float:
 func _ready() -> void:
 	GameSettings.load_all()
 	if should_autostart():
-		start()
+		_deferred_start()
 	else:
 		state = "disabled"
+
+func _deferred_start() -> void:
+	# 给 UDP 接收端几帧时间：外部手动启动的感知端可能已在发帧，
+	# 但首包要等 PerceptionClient 处理一帧后才计入 frame_age；
+	# 不等一下会把「外部已在跑」误判成「没启动」而再拉起一个（抢摄像头）。
+	await get_tree().create_timer(0.6).timeout
+	if not is_inside_tree() or state != "idle":
+		return
+	start()
 
 func should_autostart() -> bool:
 	if OS.has_feature("web") or not GameSettings.perception_autostart:
@@ -83,6 +92,14 @@ func find_command() -> Array:
 		"res://../fitness-platform/perception/mediapipe_source.py")
 	if FileAccess.file_exists(script):
 		var py := "python" if OS.has_feature("windows") else "python3"
+		# 开发机自带运行时兜底：迁移包 .tools/python311（装了 mediapipe）。
+		# 没有系统 python 的机器（本机就是）不必手动配 PATH 也能拉起感知。
+		for rel in ["res://../.tools/python311/python.exe",
+				"res://../.tools/python311/bin/python3"]:
+			var cand := ProjectSettings.globalize_path(rel)
+			if FileAccess.file_exists(cand):
+				py = cand
+				break
 		return [py, script] + cam
 	return []
 

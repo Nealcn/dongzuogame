@@ -39,6 +39,9 @@ var last_flash := 0.0
 var demo := false
 var shot_path := ""
 var _demo_debug := {}
+var _skel_scale := 0.0  # 骨骼自适应缩放（像素 / 归一化单位）
+var _skel_cx := 0.5  # 镜像坐标系下的骨架包围盒中心
+var _skel_cy := 0.5
 
 func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
@@ -158,7 +161,13 @@ func _debug(pid: int) -> Dictionary:
 		return _demo_debug if pid == 0 else {}
 	if perception == null:
 		return {}
-	return perception.last_debug.get(pid, {})
+	var d: Dictionary = perception.last_debug.get(pid, {})
+	if d.is_empty():
+		return d
+	# 人离开画面后不再显示残留骨架（>1 秒没有新数据就当作无数据）
+	if Time.get_ticks_msec() / 1000.0 - float(d.get("at", 0.0)) > 1.0:
+		return {}
+	return d
 
 # ---------- 绘制 ----------
 func _rect(r: Rect2, c: Color, rad: int = 16, border: Color = Color.TRANSPARENT, bw: int = 0) -> void:
@@ -182,10 +191,38 @@ func _draw_skeleton(r: Rect2, pid: int, alpha: float) -> void:
 	var pts: PackedVector2Array = dbg.get("points", PackedVector2Array())
 	if pts.size() < 13:
 		return
+	# 自适应取景：按 13 点包围盒居中 + 等比缩放（适配人的高矮/体型/离镜头远近）。
+	# 归一化坐标来自的是宽幅画面：x 先乘 aspect 还原比例，再镜像（与面对镜子一致），
+	# 否则人站在画面下半部时骨架会画到框的下半部、且被压扁。
+	var aspect: float = clampf(float(dbg.get("aspect", 1.333)), 0.5, 2.5)
+	var minx := 1e9
+	var maxx := -1e9
+	var miny := 1e9
+	var maxy := -1e9
+	for pt in pts:
+		var mx0 := (1.0 - pt.x) * aspect
+		minx = minf(minx, mx0)
+		maxx = maxf(maxx, mx0)
+		miny = minf(miny, pt.y)
+		maxy = maxf(maxy, pt.y)
+	var target := minf(r.size.x / maxf(maxx - minx, 0.02),
+		r.size.y / maxf(maxy - miny, 0.02)) * 0.88
+	var tcx := (minx + maxx) * 0.5
+	var tcy := (miny + maxy) * 0.5
+	if _skel_scale <= 0.0:
+		_skel_scale = target
+		_skel_cx = tcx
+		_skel_cy = tcy
+	else:
+		# 平滑过渡，避免每帧重算导致骨架整体跳动
+		_skel_scale = lerpf(_skel_scale, target, 0.15)
+		_skel_cx = lerpf(_skel_cx, tcx, 0.15)
+		_skel_cy = lerpf(_skel_cy, tcy, 0.15)
 	var mapped := PackedVector2Array()
 	for pt in pts:
-		# 镜像显示：与真人面对镜子一致
-		mapped.append(r.position + Vector2((1.0 - pt.x) * r.size.x, pt.y * r.size.y))
+		mapped.append(r.get_center() + Vector2(
+			((1.0 - pt.x) * aspect - _skel_cx) * _skel_scale,
+			(pt.y - _skel_cy) * _skel_scale))
 	for link in LINKS:
 		var a: int = link[0]
 		var b: int = link[1]
@@ -252,10 +289,13 @@ func _draw() -> void:
 		frames = perception.frames_received
 		dropped = perception.frames_dropped
 		calib = perception.calib_progress(0)
-	_txt("感知 %.1f FPS · 推理 %.1f ms · 延迟 %s · 帧 %d · 丢 %d · 校准 %d%%" % [
+	var m: Dictionary = _debug(0).get("metrics", {})
+	_txt("感知 %.1f FPS · 推理 %.1f ms · 延迟 %s · 帧 %d · 丢 %d · 校准 %d%% · 躯干 %.2fm · 缩放 %.2f" % [
 		float(stats.get("fps", 0.0)), float(stats.get("infer_ms", 0.0)),
 		("%.0f ms" % latency) if latency >= 0.0 else "--",
-		frames, dropped, int(calib * 100)], Vector2(40, 686), 19, INK)
+		frames, dropped, int(calib * 100),
+		float(m.get("torso", 0.0)), float(m.get("scale", 1.0))],
+		Vector2(40, 686), 19, INK)
 	# 动作计数（右下两列）
 	var cx := 678.0
 	for i in ACTIONS.size():
@@ -270,7 +310,6 @@ func _draw() -> void:
 		_txt("%s %d" % [ACTIONS[i][1], int(counts.get(action, 0))],
 			Vector2(x, y), 20, ORANGE if flash else INK)
 	# 阈值条（左下，橙线=触发阈值）
-	var m: Dictionary = _debug(0).get("metrics", {})
 	_bar(40, 536, 600, "髋高", float(m.get("hips_y", 0.0)), -0.5, 0.5, -0.18, "m")
 	_bar(40, 572, 600, "左腕过肩", float(m.get("wrist_l", 0.0)), -0.6, 0.8, 0.25, "m")
 	_bar(40, 608, 600, "右腕过肩", float(m.get("wrist_r", 0.0)), -0.6, 0.8, 0.25, "m")

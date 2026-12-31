@@ -5,7 +5,7 @@ extends RefCounted
 ## 种子与抽取顺序保持 v27 不变（谱面不因抽取而改变，见下方约束修复说明）。
 ##
 ## 感知约束校验（架构 P1-1）：生成后 validate() 出报告——
-## 1. 同动作最小间隔 >= SAME_ACTION_MIN（感知检测器冷却 0.30s，
+## 1. 同动作最小间隔 >= same_action_min()（感知检测器冷却 0.30s，
 ##    半拍加音 0.25s 同动作连出会被冷却吞掉）；生成器对违规音符做
 ##    确定性换动作修复（保时刻/数量/难度动作集），修复后同动作违规为零。
 ## 2. 判定窗重叠：相邻音符间隔 < 2*GOOD_WIN(0.56s) 时两窗重叠。
@@ -14,14 +14,27 @@ extends RefCounted
 ##    报告供后续调难度/判定窗时量化。
 
 const Judgement := preload("res://logic/rhythm_judgement.gd")
+const RhythmDataScript := preload("res://data/rhythm_data.gd")
 
-const STEP_ACTIONS := ["step_1", "step_2", "step_3", "step_4"]
-const HAND_ACTIONS := ["hand_lu", "hand_ld", "hand_ru", "hand_rd"]
-const EASY_ACTIONS := ["step_1", "step_2", "step_3", "step_4", "hand_lu", "hand_ru"]
-const SAME_ACTION_MIN := 0.30
+## 动作集与约束统一来自 data/rhythm_songs.json（架构 P1-3 单一来源）。
+## 这里只是委托别名，实现只在 RhythmData 一份。
+static func step_actions() -> Array:
+	return RhythmDataScript.step_actions()
 
 
-## song/diff 为 rhythm.gd SONGS/DIFFICULTIES 的字典项。
+static func hand_actions() -> Array:
+	return RhythmDataScript.hand_actions()
+
+
+static func easy_actions() -> Array:
+	return RhythmDataScript.easy_actions()
+
+
+static func same_action_min() -> float:
+	return RhythmDataScript.same_action_min()
+
+
+## song/diff 为 RhythmData.songs()/difficulties() 的字典项。
 ## 返回 {sections, beat_times, notes, song_dur, validation}。
 static func generate(song: Dictionary, diff: Dictionary) -> Dictionary:
 	var sections: Array = []
@@ -102,7 +115,7 @@ static func generate(song: Dictionary, diff: Dictionary) -> Dictionary:
 				last_action, repeat, since_hand)
 			repeat = repeat + 1 if action == last_action else 1
 			last_action = action
-			since_hand = 0 if action in HAND_ACTIONS else since_hand + 1
+			since_hand = 0 if action in hand_actions() else since_hand + 1
 			notes.append({"action": action,
 				"time": float(sec["start"]) + beat * float(sec["spb"]),
 				"bpm": sec["bpm"], "section": si, "judged": ""})
@@ -121,31 +134,31 @@ static func _pick_action(rng: RandomNumberGenerator, diff_id: String, kind: Stri
 		var r := rng.randf()
 		var a := ""
 		if diff_id == "easy":
-			a = STEP_ACTIONS[rng.randi_range(0, 3)] if r < 0.70 else \
+			a = step_actions()[rng.randi_range(0, 3)] if r < 0.70 else \
 				("hand_lu" if rng.randf() < 0.5 else "hand_ru")
 		elif r < 0.56:
-			a = STEP_ACTIONS[rng.randi_range(0, 3)]
+			a = step_actions()[rng.randi_range(0, 3)]
 		elif kind in ["verse", "chorus"] or since_hand >= 4:
-			a = HAND_ACTIONS[rng.randi_range(0, 3)]
+			a = hand_actions()[rng.randi_range(0, 3)]
 		else:
-			a = STEP_ACTIONS[rng.randi_range(0, 3)]
+			a = step_actions()[rng.randi_range(0, 3)]
 		if a == last_action and repeat >= 2:
 			continue
 		return a
 	return "step_1" if last_action != "step_1" else "step_4"
 
 
-## 同动作间隔修复：间隔 < SAME_ACTION_MIN 的后一个音符换成确定性替代动作
+## 同动作间隔修复：间隔 < same_action_min() 的后一个音符换成确定性替代动作
 ## （不与前后音符同动作），保时刻/数量/难度动作集不变。
 static func _repair_same_action(notes: Array, diff_id: String) -> void:
-	var pool: Array = EASY_ACTIONS if diff_id == "easy" \
-		else STEP_ACTIONS + HAND_ACTIONS
+	var pool: Array = easy_actions() if diff_id == "easy" \
+		else step_actions() + hand_actions()
 	for i in range(1, notes.size()):
 		var prev: Dictionary = notes[i - 1]
 		var cur: Dictionary = notes[i]
 		if cur["action"] != prev["action"]:
 			continue
-		if float(cur["time"]) - float(prev["time"]) >= SAME_ACTION_MIN:
+		if float(cur["time"]) - float(prev["time"]) >= same_action_min():
 			continue
 		var next_action := ""
 		if i + 1 < notes.size():
@@ -173,7 +186,7 @@ static func validate(notes: Array) -> Dictionary:
 		if last_time_by_action.has(action):
 			var gap := t - float(last_time_by_action[action])
 			min_same_gap = minf(min_same_gap, gap)
-			if gap < SAME_ACTION_MIN:
+			if gap < same_action_min():
 				same_violations.append({"index": i, "action": action, "gap": gap})
 		last_time_by_action[action] = t
 		if i > 0:

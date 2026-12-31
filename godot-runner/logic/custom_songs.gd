@@ -10,7 +10,7 @@ const VALID_ACTIONS := ["step_1", "step_2", "step_3", "step_4",
 	"hand_lu", "hand_ld", "hand_ru", "hand_rd"]
 
 
-## 扫描歌曲包，返回与 RhythmData.SONGS 同构的条目数组（多 custom/audio_path/chart 字段）。
+## 扫描歌曲包，返回与 RhythmData.songs() 同构的条目数组（多 custom/audio_path/chart 字段）。
 static func scan() -> Array:
 	var out: Array = []
 	var dir := DirAccess.open(CUSTOM_DIR)

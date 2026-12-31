@@ -8,6 +8,7 @@ const JudgementSystemScript := preload("res://logic/judgement_system.gd")
 var session := RunSessionScript.new()
 var t := 0.0
 var _cached_font: Font = null
+var _cached_font_regular: Font = null
 var play_seconds := 0.0
 var _profile_recorded := false
 var action_amp := 1.0
@@ -112,15 +113,9 @@ const LABELS := RunnerData.LABELS
 const BADGES := RunnerData.BADGES
 const EVENTS := RunnerData.EVENTS
 const KIND_COLORS := RunnerData.KIND_COLORS
-const PALETTE := {
-	"sky": Color(0.30, 0.60, 0.92), "horizon": Color(0.78, 0.92, 0.98),
-	"grass": Color(0.25, 0.59, 0.32), "grass_dark": Color(0.20, 0.53, 0.30),
-	"dirt": Color(0.79, 0.61, 0.42), "dirt_dark": Color(0.71, 0.53, 0.36),
-	"cream": Color(0.98, 0.94, 0.84), "wood": Color(0.62, 0.44, 0.30),
-	"jump_orange": Color(0.95, 0.55, 0.18), "squat_red": Color(0.96, 0.30, 0.32),
-	"punch_purple": Color(0.62, 0.36, 0.96), "star_gold": Color(1.0, 0.78, 0.16),
-	"balance_teal": Color(0.16, 0.85, 0.80), "knee_blue": Color(0.22, 0.62, 1.0),
-	"slate": Color(0.27, 0.32, 0.44), "neon": Color(0.16, 0.72, 1.0)}
+## 全局色板（16 色）集中在 data/runner_data.gd（架构阶段5，单一来源）；
+## 表现层只读不改，新增颜色先入板。
+const PALETTE := RunnerData.PALETTE
 # 程序化表面（tools/make_surface_textures.py 生成）：噪点 albedo + 法线 + 粗糙度
 const SURFACES := {
 	"grass": {"uv": Vector2(26, 34), "normal": 0.55, "spec": 0.06},
@@ -129,11 +124,8 @@ const SURFACES := {
 	"water": {"uv": Vector2(2.4, 2.4), "normal": 0.65, "spec": 1.0},
 	"slate": {"uv": Vector2(1.7, 2.2), "normal": 0.85, "spec": 0.5},
 	"brick": {"uv": Vector2(2.2, 1.7), "normal": 0.7, "spec": 0.22}}
-# Kenney 青绿 -> 奶油色系（按材质名校正）
-const KENNEY_RECOLOR := {"leafsGreen": Color(0.35, 0.63, 0.33),
-	"leafsDark": Color(0.25, 0.5, 0.31), "grass": Color(0.41, 0.65, 0.37),
-	"woodBark": Color(0.64, 0.46, 0.32), "woodBarkDark": Color(0.54, 0.4, 0.3),
-	"dirt": Color(0.74, 0.6, 0.46)}
+# Kenney 青绿 -> 奶油色系（按材质名校正），映射表集中在 data/runner_data.gd
+const KENNEY_RECOLOR := RunnerData.KENNEY_RECOLOR
 const TOON := preload("res://assets/shaders/toon.gdshader")
 const TOON_ALPHA := preload("res://assets/shaders/toon_transparent.gdshader")
 const TOON_CULLOFF := preload("res://assets/shaders/toon_culloff.gdshader")
@@ -201,6 +193,7 @@ var player_ring: MeshInstance3D  # 玩家色脚下光环（v29）
 var cam_panel: PanelContainer  # 右上摄像头状态小窗占位（v29）
 var cam_status: Label
 var cam_dot: PanelContainer
+var cam_frame: PanelContainer  # 画面区：仅摄像头已连接时展开，未连接折叠成状态胶囊
 var foot_blobs: Array = []
 var ground_offset := 0.0
 var ground_clamp := 0.12
@@ -1398,25 +1391,33 @@ func _load_avatar_model() -> void:
 		avatar.load_clips("res://assets/anim_clips.json")
 	avatar.sharpen_materials()
 
-func _ui_font() -> Font:
+func _make_ui_font(path: String, weight: int) -> Font:
 	# 嵌入子集字体（Web 版无系统字体，SystemFont 会变豆腐块）；系统字体仅作回退
-	if _cached_font != null:
-		return _cached_font
-	var f: FontFile = load("res://assets/fonts/NotoSansSC-Bold-subset.ttf")
+	var f: FontFile = load(path)
 	if f != null:
 		var sys := SystemFont.new()
 		sys.font_names = PackedStringArray(["Noto Sans CJK SC", "Noto Sans SC",
 			"Microsoft YaHei", "PingFang SC", "sans-serif"])
-		sys.font_weight = 700
+		sys.font_weight = weight
 		f.fallbacks = [sys]
-		_cached_font = f
-	else:
-		var sys2 := SystemFont.new()
-		sys2.font_names = PackedStringArray(["Noto Sans CJK SC", "Noto Sans SC",
-			"Microsoft YaHei", "PingFang SC", "sans-serif"])
-		sys2.font_weight = 700
-		_cached_font = sys2
+		return f
+	var sys2 := SystemFont.new()
+	sys2.font_names = PackedStringArray(["Noto Sans CJK SC", "Noto Sans SC",
+		"Microsoft YaHei", "PingFang SC", "sans-serif"])
+	sys2.font_weight = weight
+	return sys2
+
+func _ui_font() -> Font:
+	if _cached_font != null:
+		return _cached_font
+	_cached_font = _make_ui_font(UIStyle.FONT_BOLD_PATH, 700)
 	return _cached_font
+
+func _ui_font_regular() -> Font:
+	if _cached_font_regular != null:
+		return _cached_font_regular
+	_cached_font_regular = _make_ui_font(UIStyle.FONT_REGULAR_PATH, 400)
+	return _cached_font_regular
 
 func _load_best() -> void:
 	best = ProfileStore.best_runner()  # 当前档案最佳（多档案）

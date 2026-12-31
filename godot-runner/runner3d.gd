@@ -218,7 +218,7 @@ func _process(delta: float) -> void:
 		hud_score.text = "★ 128"
 		hud_lives.text = "♥♥♥   连击 x3"
 		hud_sub.text = "86m · 道具：无"
-		hud_next.text = "下一个：" + LABELS.get(freeze_pose, "跑步")
+		hud_next.text = "下一个：" + LABELS.get(freeze_pose, "—")
 		freeze_frames += 1
 		if freeze_frames > 12:
 			get_tree().quit()
@@ -367,6 +367,7 @@ func _process(delta: float) -> void:
 				ob.get_meta("cleared", false), demo,
 				ob.get_meta("will_fail", false), action_name != "")
 	if next_ob != null and next_ob.get_meta("kind") != last_next_kind:
+		hud_next_panel.visible = true
 		hud_next.text = "下一个：" + LABELS[next_ob.get_meta("kind")]
 		hud_next.add_theme_color_override("font_color",
 			_kind_color(next_ob.get_meta("kind")).darkened(0.25))
@@ -380,6 +381,13 @@ func _process(delta: float) -> void:
 			_pop(hud_next_panel, 1.06, 0.28)
 			var tw := create_tween()
 			tw.tween_property(hud_next_panel, "modulate:a", 1.0, 0.22)
+	elif next_ob == null:
+		# 没有下一个障碍时隐藏预告条（旧实现写「下一个：跑步」的兜底文案，语义为空）
+		last_next_kind = ""
+		if hud_next_panel.visible:
+			hud_next_panel.visible = false
+		if hud_next.text != "":
+			hud_next.text = ""
 	# HUD 仅变化时写文本/主题：每帧写 Label 会反复失效布局与文本整形
 	var score_text := "★ %d" % score
 	if hud_score.text != score_text:
@@ -455,6 +463,15 @@ func _action_envelope(u: float) -> float:
 	# 平滑包络：进出都用 smoothstep，无导数突变（旧 sin 包络起止有顿挫跳变）
 	return smoothstep(0.0, 0.2, u) * (1.0 - smoothstep(0.8, 1.0, u))
 
+func _jump_lift(u: float) -> float:
+	# native 角色（KayKit/Quaternius 等）跳跃动画多半是原地动作，没有根位移，
+	# 只在原地屈膝抬手 → 看不出「跳」。这里补一条显式腾空弧：0.62m 峰值。
+	# u 0..0.12 蓄力贴地，0.12..0.86 抛物线腾空，之后落地。
+	if u < 0.12:
+		return 0.0
+	var k := clampf((u - 0.12) / 0.74, 0.0, 1.0)
+	return 0.62 * 4.0 * k * (1.0 - k)
+
 func _jump_hips_curve(u: float) -> float:
 	# 跳跃三段：下蹲蓄力 -> 腾空 -> 落地压缩回弹（旧版只有正弦弧，无重量感）
 	if u < 0.15:
@@ -478,6 +495,7 @@ func _update_native_avatar(delta: float) -> void:
 	var speed := 1.15
 	var squash := 1.0
 	var k := 0.0
+	var jump_lift := 0.0
 	if action_name != "":
 		action_t += delta
 		var u: float = clampf(action_t / 0.95, 0.0, 1.0)
@@ -486,6 +504,7 @@ func _update_native_avatar(delta: float) -> void:
 			"mudpit":
 				avatar.play_native(_native_anim("jump"))
 				speed = 1.6
+				jump_lift = _jump_lift(u)
 			"brick":
 				avatar.play_native(_native_anim("punch"))
 				speed = 1.5
@@ -575,6 +594,7 @@ func _update_native_avatar(delta: float) -> void:
 	for fb in foot_blobs:
 		fb.visible = true
 	_ground_avatar(delta, true)  # native 动画自带地面，只防穿地不拉回腾空
+	avatar.position.y += jump_lift  # 显式腾空弧（自带动画无根位移时补足「跳」的可见性）
 	# 落脚扬尘与步频同相位
 	if dust != null and state == "play":
 		var phase := int(t * 1.42 * 2.0)
@@ -766,6 +786,11 @@ func _reset_run() -> void:
 			movers.erase(ob)
 			ob.queue_free()
 	session.reset()
+	last_next_kind = ""
+	if hud_next_panel != null:
+		hud_next_panel.visible = false
+	if hud_next != null:
+		hud_next.text = ""
 	action_name = ""; item_use_t = -1.0
 	if glide_board != null:
 		glide_board.visible = false
@@ -871,6 +896,23 @@ func handle_key(keycode: int) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if split_view:
 		return  # 分屏输入由协调器统一路由，避免双份触发
+	# 鼠标：菜单状态左键 = 回车/选人左右半，右键 = Esc（转成同一条键盘处理路径）
+	if event is InputEventMouseButton and event.pressed:
+		var mk := 0
+		if event.button_index == MOUSE_BUTTON_LEFT:
+			mk = KEY_ENTER
+			if state == "select":
+				var mid := get_viewport().get_visible_rect().size.x * 0.5
+				mk = KEY_LEFT if event.position.x < mid else KEY_RIGHT
+		elif event.button_index == MOUSE_BUTTON_RIGHT:
+			mk = KEY_ESCAPE
+		if mk != 0:
+			var mev := InputEventKey.new()
+			mev.keycode = mk
+			mev.physical_keycode = mk
+			mev.pressed = true
+			_unhandled_input(mev)
+		return
 	if not (event is InputEventKey and event.pressed and not event.echo):
 		return
 	var kc: int = event.keycode

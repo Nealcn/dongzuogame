@@ -13,6 +13,7 @@ const HOLD := 0.4            # 防误触保持时长（秒）
 const BOTH_WINDOW := 0.35    # 双手先后上举合并为确认的窗口
 const WRIST_UP := 0.06       # 腕过肩判定（米），低于感知触发阈值留迟滞
 const UNLOCK_TIMEOUT := 1.2  # 无指标时触发后解锁超时
+const HINT_TIME := 8.0       # 开场完整提示条停留时长；之后收成小胶囊（有候选手势时再展开）
 
 var active := false
 var perception: PerceptionClient
@@ -23,13 +24,14 @@ var _locked := false
 var _lock_t := 0.0
 var _font: Font
 var _demo_hold := false      # 截图演示：冻结进度环
+var _hint_t := 0.0           # 开场完整提示条计时
 
 const LABELS := {"left": "左移", "right": "右移", "confirm": "确认", "back": "返回"}
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	set_anchors_preset(Control.PRESET_FULL_RECT)
-	_font = load("res://assets/fonts/NotoSansSC-Bold-subset.ttf")
+	_font = load(UIStyle.FONT_REGULAR_PATH)
 
 func setup(p_perception: PerceptionClient) -> void:
 	perception = p_perception
@@ -37,6 +39,7 @@ func setup(p_perception: PerceptionClient) -> void:
 func set_active(on: bool) -> void:
 	if active != on:
 		active = on
+		_hint_t = 0.0
 		reset()
 		queue_redraw()
 
@@ -111,6 +114,9 @@ func tick_manual(delta: float, wrist_l: float, wrist_r: float,
 func _process(delta: float) -> void:
 	if not active or _demo_hold:
 		return
+	if _hint_t < HINT_TIME + 0.5:
+		_hint_t += delta
+		queue_redraw()
 	var wl := 0.0
 	var wr := 0.0
 	var fresh := false
@@ -135,11 +141,26 @@ func demo_candidate(kind: String, prog: float) -> void:
 func _draw() -> void:
 	if not active or not GameSettings.gesture_nav or _font == null:
 		return
+	var vp := get_viewport_rect().size
+	if candidate == "" and not _demo_hold and _hint_t >= HINT_TIME:
+		# 收起态：只留小胶囊，不再让黑色长条常驻压住底部按钮
+		var small_w := 92.0
+		var small := Rect2((vp.x - small_w) / 2.0, vp.y - 40.0, small_w, 28.0)
+		var sbs := StyleBoxFlat.new()
+		sbs.bg_color = Color(0.08, 0.10, 0.14, 0.55)
+		sbs.set_corner_radius_all(14)
+		draw_style_box(sbs, small)
+		var txt := "手势"
+		var fw := _font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1,
+			UIStyle.SIZE_CAPTION).x
+		draw_string(_font, Vector2(small.get_center().x - fw / 2.0,
+			small.position.y + 19.0), txt, HORIZONTAL_ALIGNMENT_LEFT, -1,
+			UIStyle.SIZE_CAPTION, Color(1, 1, 1, 0.72))
+		return
 	var hint := "手势导航　举左手 ◀　举右手 ▶　双手上举确认　交叉双臂返回"
-	var fs := 20
+	var fs := UIStyle.SIZE_SECONDARY
 	var tw := _font.get_string_size(hint, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 	var pill_w := tw + 150.0
-	var vp := get_viewport_rect().size
 	var pill := Rect2((vp.x - pill_w) / 2.0, vp.y - 58.0, pill_w, 44.0)
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0.08, 0.10, 0.14, 0.82)

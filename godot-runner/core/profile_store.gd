@@ -7,7 +7,8 @@ const PATH := "user://profiles.json"
 const LEGACY_PATH := "user://profile.json"
 const MAX_PROFILES := 6
 const DEFAULTS := {"name": "Neal", "level": 1, "history": {}, "unlocked": [],
-	"best_runner": {"score": 0, "dist": 0}, "best_rhythm": {}}
+	"best_runner": {"score": 0, "dist": 0}, "best_rhythm": {}, "best_fruit": {"score": 0},
+	"best_basketball": {"score": 0}}
 const ACHIEVEMENTS := [
 	["first", "初次运动", "完成第 1 次运动", "sessions", 1],
 	["sessions20", "天天运动", "累计运动 20 次", "sessions", 20],
@@ -61,6 +62,12 @@ static func _normalize(p: Dictionary) -> Dictionary:
 		"dist": clampi(int(_finite(br.get("dist") if br is Dictionary else 0)), 0, 100000000)}
 	var brh: Variant = p.get("best_rhythm", {})
 	out["best_rhythm"] = brh.duplicate(true) if brh is Dictionary else {}
+	var bf: Variant = p.get("best_fruit", {})
+	out["best_fruit"] = {"score": clampi(int(_finite(bf.get("score") if bf is Dictionary else 0)),
+		0, 100000000)}
+	var bball: Variant = p.get("best_basketball", {})
+	out["best_basketball"] = {"score": clampi(int(_finite(bball.get("score") if bball is Dictionary else 0)),
+		0, 100000000)}
 	var id_v: Variant = p.get("id", "")
 	out["id"] = (id_v as String).left(32) if id_v is String and not (id_v as String).is_empty() else "p1"
 	return out
@@ -201,6 +208,32 @@ static func save_best_rhythm(best_all: Dictionary, path := PATH) -> void:
 	var p := load_profile(path)
 	p["best_rhythm"] = best_all
 	save_profile(p, path)
+
+
+static func best_fruit(path := PATH) -> int:
+	var b: Variant = load_profile(path).get("best_fruit", {})
+	return int(b.get("score", 0)) if b is Dictionary else 0
+
+
+static func save_best_fruit(score: int, path := PATH) -> void:
+	var p := load_profile(path)
+	var cur: Variant = p.get("best_fruit", {})
+	if score > (int(cur.get("score", 0)) if cur is Dictionary else 0):
+		p["best_fruit"] = {"score": score}
+		save_profile(p, path)
+
+
+static func best_basketball(path := PATH) -> int:
+	var b: Variant = load_profile(path).get("best_basketball", {})
+	return int(b.get("score", 0)) if b is Dictionary else 0
+
+
+static func save_best_basketball(score: int, path := PATH) -> void:
+	var p := load_profile(path)
+	var cur: Variant = p.get("best_basketball", {})
+	if score > (int(cur.get("score", 0)) if cur is Dictionary else 0):
+		p["best_basketball"] = {"score": score}
+		save_profile(p, path)
 
 
 static func date_key(offset_days := 0) -> String:

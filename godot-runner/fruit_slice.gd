@@ -1,0 +1,657 @@
+extends Control
+## 切水果（fruit-slice）：霓虹第一视角挥切玩法（v28）。
+## 规则：10 颗心 + 120 秒倒计时；切水果加分，切炸弹扣心，漏切水果扣心；
+## 心归 0 或时间到 → 结算。目标按所选曲目/难度的拍点生成
+## （复用 data/rhythm_songs.json + RhythmData + ChartGenerator）。
+## 输入：摄像头左右手腕轨迹（PerceptionClient.last_debug 的 13 点里 5/6 号，镜像到屏幕）。
+## 操作：←→ 选歌、↑↓ 难度、回车开始/再来一局、Esc 返回/暂停；鼠标左键=回车、右键=Esc（仅菜单）。
+## 截图：--shot=<path> --shot-frame=N --autostart / --shot-state=ready|countin|play|result
+
+const RhythmDataScript := preload("res://data/rhythm_data.gd")
+const ChartGeneratorScript := preload("res://logic/chart_generator.gd")
+
+const ROUND_TIME := 120.0
+const HEARTS_MAX := 10
+const GRAVITY := 1500.0
+const SLICE_SPEED := 300.0  # 手腕挥动最小速度 px/s
+const SLICE_GRACE := 12.0   # 判定半径余量 px
+const BOMB_CHANCE := 0.12
+const COUNTIN_TIME := 3.2
+const FRUIT_COLORS := [Color(0.95, 0.3, 0.35), Color(1.0, 0.62, 0.25),
+	Color(1.0, 0.88, 0.3), Color(0.55, 0.9, 0.45), Color(0.5, 0.7, 1.0),
+	Color(0.85, 0.45, 1.0)]
+
+var font: Font
+var font_regular: Font
+var state := "ready"  # ready / countin / play / result
+var state_t := 0.0
+var t := 0.0
+var paused := false
+var song_idx := 0
+var diff_idx := 1
+var songs: Array = []
+var diffs: Array = []
+var chart: Dictionary = {}
+var beat_times: Array = []
+var beat_next := 0
+var song_t := 0.0
+var hearts := HEARTS_MAX
+var score := 0
+var combo := 0
+var max_combo := 0
+var cut_count := 0
+var timer_left := ROUND_TIME
+var last_bomb_beat := -99
+var best_score := 0
+var perception: PerceptionClient
+var cam_status: CameraStatus
+var gesture: GestureNav
+var bgm: AudioStreamPlayer
+var sfx_player: AudioStreamPlayer
+var rng := RandomNumberGenerator.new()
+var objects: Array = []
+var halves: Array = []
+var bits: Array = []
+var popups: Array = []
+var wrist_prev := {}
+var trails := {"left": [], "right": []}
+var _dbg_last_at := -1.0
+var _trails_t := 0.0
+var _flash := 0.0
+var shot_path := ""
+var shot_frame := 240
+var shot_frames := 0
+var autostart := false
+var shot_state := ""
+
+func _ready() -> void:
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--shot="):
+			shot_path = a.trim_prefix("--shot=")
+		elif a.begins_with("--shot-frame="):
+			shot_frame = int(a.trim_prefix("--shot-frame="))
+		elif a == "--autostart":
+			autostart = true
+		elif a.begins_with("--shot-state="):
+			shot_state = a.trim_prefix("--shot-state=")
+	font = load(UIStyle.FONT_BOLD_PATH)
+	font_regular = load(UIStyle.FONT_REGULAR_PATH)
+	set_anchors_preset(Control.PRESET_FULL_RECT)
+	songs = RhythmDataScript.songs()
+	diffs = RhythmDataScript.difficulties()
+	_load_best()
+	bgm = AudioStreamPlayer.new()
+	add_child(bgm)
+	sfx_player = AudioStreamPlayer.new()
+	add_child(sfx_player)
+	rng.seed = 20261231
+	PerceptionSupervisor.ensure(get_tree())
+	if not OS.has_feature("web"):
+		perception = PerceptionClient.new()
+		add_child(perception)
+		perception.action_event.connect(_on_perception_event)
+	cam_status = CameraStatus.new()
+	add_child(cam_status)
+	cam_status.setup(perception, 1)
+	gesture = GestureNav.new()
+	add_child(gesture)
+	gesture.setup(perception)
+	gesture.set_active(perception != null)
+	gesture.nav.connect(_on_gesture_nav)
+	if shot_state != "":
+		_force_shot_state(shot_state)
+	elif autostart:
+		_begin_round()
+		state = "countin"
+		state_t = 0.0
+
+# ---------- 数据 ----------
+
+func _load_best() -> void:
+	best_score = ProfileStore.best_fruit()
+
+func _build_chart() -> void:
+	chart = ChartGeneratorScript.generate(songs[song_idx], diffs[diff_idx])
+	beat_times = chart["beat_times"]
+	beat_next = 0
+
+func _begin_round() -> void:
+	_build_chart()
+	hearts = HEARTS_MAX
+	score = 0
+	combo = 0
+	max_combo = 0
+	cut_count = 0
+	timer_left = ROUND_TIME
+	song_t = 0.0
+	objects.clear()
+	halves.clear()
+	bits.clear()
+	popups.clear()
+	wrist_prev.clear()
+	trails["left"].clear()
+	trails["right"].clear()
+	_dbg_last_at = -1.0
+	_flash = 0.0
+	last_bomb_beat = -99
+	paused = false
+	bgm.stream_paused = false
+	bgm.stop()
+
+func _start_play() -> void:
+	state = "play"
+	state_t = 0.0
+	song_t = 0.0
+	var path := "res://assets/audio/rhythm_%s_%s.ogg" % [
+		songs[song_idx]["id"], diffs[diff_idx]["id"]]
+	bgm.stream = load(path)
+	bgm.volume_db = linear_to_db(clampf(GameSettings.music_volume / 100.0, 0.001, 1.0)) - 2.0
+	bgm.play()
+
+func _end_round() -> void:
+	if state == "result":
+		return
+	state = "result"
+	state_t = 0.0
+	bgm.stop()
+	_play_sfx("success" if hearts > 0 else "fail")
+	if score > best_score:
+		best_score = score
+		ProfileStore.save_best_fruit(score)
+	var played := maxf(0.0, ROUND_TIME - timer_left)
+	ProfileStore.record_session("fruit", played, played / 60.0 * 5.0)
+
+func _play_sfx(stream_name: String) -> void:
+	var s: AudioStream = load("res://assets/audio/%s.ogg" % stream_name)
+	if s == null:
+		return
+	sfx_player.stream = s
+	sfx_player.volume_db = linear_to_db(clampf(GameSettings.sfx_volume / 100.0, 0.001, 1.0))
+	sfx_player.play()
+
+func _force_shot_state(st: String) -> void:
+	state = st
+	state_t = 0.0
+	match st:
+		"play":
+			_begin_round()
+			state = "play"
+			for i in 4:
+				_spawn_object(-1)
+				var o: Dictionary = objects[objects.size() - 1]
+				o["pos"] = Vector2(size.x * (0.25 + 0.16 * i), size.y * 0.45)
+				o["vel"] = Vector2(0, 30)
+			song_t = 3.0
+			timer_left = 96.0
+		"countin":
+			_begin_round()
+			state = "countin"
+			state_t = 0.6
+		"result":
+			score = 1280
+			max_combo = 15
+			cut_count = 42
+			hearts = 7
+			timer_left = 34.0
+			state = "result"
+
+# ---------- 主循环 ----------
+
+func _process(delta: float) -> void:
+	t += delta
+	if shot_path != "":
+		shot_frames += 1
+		if shot_frames >= shot_frame:
+			await RenderingServer.frame_post_draw
+			get_viewport().get_texture().get_image().save_png(shot_path)
+			print("SHOT saved ", shot_path)
+			get_tree().quit()
+			return
+	if gesture != null:
+		gesture.set_active(state in ["ready", "result"] and not paused)
+	if paused:
+		queue_redraw()
+		return
+	state_t += delta
+	if _flash > 0.0:
+		_flash = maxf(0.0, _flash - delta * 2.2)
+	_update_effects(delta)
+	match state:
+		"countin":
+			if state_t >= COUNTIN_TIME:
+				_start_play()
+		"play":
+			_update_play(delta)
+	queue_redraw()
+
+func _update_play(delta: float) -> void:
+	timer_left = maxf(0.0, timer_left - delta)
+	song_t += delta
+	_spawn_by_beat()
+	_update_objects(delta)
+	_process_slicing()
+	if timer_left <= 0.0 or hearts <= 0:
+		_end_round()
+
+func _spawn_by_beat() -> void:
+	while beat_next < beat_times.size() and float(beat_times[beat_next]) <= song_t:
+		var idx := beat_next
+		beat_next += 1
+		if idx < 4:
+			continue  # 前 4 拍留白
+		if String(diffs[diff_idx]["id"]) == "easy" and idx % 2 != 0:
+			continue  # 简单：隔拍生成
+		if objects.size() >= 24:
+			continue
+		_spawn_object(idx)
+
+func _spawn_object(beat_idx := -1) -> void:
+	var bomb := false
+	if beat_idx >= 0 and rng.randf() < BOMB_CHANCE and beat_idx - last_bomb_beat > 4:
+		bomb = true
+		last_bomb_beat = beat_idx
+	var w := size.x
+	var h := size.y
+	var x := rng.randf_range(w * 0.16, w * 0.84)
+	objects.append({
+		"pos": Vector2(x, h + 46.0),
+		"vel": Vector2((w * 0.5 - x) * 0.32 + rng.randf_range(-110.0, 110.0),
+			-rng.randf_range(1180.0, 1420.0)),
+		"r": rng.randf_range(40.0, 52.0),
+		"bomb": bomb,
+		"color": FRUIT_COLORS[rng.randi_range(0, FRUIT_COLORS.size() - 1)],
+	})
+
+func _update_objects(delta: float) -> void:
+	for i in range(objects.size() - 1, -1, -1):
+		var o: Dictionary = objects[i]
+		var v: Vector2 = o["vel"]
+		v.y += GRAVITY * delta
+		o["vel"] = v
+		var p: Vector2 = o["pos"]
+		p += v * delta
+		o["pos"] = p
+		if p.y > size.y + 140.0 or p.x < -140.0 or p.x > size.x + 140.0:
+			objects.remove_at(i)
+			if not o["bomb"]:
+				_miss_fruit()
+
+func _miss_fruit() -> void:
+	hearts = maxi(0, hearts - 1)
+	combo = 0
+	_flash = 0.35
+	_push_popup("漏掉了", Vector2(size.x * 0.5, size.y * 0.38), Color(0.9, 0.5, 0.4))
+
+func _process_slicing() -> void:
+	if perception == null:
+		return
+	var dbg: Dictionary = perception.last_debug.get(0, {})
+	var at := float(dbg.get("at", -1.0))
+	if dbg.is_empty() or at == _dbg_last_at:
+		return
+	_dbg_last_at = at
+	var pts: PackedVector2Array = dbg.get("points", PackedVector2Array())
+	if pts.size() < 7:
+		return
+	var now := perception.now_game()
+	if now - at > 0.35:
+		return  # 数据过期：不切
+	var dt := 1.0 / 30.0
+	var w := size
+	var wrists := {
+		"left": Vector2((1.0 - pts[5].x) * w.x, pts[5].y * w.y),
+		"right": Vector2((1.0 - pts[6].x) * w.x, pts[6].y * w.y),
+	}
+	for side in ["left", "right"]:
+		var cur: Vector2 = wrists[side]
+		if wrist_prev.has(side):
+			var a: Vector2 = wrist_prev[side]
+			var d := a.distance_to(cur)
+			if d > 1.0 and d / dt >= SLICE_SPEED:
+				_slice_segment(a, cur)
+		wrist_prev[side] = cur
+		var tr: Array = trails[side]
+		tr.append(cur)
+		if tr.size() > 14:
+			tr.pop_front()
+
+func _slice_segment(a: Vector2, b: Vector2) -> void:
+	for i in range(objects.size() - 1, -1, -1):
+		var o: Dictionary = objects[i]
+		var c: Vector2 = o["pos"]
+		var q := Geometry2D.get_closest_point_to_segment(c, a, b)
+		if c.distance_to(q) <= float(o["r"]) + SLICE_GRACE:
+			objects.remove_at(i)
+			_hit_object(o)
+
+func _hit_object(o: Dictionary) -> void:
+	var p: Vector2 = o["pos"]
+	if o["bomb"]:
+		hearts = maxi(0, hearts - 1)
+		combo = 0
+		_flash = 0.6
+		_play_sfx("fail")
+		_push_popup("炸弹！", p, Color(1.0, 0.45, 0.4))
+	else:
+		combo += 1
+		max_combo = maxi(max_combo, combo)
+		var gain := 10 + combo * 2
+		score += gain
+		cut_count += 1
+		_play_sfx("star" if combo % 4 == 0 else "hit")
+		_push_popup("+%d" % gain, p, Color(1.0, 0.9, 0.5))
+		_spawn_halves(o)
+		_spawn_bits(o)
+
+func _spawn_halves(o: Dictionary) -> void:
+	for sgn in [-1.0, 1.0]:
+		halves.append({
+			"pos": o["pos"] + Vector2(0, sgn * 8.0),
+			"vel": o["vel"] + Vector2(sgn * 130.0, -70.0),
+			"r": o["r"], "color": o["color"],
+			"ang": 0.0 if sgn < 0 else PI, "life": 0.9,
+		})
+
+func _spawn_bits(o: Dictionary) -> void:
+	for i in 10:
+		var ang := rng.randf_range(0.0, TAU)
+		var sp := rng.randf_range(120.0, 360.0)
+		bits.append({"pos": o["pos"],
+			"vel": Vector2(cos(ang), sin(ang)) * sp - Vector2(0, 120),
+			"color": o["color"], "size": rng.randf_range(3.0, 7.0),
+			"life": 0.5, "life0": 0.5})
+
+func _push_popup(text: String, pos: Vector2, color: Color) -> void:
+	popups.append({"text": text, "pos": pos + Vector2(0, -40), "color": color, "life": 0.8})
+
+func _update_effects(delta: float) -> void:
+	for i in range(halves.size() - 1, -1, -1):
+		var h: Dictionary = halves[i]
+		var hv: Vector2 = h["vel"]
+		hv.y += 1400.0 * delta
+		h["vel"] = hv
+		var hp: Vector2 = h["pos"]
+		hp += hv * delta
+		h["pos"] = hp
+		h["ang"] = float(h["ang"]) + 1.2 * delta
+		h["life"] = float(h["life"]) - delta
+		if float(h["life"]) <= 0.0:
+			halves.remove_at(i)
+	for i in range(bits.size() - 1, -1, -1):
+		var b: Dictionary = bits[i]
+		var bv: Vector2 = b["vel"]
+		bv.y += 900.0 * delta
+		b["vel"] = bv
+		var bp: Vector2 = b["pos"]
+		bp += bv * delta
+		b["pos"] = bp
+		b["life"] = float(b["life"]) - delta
+		if float(b["life"]) <= 0.0:
+			bits.remove_at(i)
+	for i in range(popups.size() - 1, -1, -1):
+		var pp: Dictionary = popups[i]
+		var ppos: Vector2 = pp["pos"]
+		pp["pos"] = ppos - Vector2(0, 46.0 * delta)
+		pp["life"] = float(pp["life"]) - delta
+		if float(pp["life"]) <= 0.0:
+			popups.remove_at(i)
+
+func _on_perception_event(action_name: String, _amplitude: float, _t_event: float, pid: int) -> void:
+	if gesture != null and gesture.active:
+		gesture.feed_event(action_name, pid)
+
+func _on_gesture_nav(action: String) -> void:
+	match action:
+		"left": _send_key(KEY_LEFT)
+		"right": _send_key(KEY_RIGHT)
+		"confirm": _send_key(KEY_ENTER)
+		"back": _send_key(KEY_ESCAPE)
+
+func _send_key(kc: int) -> void:
+	var ev := InputEventKey.new()
+	ev.keycode = kc
+	ev.physical_keycode = kc
+	ev.pressed = true
+	_unhandled_input(ev)
+
+# ---------- 输入 ----------
+
+func _mouse_to_key(event: InputEventMouseButton) -> bool:
+	# 鼠标只用于菜单：左键 = 回车、右键 = Esc；游戏进行中（未暂停）忽略
+	var mk := 0
+	if event.button_index == MOUSE_BUTTON_LEFT:
+		mk = KEY_ENTER
+	elif event.button_index == MOUSE_BUTTON_RIGHT:
+		mk = KEY_ESCAPE
+	if mk == 0:
+		return false
+	if state == "play" and not paused:
+		return true
+	_send_key(mk)
+	return true
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.pressed:
+		if not _mouse_to_key(event):
+			return
+	if not (event is InputEventKey and event.pressed and not event.echo):
+		return
+	var kc: int = event.keycode
+	if paused:
+		if kc == KEY_ESCAPE or kc == KEY_ENTER or kc == KEY_KP_ENTER:
+			paused = false
+			bgm.stream_paused = false
+		elif kc == KEY_B:
+			paused = false
+			bgm.stream_paused = false
+			bgm.stop()
+			state = "ready"
+		return
+	match state:
+		"ready":
+			if kc in [KEY_LEFT, KEY_A]:
+				song_idx = (song_idx + songs.size() - 1) % songs.size()
+			elif kc in [KEY_RIGHT, KEY_D]:
+				song_idx = (song_idx + 1) % songs.size()
+			elif kc in [KEY_UP, KEY_W]:
+				diff_idx = (diff_idx + diffs.size() - 1) % diffs.size()
+			elif kc in [KEY_DOWN, KEY_S]:
+				diff_idx = (diff_idx + 1) % diffs.size()
+			elif kc in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]:
+				_begin_round()
+				state = "countin"
+				state_t = 0.0
+			elif kc == KEY_ESCAPE:
+				get_tree().change_scene_to_file("res://home.tscn")
+		"play":
+			if kc == KEY_ESCAPE:
+				paused = true
+				bgm.stream_paused = true
+		"result":
+			if kc in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]:
+				_begin_round()
+				state = "countin"
+				state_t = 0.0
+			elif kc == KEY_ESCAPE:
+				state = "ready"
+	queue_redraw()
+
+# ---------- 绘制 ----------
+
+func _rect(r: Rect2, c: Color, rad: int = 16, border: Color = Color.TRANSPARENT,
+		bw: int = 0) -> void:
+	var s := StyleBoxFlat.new()
+	s.bg_color = c
+	s.set_corner_radius_all(rad)
+	if bw > 0:
+		s.border_color = border
+		s.set_border_width_all(bw)
+	draw_style_box(s, r)
+
+func _txt(t2: String, p: Vector2, sz: int, c: Color = Color.WHITE) -> void:
+	draw_string(font, p, t2, HORIZONTAL_ALIGNMENT_LEFT, -1, sz, c)
+
+func _txt_c(t2: String, cx: float, y: float, sz: int, c: Color = Color.WHITE) -> void:
+	var w := font.get_string_size(t2, HORIZONTAL_ALIGNMENT_LEFT, -1, sz).x
+	_txt(t2, Vector2(cx - w / 2.0, y), sz, c)
+
+func _draw() -> void:
+	_draw_background()
+	for h in halves:
+		_draw_half(h)
+	for o in objects:
+		_draw_object(o)
+	for b in bits:
+		var a := clampf(float(b["life"]) / float(b["life0"]), 0.0, 1.0)
+		var bc: Color = b["color"]
+		draw_circle(b["pos"], float(b["size"]) * a, Color(bc.r, bc.g, bc.b, a))
+	_draw_cursors()
+	for pp in popups:
+		var pcol: Color = pp["color"]
+		var fade := clampf(float(pp["life"]) / 0.8, 0.0, 1.0)
+		_txt_c(pp["text"], float(pp["pos"].x), float(pp["pos"].y), UIStyle.SIZE_BODY,
+			Color(pcol.r, pcol.g, pcol.b, fade))
+	if _flash > 0.0:
+		draw_rect(Rect2(Vector2.ZERO, size),
+			Color(1.0, 0.2, 0.25, 0.22 * clampf(_flash, 0.0, 1.0)))
+	if state == "play" or state == "countin":
+		_draw_hud()
+	match state:
+		"ready":
+			_draw_ready()
+		"countin":
+			_draw_countin()
+		"result":
+			_draw_result()
+	if paused:
+		_draw_pause()
+
+func _draw_background() -> void:
+	var w := size.x
+	var h := size.y
+	draw_rect(Rect2(0, 0, w, h), Color(0.0, 0.0, 0.02))
+	var c := Vector2(w * 0.5, h * 0.42)
+	for i in 10:
+		var rr := 120.0 + i * 62.0
+		var k := float(i) / 9.0
+		var col := Color(0.10, 0.85, 1.0).lerp(Color(1.0, 0.25, 0.72), k)
+		draw_arc(c, rr, 0, TAU, 64, Color(col.r, col.g, col.b, 0.20 * (1.0 - k * 0.55)),
+			3.0 + 2.0 * (1.0 - k))
+	draw_line(Vector2(0, h * 0.92), Vector2(w * 0.5 - 30, h * 0.42),
+		Color(0.10, 0.85, 1.0, 0.35), 3.0)
+	draw_line(Vector2(w, h * 0.92), Vector2(w * 0.5 + 30, h * 0.42),
+		Color(1.0, 0.25, 0.72, 0.35), 3.0)
+
+func _draw_object(o: Dictionary) -> void:
+	var p: Vector2 = o["pos"]
+	var r := float(o["r"])
+	if o["bomb"]:
+		draw_circle(p, r, Color(0.12, 0.05, 0.06))
+		draw_arc(p, r, 0, TAU, 40, Color(1.0, 0.25, 0.3), 5.0)
+		draw_arc(p, r * 0.55, 0, TAU, 32, Color(1.0, 0.35, 0.35, 0.8), 3.0)
+		_txt_c("!", p.x, p.y + r * 0.34, int(r * 1.3), Color(1.0, 0.35, 0.35))
+	else:
+		var col: Color = o["color"]
+		draw_circle(p, r, Color(col.r, col.g, col.b, 0.92))
+		draw_arc(p, r, 0, TAU, 40, Color(1, 1, 1, 0.55), 3.0)
+		draw_circle(p + Vector2(-r * 0.32, -r * 0.34), r * 0.16, Color(1, 1, 1, 0.6))
+		draw_line(p + Vector2(0, -r), p + Vector2(r * 0.18, -r * 1.35),
+			Color(0.55, 0.95, 0.6), 5.0)
+		draw_colored_polygon(PackedVector2Array([p + Vector2(r * 0.18, -r * 1.3),
+			p + Vector2(r * 0.62, -r * 1.42), p + Vector2(r * 0.4, -r * 0.98)]),
+			Color(0.55, 0.95, 0.6, 0.9))
+
+func _draw_half(h: Dictionary) -> void:
+	var pts := PackedVector2Array()
+	var ang := float(h["ang"])
+	var r := float(h["r"])
+	var p: Vector2 = h["pos"]
+	for i in 13:
+		var a := ang + PI * float(i) / 12.0
+		pts.append(p + Vector2(cos(a), sin(a)) * r)
+	pts.append(p)
+	var col: Color = h["color"]
+	var fade := clampf(float(h["life"]) / 0.9, 0.0, 1.0)
+	draw_colored_polygon(pts, Color(col.r, col.g, col.b, fade * 0.9))
+
+func _draw_cursors() -> void:
+	for side in ["left", "right"]:
+		var tr: Array = trails[side]
+		if tr.is_empty():
+			continue
+		var col := Color(0.10, 0.85, 1.0) if side == "left" else Color(1.0, 0.25, 0.72)
+		for i in range(1, tr.size()):
+			var a := float(i) / float(tr.size())
+			draw_line(tr[i - 1], tr[i], Color(col.r, col.g, col.b, 0.55 * a), 5.0 * a + 2.0)
+		var p: Vector2 = tr[tr.size() - 1]
+		draw_circle(p, 13.0, Color(col.r, col.g, col.b, 0.85))
+		draw_arc(p, 22.0, 0, TAU, 32, Color(1, 1, 1, 0.5), 2.0)
+
+func _draw_hud() -> void:
+	var w := size.x
+	_txt("★ %d" % score, Vector2(40, 126), UIStyle.SIZE_DISPLAY, Color(1.0, 0.86, 0.5))
+	_txt("连击 x%d" % combo, Vector2(40, 164), UIStyle.SIZE_BODY, Color(0.80, 0.95, 1.0))
+	_txt("生命", Vector2(40, 208), UIStyle.SIZE_CAPTION, Color(0.65, 0.75, 0.85))
+	for i in HEARTS_MAX:
+		_txt("♥", Vector2(96 + i * 30, 204), UIStyle.SIZE_BODY,
+			Color(1.0, 0.35, 0.45) if i < hearts else Color(0.25, 0.25, 0.3))
+	var sec := int(ceil(timer_left))
+	_txt_c("%d:%02d" % [sec / 60, sec % 60], w * 0.5, 82, UIStyle.SIZE_DISPLAY,
+		Color(1.0, 0.3, 0.3) if sec <= 10 else Color.WHITE)
+	_txt_c("剩余时间", w * 0.5, 108, UIStyle.SIZE_CAPTION, Color(0.65, 0.75, 0.85))
+
+func _draw_ready() -> void:
+	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0.02, 0.55))
+	var cx := size.x * 0.5
+	var panel := Rect2(cx - 330, 96, 660, 520)
+	_rect(panel, Color(0.02, 0.03, 0.08, 0.92), 26, Color(0.35, 0.75, 1.0, 0.5), 2)
+	_txt_c("切水果", cx, panel.position.y + 76, UIStyle.SIZE_DISPLAY, Color(1.0, 0.86, 0.5))
+	var y := panel.position.y + 128
+	for i in songs.size():
+		var mark := "▶ " if i == song_idx else "　 "
+		_txt_c("%s%s · %s" % [mark, songs[i]["title"], songs[i]["style"]], cx, y,
+			UIStyle.SIZE_BODY, Color(1, 1, 1) if i == song_idx else Color(0.6, 0.68, 0.78))
+		y += 38
+	y += 14
+	var diff: Dictionary = diffs[diff_idx]
+	var diff_line := ""
+	for i in range(diffs.size()):
+		diff_line += ("【%s】" % diffs[i]["label"]) if i == diff_idx else (" %s " % diffs[i]["label"])
+	_txt_c("难度 %s · %d BPM" % [diff_line, int(diff["bpm"])], cx, y,
+		UIStyle.SIZE_BODY, Color(0.88, 0.94, 1.0))
+	y += 34
+	_txt_c(String(diff["desc"]), cx, y, UIStyle.SIZE_SECONDARY, Color(0.62, 0.72, 0.84))
+	y += 40
+	_txt_c("规则：10 颗心 · 2 分钟 · 挥动手臂切水果 · 别切到炸弹", cx, y,
+		UIStyle.SIZE_SECONDARY, Color(0.9, 0.75, 0.5))
+	y += 34
+	_txt_c("最佳成绩 ★ %d" % best_score, cx, y, UIStyle.SIZE_BODY, Color(1.0, 0.85, 0.5))
+	_txt_c("←→ 选歌 · ↑↓ 难度 · 回车开始 · Esc 返回", cx, panel.end.y - 34,
+		UIStyle.SIZE_SECONDARY, Color(0.65, 0.75, 0.85))
+
+func _draw_countin() -> void:
+	var n := 3 - int(state_t)
+	var txt := str(n) if n > 0 else "开始"
+	_txt_c(txt, size.x * 0.5, size.y * 0.5 + 40, 160, Color(1.0, 0.86, 0.5))
+
+func _draw_result() -> void:
+	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0.02, 0.5))
+	var cx := size.x * 0.5
+	var panel := Rect2(cx - 280, 140, 560, 440)
+	_rect(panel, Color(0.02, 0.03, 0.08, 0.94), 26, Color(0.35, 0.75, 1.0, 0.5), 2)
+	_txt_c("结算", cx, panel.position.y + 76, UIStyle.SIZE_DISPLAY, Color(1.0, 0.86, 0.5))
+	_txt_c("分数 ★ %d" % score, cx, panel.position.y + 150, UIStyle.SIZE_TITLE, Color.WHITE)
+	_txt_c("切中 %d 个 · 最高连击 x%d" % [cut_count, max_combo], cx,
+		panel.position.y + 200, UIStyle.SIZE_BODY, Color(0.85, 0.92, 1.0))
+	_txt_c("剩余生命 %d / %d" % [hearts, HEARTS_MAX], cx,
+		panel.position.y + 240, UIStyle.SIZE_BODY, Color(0.85, 0.92, 1.0))
+	_txt_c("最佳成绩 ★ %d" % best_score, cx, panel.position.y + 300,
+		UIStyle.SIZE_TITLE, Color(1.0, 0.85, 0.5))
+	_txt_c("回车再来一局 · Esc 回准备页", cx, panel.end.y - 36,
+		UIStyle.SIZE_SECONDARY, Color(0.65, 0.75, 0.85))
+
+func _draw_pause() -> void:
+	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0.02, 0.6))
+	_txt_c("暂停", size.x * 0.5, size.y * 0.5 - 10, UIStyle.SIZE_DISPLAY, Color.WHITE)
+	_txt_c("Esc 继续 · B 回准备页", size.x * 0.5, size.y * 0.5 + 40,
+		UIStyle.SIZE_BODY, Color(0.8, 0.88, 0.96))

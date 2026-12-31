@@ -9,11 +9,17 @@ extends Control
 
 
 var font: Font
+var font_regular: Font
 var profile := {}
 var best_runner := 0
 var best_rhythm := 0
-var row := 0          # 0 游戏卡行 / 1 底部入口行
-var focus := 0        # 游戏行 0-3，底部行 0-2
+var best_fruit := 0
+var best_basketball := 0
+var focus := 0        # 首页焦点：0 体感跑酷 / 1 音乐律动 / 2 更多
+var more_idx := 0     # 「更多」页焦点：0 档案 / 1 成就 / 2 周报 / 3 设置
+var _cam_key := ""    # 摄像头状态缓存（变化时才重绘）
+var _hits: Array = []  # 鼠标命中区：{rect, kind, id}，_draw 时登记
+var _hover := Vector2(-99, -99)  # 鼠标位置（悬停高亮用）
 var page := ""        # "" 首页 / "achieve" / "report" / "settings"
 var settings_idx := 0
 var toast := ""
@@ -43,10 +49,15 @@ const ACCENT := Color(0.357, 0.486, 0.6)
 const GAMES := [
 	["体感跑酷", "全身动作躲避障碍\n跳跃下蹲左右摘星", Color(0.42, 0.62, 0.55), false, 0, "res://runner3d.tscn"],
 	["音乐律动跟练", "踩点踏步跟拍节奏\n四方位手部触碰", Color(0.45, 0.47, 0.65), false, 1, "res://rhythm.tscn"],
-	["篮球运球", "左右手运球与变向\n球感和协调训练", Color(0.72, 0.5, 0.38), true, 2, ""],
+	["篮球运球", "左右手运球与变向\n球感和协调训练", Color(0.72, 0.5, 0.38), false, 2, "res://basketball.tscn"],
 	["太极八段锦", "慢动作跟练修身养性\n适合全家一起练", Color(0.52, 0.6, 0.52), true, 3, ""],
+	["切水果", "挥动手臂切开飞起的目标\n别切到炸弹", Color(0.72, 0.32, 0.36), false, 4, "res://fruit_slice.tscn"],
 ]
-const ENTRIES := ["档案", "成就", "周报", "设置", "验证"]
+# 首页滚轮：条目顺序（-1 = 「更多」卡；其余指向 GAMES 下标）
+const WHEEL := [0, 1, 4, -1, 2, 3]
+const WHEEL_SIZE := 6
+const ENTRIES := ["档案", "成就", "周报", "设置"]
+const SETTINGS_ROWS := 15  # 设置页行数（含末尾「关闭」）
 const PROFILE_DEFAULT := {"name": "Neal", "level": 1, "history": {}, "unlocked": []}
 
 func _ready() -> void:
@@ -54,7 +65,7 @@ func _ready() -> void:
 		if a.begins_with("--shot="):
 			shot_path = a.trim_prefix("--shot=")
 		elif a.begins_with("--shot-focus="):
-			focus = clampi(int(a.trim_prefix("--shot-focus=")), 0, 3)
+			focus = clampi(int(a.trim_prefix("--shot-focus=")), 0, WHEEL_SIZE - 1)
 		elif a == "--record-v31":
 			record_v31 = true
 		elif a == "--record-latest":
@@ -70,7 +81,8 @@ func _ready() -> void:
 		elif a == "--demo-profiles":
 			demo_profile = true
 			page = "profiles"
-	font = load("res://assets/fonts/NotoSansSC-Bold-subset.ttf")
+	font = load(UIStyle.FONT_BOLD_PATH)
+	font_regular = load(UIStyle.FONT_REGULAR_PATH)
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	_load_profile()
 	_load_bests()
@@ -137,6 +149,8 @@ func _load_bests() -> void:
 					var e = by_diff[did]
 					if e is Dictionary:
 						best_rhythm = maxi(best_rhythm, int(e.get("score", 0)))
+	best_fruit = int(profile.get("best_fruit", {}).get("score", 0))
+	best_basketball = int(profile.get("best_basketball", {}).get("score", 0))
 
 # 设置与游戏共用 GameSettings 服务（阶段4），避免两份数据漂移
 func _load_settings() -> void:
@@ -152,10 +166,19 @@ func _process(delta: float) -> void:
 	if shake_t > 0.0:
 		shake_t -= delta
 		queue_redraw()
+	if perception != null:
+		# 摄像头状态变化（含校准进度）时重绘，首页常驻展示「能不能被看见」
+		var state := perception.conn_state()
+		var key := state
+		if state == "calibrating":
+			key += "|" + str(int(perception.calib_progress(0) * 10.0))
+		if key != _cam_key:
+			_cam_key = key
+			queue_redraw()
 	if record_v31:
 		_record_tick(delta)
 
-# 录制演示：焦点依次扫过游戏卡 -> 锁定提示 -> 底部设置 -> 成就占位 -> 回首页
+# 录制演示：焦点依次扫过 跑酷 -> 律动 -> 更多页 -> 设置页 -> 回首页
 func _record_tick(delta: float) -> void:
 	rec_t += delta
 	var stage := int(rec_t / 1.1)
@@ -165,12 +188,12 @@ func _record_tick(delta: float) -> void:
 	match stage:
 		1: focus = 1
 		2: focus = 2
-		3: _activate()  # 锁定提示
-		4: row = 1; focus = 2
+		3: _activate()  # 打开「更多」页
+		4: more_idx = 3  # 设置
 		5: _activate()  # 设置页
-		6: page = ""; row = 1; focus = 0
-		7: _activate()  # 成就占位
-		8: page = ""; row = 0; focus = 0
+		6: page = "more"
+		7: page = ""
+		8: focus = 0
 		10: get_tree().quit()
 	queue_redraw()
 
@@ -190,25 +213,70 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	_handle_key(event.keycode)
 
+func _gui_input(event: InputEvent) -> void:
+	if event is InputEventMouseMotion:
+		_hover = event.position
+		queue_redraw()
+	elif event is InputEventMouseButton and event.pressed:
+		if event.button_index == MOUSE_BUTTON_LEFT:
+			_mouse_click(event.position)
+		elif event.button_index == MOUSE_BUTTON_RIGHT:
+			_handle_key(KEY_ESCAPE)
+		queue_redraw()
+
+func _mouse_click(pos: Vector2) -> void:
+	for i in range(_hits.size() - 1, -1, -1):
+		var h: Dictionary = _hits[i]
+		var hr: Rect2 = h["rect"]
+		if hr.has_point(pos):
+			match String(h["kind"]):
+				"wheel":
+					var id: int = int(h["id"])
+					if id == focus:
+						_activate()
+					else:
+						focus = id
+				"dot":
+					focus = int(h["id"])
+				"more":
+					more_idx = int(h["id"])
+					_handle_key(KEY_ENTER)
+				"set":
+					settings_idx = int(h["id"])
+					_handle_key(KEY_ENTER)
+				"profile":
+					profile_idx = int(h["id"])
+					_handle_key(KEY_ENTER)
+				"back":
+					_handle_key(KEY_ESCAPE)
+			queue_redraw()
+			return
+	# 点在页面遮罩空白处 = 返回
+	if page != "":
+		_handle_key(KEY_ESCAPE)
+		queue_redraw()
+
 func _handle_key(kc: int) -> void:
 	if page == "settings":
 		match kc:
 			KEY_ESCAPE:
-				page = ""
+				page = "more"
 			KEY_UP, KEY_W:
-				settings_idx = (settings_idx + 13) % 14
+				settings_idx = (settings_idx + SETTINGS_ROWS - 1) % SETTINGS_ROWS
 			KEY_DOWN, KEY_S:
-				settings_idx = (settings_idx + 1) % 14
+				settings_idx = (settings_idx + 1) % SETTINGS_ROWS
 			KEY_LEFT, KEY_A:
 				_settings_adjust(-1)
 			KEY_RIGHT, KEY_D:
 				_settings_adjust(1)
 			KEY_ENTER, KEY_KP_ENTER, KEY_SPACE:
-				if settings_idx == 13:
-					page = ""
+				if settings_idx == SETTINGS_ROWS - 1:
+					page = "more"
 				elif settings_idx == 10:
 					get_tree().change_scene_to_file("res://latency_calib.tscn")
 				elif settings_idx == 11:
+					get_tree().change_scene_to_file("res://camera_check.tscn")
+				elif settings_idx == 12:
 					_export_logs()
 				else:
 					_settings_adjust(1)
@@ -217,7 +285,7 @@ func _handle_key(kc: int) -> void:
 	if page == "profiles":
 		match kc:
 			KEY_ESCAPE:
-				page = ""
+				page = "more"
 			KEY_UP, KEY_W:
 				profile_idx = (profile_idx + profiles.size() - 1) % maxi(profiles.size(), 1)
 			KEY_DOWN, KEY_S:
@@ -228,41 +296,57 @@ func _handle_key(kc: int) -> void:
 				_switch_profile()
 		queue_redraw()
 		return
+	if page == "more":
+		match kc:
+			KEY_ESCAPE:
+				page = ""
+			KEY_LEFT, KEY_A:
+				more_idx = (more_idx + ENTRIES.size() - 1) % ENTRIES.size()
+			KEY_RIGHT, KEY_D:
+				more_idx = (more_idx + 1) % ENTRIES.size()
+			KEY_ENTER, KEY_KP_ENTER, KEY_SPACE:
+				_enter_entry(more_idx)
+		queue_redraw()
+		return
 	if page != "":
 		if kc == KEY_ESCAPE or kc == KEY_ENTER or kc == KEY_KP_ENTER or kc == KEY_SPACE:
-			page = ""
+			page = "more"
 			queue_redraw()
 		return
+	# 首页滚轮：5 个条目循环切换，中间放大的就是当前选择
 	match kc:
 		KEY_LEFT, KEY_A:
-			var n := 4
-			focus = (focus + n - 1) % n
+			focus = (focus + WHEEL_SIZE - 1) % WHEEL_SIZE
 		KEY_RIGHT, KEY_D:
-			var n := 4
-			focus = (focus + 1) % n
-		KEY_UP, KEY_W, KEY_DOWN, KEY_S:
-			row = 1 - row
-			focus = mini(focus, ENTRIES.size() - 1) if row == 1 else focus
+			focus = (focus + 1) % WHEEL_SIZE
 		KEY_ENTER, KEY_KP_ENTER, KEY_SPACE:
 			_activate()
 	queue_redraw()
 
 func _activate() -> void:
-	if row == 0:
-		var g: Array = GAMES[focus]
+	if page == "more":
+		_enter_entry(more_idx)
+		return
+	var slot: int = WHEEL[focus]
+	if slot < 0:
+		page = "more"
+		more_idx = 0
+	else:
+		var g: Array = GAMES[slot]
 		if g[3]:
 			toast = "%s · 敬请期待" % g[0]
 			toast_t = 1.6
 			shake_t = 0.35
 		else:
 			get_tree().change_scene_to_file(g[5])
-	else:
-		match focus:
-			0: page = "profiles"
-			1: page = "achieve"
-			2: page = "report"
-			3: page = "settings"; settings_idx = 0
-			4: get_tree().change_scene_to_file("res://camera_check.tscn")
+	queue_redraw()
+
+func _enter_entry(idx: int) -> void:
+	match idx:
+		0: page = "profiles"
+		1: page = "achieve"
+		2: page = "report"
+		3: page = "settings"; settings_idx = 0
 	queue_redraw()
 
 func _switch_profile() -> void:
@@ -346,11 +430,16 @@ func _sb(c: Color, r: int = 16, border: Color = Color.TRANSPARENT, bw: int = 0) 
 func _rect(r: Rect2, c: Color, rad: int = 16, border: Color = Color.TRANSPARENT, bw: int = 0) -> void:
 	draw_style_box(_sb(c, rad, border, bw), r)
 
+func _font_for(size: int) -> Font:
+	# 字号标尺（core/ui_style.gd）：只有 TITLE/DISPLAY 用 Bold，
+	# BODY/SECONDARY/CAPTION 一律 Regular，避免全站都是粗体。
+	return font if size >= UIStyle.SIZE_TITLE else font_regular
+
 func _txt(t: String, p: Vector2, size: int, c: Color = INK) -> void:
-	draw_string(font, p, t, HORIZONTAL_ALIGNMENT_LEFT, -1, size, c)
+	draw_string(_font_for(size), p, t, HORIZONTAL_ALIGNMENT_LEFT, -1, size, c)
 
 func _txt_c(t: String, cx: float, y: float, size: int, c: Color = INK) -> void:
-	var w := font.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
+	var w := _font_for(size).get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
 	_txt(t, Vector2(cx - w / 2.0, y), size, c)
 
 func _avatar(center: Vector2, r: float) -> void:
@@ -385,72 +474,175 @@ func _motif(id: int, r: Rect2, locked: bool) -> void:
 			draw_circle(c + Vector2(0, 17), 17, Color(1, 1, 1, a * 0.35))
 			draw_circle(c + Vector2(0, -17), 5, Color(0.52, 0.6, 0.52, a))
 			draw_circle(c + Vector2(0, 17), 5, w)
+		4:
+			# 切水果：圆果 + 高光 + 叶片 + 斜切一刀
+			draw_circle(c, 30, Color(1, 1, 1, a))
+
+			draw_circle(c + Vector2(-10, -10), 6, Color(1, 1, 1, a * 0.55))
+			draw_line(c + Vector2(0, -30), c + Vector2(6, -46), Color(1, 1, 1, a), 3.0)
+			draw_colored_polygon(PackedVector2Array([c + Vector2(4, -44),
+				c + Vector2(30, -52), c + Vector2(22, -30)]), Color(1, 1, 1, a * 0.75))
+			draw_line(c + Vector2(-30, 22), c + Vector2(30, -22), Color(0.72, 0.32, 0.36, a), 5.0)
 
 func _game_card(r: Rect2, idx: int) -> void:
+	# 滚轮中间那一张：最大 + 高亮边框 + 操作提示
 	var g: Array = GAMES[idx]
-	var locked: bool = g[3]
-	var focused := row == 0 and focus == idx
-	if focused and shake_t > 0.0:
+	if shake_t > 0.0:
 		r.position.x += sin(shake_t * 60.0) * 5.0 * shake_t / 0.35
-	_rect(r, CARD, 18, ACCENT if focused else LINE, 4 if focused else 1)
-	var cover := Rect2(r.position + Vector2(14, 14), Vector2(r.size.x - 28, r.size.y * 0.42))
+	_rect(r, CARD, 22, ACCENT, 6)
+	var cover := Rect2(r.position + Vector2(16, 16), Vector2(r.size.x - 32, r.size.y * 0.42))
 	var cc: Color = g[2]
-	if locked:
+	if g[3]:
 		cc = cc.lerp(Color(0.75, 0.76, 0.78), 0.55)
-	_rect(cover, cc, 12)
-	_motif(g[4], cover, locked)
-	if locked:
-		var tag := Rect2(cover.position + Vector2(10, 10), Vector2(64, 28))
-		_rect(tag, Color(0, 0, 0, 0.35), 14)
-		_txt_c("锁定", tag.get_center().x, tag.get_center().y + 6, 16, Color.WHITE)
-	var x := r.position.x + 20
-	var y := cover.end.y + 46
-	_txt(g[0], Vector2(x, y), 30, MUTED if locked else INK)
+	_rect(cover, cc, 14)
+	_motif(g[4], cover, g[3])
+	if g[3]:
+		var tag := Rect2(cover.position + Vector2(12, 12), Vector2(152, 34))
+		_rect(tag, Color(0, 0, 0, 0.35), 17)
+		_txt_c("锁定 · 敬请期待", tag.get_center().x, tag.get_center().y + 7,
+			UIStyle.SIZE_CAPTION, Color.WHITE)
+	var x := r.position.x + 24
+	var y := cover.end.y + 40
+	_txt(g[0], Vector2(x, y), UIStyle.SIZE_TITLE, INK)
 	var lines: PackedStringArray = String(g[1]).split("\n")
-	for i in lines.size():
-		_txt(lines[i], Vector2(x, y + 32 + i * 25), 17, MUTED)
-	var best_txt := "敬请期待"
-	if not locked:
-		var best := best_runner if idx == 0 else best_rhythm
-		best_txt = "最佳成绩 %d" % best if best > 0 else "尚未游玩"
-	_txt(best_txt, Vector2(x, r.end.y - 20), 18, MUTED if locked else ACCENT)
+	_txt(lines[0], Vector2(x, y + 30), UIStyle.SIZE_SECONDARY, MUTED)
+	var best := 0
+	match idx:
+		0: best = best_runner
+		1: best = best_rhythm
+		2: best = best_basketball
+		4: best = best_fruit
+	var best_txt := "最佳成绩 %d" % best if best > 0 else "尚未游玩"
+	var bw := _font_for(UIStyle.SIZE_SECONDARY).get_string_size(
+		best_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, UIStyle.SIZE_SECONDARY).x
+	_txt(best_txt, Vector2(r.end.x - 24 - bw, y + 30), UIStyle.SIZE_SECONDARY, ACCENT)
+	# 大号操作提示：中间卡底部「双手上举 · 开始」
+	var bar := Rect2(r.position.x + 18, r.end.y - 54, r.size.x - 36, 36)
+	_rect(bar, ACCENT, 18)
+	_txt_c("敬请期待 · 开发中" if g[3] else "双手上举 · 开始",
+		bar.get_center().x, bar.get_center().y + 8, UIStyle.SIZE_BODY, Color.WHITE)
+
+func _more_card(r: Rect2) -> void:
+	_rect(r, CARD, 22, ACCENT, 6)
+	var cover := Rect2(r.position + Vector2(16, 16), Vector2(r.size.x - 32, r.size.y * 0.42))
+	_rect(cover, Color(0.55, 0.58, 0.66), 14)
+	for i in 4:
+		var col := i % 2
+		var rowi := i / 2
+		var cr := Rect2(cover.position + Vector2(40 + col * 150, 16 + rowi * 52),
+			Vector2(140, 44))
+		_rect(cr, Color(1, 1, 1, 0.16), 10)
+		_txt_c(ENTRIES[i], cr.get_center().x, cr.get_center().y + 8,
+			UIStyle.SIZE_BODY, Color(1, 1, 1, 0.92))
+	var x := r.position.x + 24
+	var y := cover.end.y + 40
+	_txt("更多", Vector2(x, y), UIStyle.SIZE_TITLE, INK)
+	_txt("档案 · 成就 · 周报 · 设置", Vector2(x, y + 30), UIStyle.SIZE_SECONDARY, MUTED)
+	var bar := Rect2(r.position.x + 18, r.end.y - 54, r.size.x - 36, 36)
+	_rect(bar, ACCENT, 18)
+	_txt_c("双手上举 · 打开", bar.get_center().x, bar.get_center().y + 8,
+		UIStyle.SIZE_BODY, Color.WHITE)
+
+func _side_card(r: Rect2, i: int) -> void:
+	# 滚轮左右邻项：缩小、变淡，只露封面和名字
+	var slot: int = WHEEL[i]
+	var nm := "更多"
+	var cc := Color(0.55, 0.58, 0.66)
+	var locked := true
+	var motif := -1
+	if slot >= 0:
+		var g: Array = GAMES[slot]
+		nm = g[0]; cc = g[2]; locked = g[3]; motif = g[4]
+		if locked:
+			cc = cc.lerp(Color(0.75, 0.76, 0.78), 0.55)
+	_rect(r, CARD, 20, LINE, 1)
+	var cover := Rect2(r.position + Vector2(14, 14), Vector2(r.size.x - 28, r.size.y * 0.52))
+	_rect(cover, cc.lerp(BG, 0.42), 14)
+	if motif >= 0:
+		_motif(motif, cover, true)
+	else:
+		_txt_c("…", cover.get_center().x, cover.get_center().y + 12, 44, Color(1, 1, 1, 0.8))
+	_txt_c(nm, r.get_center().x, r.end.y - 26, UIStyle.SIZE_BODY, MUTED)
 
 func _draw() -> void:
+	_hits.clear()  # 鼠标命中区每次重绘重建
 	draw_rect(Rect2(Vector2.ZERO, size), BG)
 	# A 顶部数据条：账号 + 今日数据
 	_rect(Rect2(40, 26, 1200, 100), CARD, 18, LINE, 1)
 	_avatar(Vector2(102, 76), 33)
-	_txt(str(profile.get("name", "Neal")), Vector2(152, 72), 30)
-	_txt("等级 Lv.%d" % int(profile.get("level", 1)), Vector2(152, 104), 18, MUTED)
+	_txt(str(profile.get("name", "Neal")), Vector2(152, 72), UIStyle.SIZE_TITLE)
+	_txt("等级 Lv.%d" % int(profile.get("level", 1)), Vector2(152, 104),
+		UIStyle.SIZE_SECONDARY, MUTED)
 	var td := ProfileStore.today(profile)
 	var stats := [["今日运动", "%d 分钟" % int(td["minutes"])],
 		["消耗热量", "%d 千卡" % int(td["kcal"])],
 		["连续运动", "%d 天" % int(td["streak"])]]
 	for i in stats.size():
 		var sx := 620.0 + i * 205.0
-		_txt(stats[i][0], Vector2(sx, 62), 16, MUTED)
-		_txt(stats[i][1], Vector2(sx, 98), 26, INK)
-	# C 大标题 + 游戏大卡片横向
-	_txt("体感健身", Vector2(44, 182), 40)
-	_txt("选择游戏开始运动", Vector2(268, 180), 20, MUTED)
-	var cw := 288.0
-	for i in 4:
-		_game_card(Rect2(40 + i * (cw + 16), 206, cw, 352), i)
-	# 底部入口
-	for i in ENTRIES.size():
-		var r := Rect2(40 + i * 190, 584, 176, 72)
-		var focused := row == 1 and focus == i
-		_rect(r, CARD, 16, ACCENT if focused else LINE, 4 if focused else 1)
-		_txt_c(ENTRIES[i], r.get_center().x, r.get_center().y + 9, 24,
-			ACCENT if focused else INK)
-	_txt("方向键选择 · 回车进入", Vector2(1000, 632), 18, MUTED)
+		_txt(stats[i][0], Vector2(sx, 62), UIStyle.SIZE_CAPTION, MUTED)
+		_txt(stats[i][1], Vector2(sx, 98), UIStyle.SIZE_BODY, INK)
+	# B 大标题 + 摄像头状态（体感友好：看不清人时页面上直接告诉你）
+	_txt("体感健身", Vector2(44, 186), UIStyle.SIZE_DISPLAY)
+	_draw_cam_status(Rect2(700, 138, 540, 62))
+	# C 滚轮：中间放大的就是当前选择，左右邻项缩小排开（循环）
+	# 有页面遮罩（更多/设置/档案…）时，滚轮与圆点不再登记鼠标命中——
+	# 否则悬停/点击会命中遮罩下面的大卡片（之前「更多」页那个大蓝框就是这个）。
+	var ui_live := page == ""
+	for d in [-1, 1]:
+		var i: int = (focus + d + WHEEL_SIZE) % WHEEL_SIZE
+		var sr := Rect2(640.0 + d * 470.0 - 200.0, 248.0, 400.0, 300.0)
+		_side_card(sr, i)
+		if ui_live:
+			_hits.append({"rect": sr, "kind": "wheel", "id": i})
+	var rc := Rect2(640.0 - 260.0, 214.0, 520.0, 372.0)
+	if int(WHEEL[focus]) < 0:
+		_more_card(rc)
+	else:
+		_game_card(rc, int(WHEEL[focus]))
+	if ui_live:
+		_hits.append({"rect": rc, "kind": "wheel", "id": focus})
+	# 页码圆点（WHEEL_SIZE 项滚轮当前位置）
+	for i in WHEEL_SIZE:
+		var dx := 640.0 + (i - WHEEL_SIZE / 2.0) * 26.0
+		draw_circle(Vector2(dx, 612.0), 7.0 if i == focus else 4.0,
+			ACCENT if i == focus else Color(0, 0, 0, 0.16))
+		if ui_live:
+			_hits.append({"rect": Rect2(dx - 14, 598, 28, 28), "kind": "dot", "id": i})
 	if toast_t > 0.0:
-		var tw := font.get_string_size(toast, HORIZONTAL_ALIGNMENT_LEFT, -1, 24).x + 56.0
+		var tw := _font_for(UIStyle.SIZE_BODY).get_string_size(
+			toast, HORIZONTAL_ALIGNMENT_LEFT, -1, UIStyle.SIZE_BODY).x + 56.0
 		var tr := Rect2((size.x - tw) / 2.0, 500, tw, 56)
 		_rect(tr, Color(0.13, 0.15, 0.17, clampf(toast_t, 0.0, 1.0) * 0.88), 28)
-		_txt_c(toast, size.x / 2.0, 537, 24, Color.WHITE)
+		_txt_c(toast, size.x / 2.0, 537, UIStyle.SIZE_BODY, Color.WHITE)
 	if page != "":
 		_draw_page()
+	# 鼠标悬停：给命中的元素描一圈淡色（取最上层命中：后登记的优先）
+	if _hover.x >= 0.0:
+		for i in range(_hits.size() - 1, -1, -1):
+			var hr: Rect2 = _hits[i]["rect"]
+			if hr.has_point(_hover):
+				draw_rect(hr, Color(ACCENT, 0.55), false, 2.0)
+				break
+
+func _draw_cam_status(r: Rect2) -> void:
+	# 首页常驻摄像头状态胶囊：能不能被看见、在不在校准，一眼就知道
+	if perception == null:
+		return
+	var state := perception.conn_state()
+	var text: String = CameraStatus.TEXTS.get(state, state)
+	var col: Color = CameraStatus.COLORS.get(state, Color.GRAY)
+	if state == "calibrating":
+		text = "%s %d%%" % [text, int(perception.calib_progress(0) * 100)]
+	var override := PerceptionSupervisor.status_override()
+	if override != "" and state == "disconnected":
+		text = override
+	var fs := UIStyle.SIZE_BODY
+	var tw := _font_for(fs).get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+	var pw := tw + 70.0
+	var pr := Rect2(r.end.x - pw, r.position.y + 8, pw, 46)
+	_rect(pr, CARD, 23, LINE, 1)
+	draw_circle(Vector2(pr.position.x + 26, pr.get_center().y), 9, col)
+	_txt(text, Vector2(pr.position.x + 44, pr.get_center().y + 8), fs, INK)
 
 func _draw_page() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color(0.05, 0.07, 0.1, 0.45))
@@ -459,7 +651,7 @@ func _draw_page() -> void:
 	if page == "profiles":
 		_draw_profiles(panel)
 	elif page == "settings":
-		_txt_c("设置", 640, 150, 40)
+		_txt_c("设置", 640, 150, UIStyle.SIZE_DISPLAY)
 		var rows := [
 			"音乐音量　◀ %d ▶" % GameSettings.music_volume,
 			"音效音量　◀ %d ▶" % GameSettings.sfx_volume,
@@ -472,26 +664,54 @@ func _draw_page() -> void:
 			"摄像头自动启动　◀ %s ▶" % ("开" if GameSettings.perception_autostart else "关"),
 			"手势导航　◀ %s ▶" % ("开" if GameSettings.gesture_nav else "关"),
 			"延迟校准　回车进入（当前 %d ms）" % GameSettings.latency_offset_ms,
+			"摄像头验证　回车进入",
 			"导出日志包　回车导出",
 			"日志目录　%s" % GameLog.log_dir_path(),
 			"关闭",
 		]
 		for i in rows.size():
-			var y := 190.0 + i * 31.0
+			var y := 186.0 + i * 29.0
+			_hits.append({"rect": Rect2(370, y - 34, 540, 46), "kind": "set", "id": i})
 			if i == settings_idx:
-				_rect(Rect2(370, y - 36, 540, 48), Color(0.92, 0.94, 0.96), 12)
-			_txt_c(rows[i], 640, y, 20 if i == 12 else 26, ACCENT if i == settings_idx else INK)
-		_txt_c(log_msg if log_msg != "" else "↑↓选择 · ←→调整 · Esc返回", 640, 628, 18, MUTED)
+				_rect(Rect2(370, y - 34, 540, 46), Color(0.92, 0.94, 0.96), 12)
+			_txt_c(rows[i], 640, y, UIStyle.SIZE_CAPTION if i == 13 else UIStyle.SIZE_BODY,
+				ACCENT if i == settings_idx else INK)
+		_txt_c(log_msg if log_msg != "" else "↑↓选择 · ←→调整 · Esc返回",
+			640, 628, UIStyle.SIZE_SECONDARY, MUTED)
 	elif page == "achieve":
 		_draw_achieve(panel)
+	elif page == "more":
+		_draw_more(panel)
 	else:
 		_draw_report(panel)
+	# 页面底部返回带（鼠标点这里 = Esc）
+	_hits.append({"rect": Rect2(panel.position.x, panel.end.y - 52, panel.size.x, 52),
+		"kind": "back", "id": 0})
+
+func _draw_more(panel: Rect2) -> void:
+	# 「更多」页：四入口大卡一字排开，手势左右即可选，双手上举进入
+	_txt_c("更多", 640, panel.position.y + 64, UIStyle.SIZE_DISPLAY)
+	_txt_c("举左手/右手 切换 · 双手上举 进入 · 交叉双臂 返回", 640,
+		panel.position.y + 104, UIStyle.SIZE_SECONDARY, MUTED)
+	for i in 4:
+		var r := Rect2(panel.position.x + 49 + i * 154, panel.position.y + 150, 140, 220)
+		var foc := i == more_idx
+		_hits.append({"rect": r, "kind": "more", "id": i})
+		_rect(r, Color(0.92, 0.95, 0.97) if foc else Color(0.97, 0.97, 0.98), 16,
+			ACCENT if foc else LINE, 4 if foc else 1)
+		_txt_c(ENTRIES[i], r.get_center().x, r.position.y + 104, UIStyle.SIZE_TITLE,
+			ACCENT if foc else INK)
+		if foc:
+			_txt_c("双手上举", r.get_center().x, r.position.y + 176,
+				UIStyle.SIZE_CAPTION, ACCENT)
+	_txt_c("Esc 返回首页", 640, panel.end.y - 24, UIStyle.SIZE_SECONDARY, MUTED)
 
 func _draw_profiles(panel: Rect2) -> void:
-	_txt_c("选择档案", 640, panel.position.y + 64, 40)
+	_txt_c("选择档案", 640, panel.position.y + 64, UIStyle.SIZE_DISPLAY)
 	for i in range(profiles.size()):
 		var pr: Dictionary = profiles[i]
 		var r := Rect2(panel.position.x + 70, panel.position.y + 92 + i * 62, 560, 52)
+		_hits.append({"rect": r, "kind": "profile", "id": i})
 		var is_active: bool = pr.get("id", "") == profile.get("id", "")
 		_rect(r, Color(0.92, 0.95, 0.97) if i == profile_idx else Color(0.97, 0.97, 0.98),
 			14, ACCENT if i == profile_idx else LINE, 3 if i == profile_idx else 1)
@@ -499,17 +719,19 @@ func _draw_profiles(panel: Rect2) -> void:
 		profile = pr
 		_avatar(r.position + Vector2(34, 26), 19)
 		profile = saved
-		_txt(str(pr.get("name", "")), r.position + Vector2(66, 35), 24, INK)
-		_txt("等级 Lv.%d" % int(pr.get("level", 1)), r.position + Vector2(210, 35), 18, MUTED)
+		_txt(str(pr.get("name", "")), r.position + Vector2(66, 35), UIStyle.SIZE_BODY, INK)
+		_txt("等级 Lv.%d" % int(pr.get("level", 1)), r.position + Vector2(210, 35),
+			UIStyle.SIZE_SECONDARY, MUTED)
 		var br := int(pr.get("best_runner", {}).get("score", 0))
 		_txt("跑酷最佳 %d" % br if br > 0 else "尚未游玩",
-			r.position + Vector2(330, 35), 18, MUTED)
+			r.position + Vector2(330, 35), UIStyle.SIZE_SECONDARY, MUTED)
 		if is_active:
-			_txt("当前", r.position + Vector2(492, 35), 20, ACCENT)
-	_txt_c("↑↓选择 · 回车切换 · N 新建档案 · Esc 返回", 640, panel.end.y - 24, 18, MUTED)
+			_txt("当前", r.position + Vector2(492, 35), UIStyle.SIZE_SECONDARY, ACCENT)
+	_txt_c("↑↓选择 · 回车切换 · N 新建档案 · Esc 返回", 640, panel.end.y - 24,
+		UIStyle.SIZE_SECONDARY, MUTED)
 
 func _draw_achieve(panel: Rect2) -> void:
-	_txt_c("成就", 640, panel.position.y + 64, 40)
+	_txt_c("成就", 640, panel.position.y + 64, UIStyle.SIZE_DISPLAY)
 	var list := ProfileStore.achievements(profile)
 	for i in list.size():
 		var a: Dictionary = list[i]
@@ -519,14 +741,14 @@ func _draw_achieve(panel: Rect2) -> void:
 		_rect(r, Color(0.94, 0.97, 0.94) if a["unlocked"] else Color(0.96, 0.96, 0.97), 14,
 			Color(0.42, 0.62, 0.55) if a["unlocked"] else LINE, 2 if a["unlocked"] else 1)
 		_txt(("★ " if a["unlocked"] else "☆ ") + a["name"],
-			r.position + Vector2(16, 32), 22, INK if a["unlocked"] else MUTED)
-		_txt(a["desc"], r.position + Vector2(16, 58), 16, MUTED)
+			r.position + Vector2(16, 32), UIStyle.SIZE_BODY, INK if a["unlocked"] else MUTED)
+		_txt(a["desc"], r.position + Vector2(16, 58), UIStyle.SIZE_CAPTION, MUTED)
 		_txt("%d / %d" % [mini(int(a["progress"]), int(a["target"])), int(a["target"])],
-			r.position + Vector2(232, 32), 16, ACCENT)
-	_txt_c("Esc 返回首页", 640, panel.end.y - 24, 18, MUTED)
+			r.position + Vector2(232, 32), UIStyle.SIZE_CAPTION, ACCENT)
+	_txt_c("Esc 返回首页", 640, panel.end.y - 24, UIStyle.SIZE_SECONDARY, MUTED)
 
 func _draw_report(panel: Rect2) -> void:
-	_txt_c("本周运动周报", 640, panel.position.y + 64, 40)
+	_txt_c("本周运动周报", 640, panel.position.y + 64, UIStyle.SIZE_DISPLAY)
 	var wk := ProfileStore.week(profile)
 	var tot_min := 0.0
 	var tot_kcal := 0.0
@@ -536,7 +758,7 @@ func _draw_report(panel: Rect2) -> void:
 		tot_min += float(d["minutes"]); tot_kcal += float(d["kcal"])
 		tot_sess += int(d["sessions"]); max_min = maxf(max_min, float(d["minutes"]))
 	_txt_c("本周 %d 分钟 · %d 千卡 · %d 次" % [int(tot_min), int(tot_kcal), tot_sess],
-		640, panel.position.y + 108, 24, ACCENT)
+		640, panel.position.y + 108, UIStyle.SIZE_BODY, ACCENT)
 	var base_y := panel.position.y + 400.0
 	for i in 7:
 		var d: Dictionary = wk[i]
@@ -544,6 +766,6 @@ func _draw_report(panel: Rect2) -> void:
 		var h := 220.0 * float(d["minutes"]) / max_min
 		_rect(Rect2(x, base_y - h, 52, maxf(h, 4.0)),
 			Color(0.42, 0.62, 0.55) if h > 4.0 else LINE, 8)
-		_txt_c("%d" % int(d["minutes"]), x + 26, base_y - h - 12, 18, INK)
-		_txt_c(d["label"], x + 26, base_y + 32, 18, MUTED)
-	_txt_c("单位：分钟 · Esc 返回首页", 640, panel.end.y - 24, 18, MUTED)
+		_txt_c("%d" % int(d["minutes"]), x + 26, base_y - h - 12, UIStyle.SIZE_SECONDARY, INK)
+		_txt_c(d["label"], x + 26, base_y + 32, UIStyle.SIZE_SECONDARY, MUTED)
+	_txt_c("单位：分钟 · Esc 返回首页", 640, panel.end.y - 24, UIStyle.SIZE_SECONDARY, MUTED)

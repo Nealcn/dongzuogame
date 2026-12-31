@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""字体构建检查：扫描 UI 文案字符串 vs 子集字体 cmap，缺字报错；--fix 一键补子集。
+"""字体构建检查：扫描 UI 文案字符串 vs Regular/Bold 子集字体 cmap，缺字报错。
 
 用法:
     python3 tools/check_font.py            # 只检查，缺字退出码 1 并列清单
-    python3 tools/check_font.py --fix      # 从完整源字体重新子集化（保留现有字形并补齐）
-    python3 tools/check_font.py --fix --source /path/NotoSansCJK-Bold.ttc
+    python3 tools/check_font.py --fix      # 重建 Regular + Bold 子集（tools/build_fonts.py）
 
 扫描范围: 项目内 .gd/.tscn/.cfg 的字符串字面量（注释不算文案），
 排除 addons/（第三方）、tools/（开发工具不进 UI）、.godot/。
@@ -17,7 +16,11 @@ import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SUBSET = os.path.join(ROOT, "assets/fonts/NotoSansSC-Bold-subset.ttf")
+FONT_DIR = os.path.join(ROOT, "assets", "fonts")
+SUBSETS = {
+    "Bold": os.path.join(FONT_DIR, "NotoSansSC-Bold-subset.ttf"),
+    "Regular": os.path.join(FONT_DIR, "NotoSansSC-Regular-subset.ttf"),
+}
 EXCLUDE_DIRS = {".godot", "addons", "tools"}
 SCAN_EXTS = (".gd", ".tscn", ".cfg")
 
@@ -29,12 +32,12 @@ EXTRA_CHARS = (
     "◀▶↑↓·—…★♥●%％"                          # 符号（源字体没有的会跳过并提示）
 )
 
-# 完整源字体候选（--fix 时按序查找，也可用 --source 指定）
+# 完整源字体候选（--fix 时按序查找，也可用 --source 指定；可变字体两个字重同源）
 SOURCE_CANDIDATES = [
-    "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
-    "/usr/share/fonts/truetype/noto/NotoSansCJK-Bold.ttc",
-    os.path.expanduser("~/Library/Fonts/NotoSansCJK-Bold.ttc"),
-    "C:/Windows/Fonts/NotoSansCJK-Bold.ttc",
+    "C:/Windows/Fonts/NotoSansSC-VF.ttf",
+    os.path.expanduser("~/Library/Fonts/NotoSansSC-VF.ttf"),
+    "/usr/share/fonts/opentype/noto/NotoSansSC-VF.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSansSC-VF.ttf",
 ]
 
 STRING_RE = re.compile(
@@ -111,84 +114,52 @@ def find_source(explicit: str) -> str:
     return ""
 
 
-def pick_sc_face(path: str):
-    """TTC 里挑 Noto Sans CJK SC Bold 那一面；普通 TTF 直接返回。"""
-    from fontTools.ttLib import TTFont, TTCollection
-    if path.lower().endswith(".ttc"):
-        coll = TTCollection(path)
-        for font in coll.fonts:
-            name = font["name"].getDebugName(4) or ""
-            if "SC" in name and "Bold" in name:
-                return font
-        return coll.fonts[0]
-    return TTFont(path)
-
-
-def fix_subset(source: str, needed: set) -> None:
-    from fontTools import subset
-    font = pick_sc_face(source)
-    src_cmap = set(font.getBestCmap().keys())
-    keep = sorted(c for c in needed if c in src_cmap)
-    skipped = sorted(chr(c) for c in needed if c not in src_cmap)
-    if skipped:
-        print(f"源字体也没有这些字，跳过（UI 里别用）: {''.join(skipped)}")
-    opts = subset.Options()
-    opts.name_IDs = ["*"]        # 保留字体名，Godot 导入不挑
-    opts.notdef_outline = True
-    sub = subset.Subsetter(options=opts)
-    sub.populate(unicodes=keep)
-    sub.subset(font)
-    tmp = SUBSET + ".tmp"
-    font.save(tmp)
-    os.replace(tmp, SUBSET)
-    print(f"子集已重建: {len(keep)} 字形 -> {os.path.relpath(SUBSET, ROOT)}"
-          f" ({os.path.getsize(SUBSET) // 1024} KB)")
-
-
 def main() -> int:
-    ap = argparse.ArgumentParser(description="字体子集构建检查")
-    ap.add_argument("--fix", action="store_true", help="缺字时从源字体补子集")
-    ap.add_argument("--source", default="", help="完整源字体路径（TTC/TTF）")
+    ap = argparse.ArgumentParser(description="字体子集构建检查（Regular + Bold）")
+    ap.add_argument("--fix", action="store_true", help="重建 Regular + Bold 子集")
+    ap.add_argument("--source", default="", help="Noto Sans SC 可变字体路径")
     args = ap.parse_args()
 
     try:
-        cmap = load_cmap(SUBSET)
+        import fontTools  # noqa: F401
     except ImportError:
         print("需要 fonttools: pip install fonttools", file=sys.stderr)
         return 2
 
     ui = scan_ui_chars()
     needed = {ord(c) for c in ui} | {ord(c) for c in EXTRA_CHARS} | set(range(32, 127))
-    missing = {c: ui[c] for c in ui if ord(c) not in cmap}
-    extra_missing = [c for c in EXTRA_CHARS if ord(c) not in cmap]
 
-    print(f"子集现有 {len(cmap)} 字形；UI 文案非 ASCII 字 {len(ui)} 个")
-    if missing:
-        print(f"\n缺字 {len(missing)} 个（UI 里会变豆腐块）:")
-        for ch in sorted(missing):
-            print(f"  {ch} U+{ord(ch):04X}  {', '.join(missing[ch])}")
-    if extra_missing:
-        print(f"动态兜底字缺失: {''.join(extra_missing)}")
-    if not missing and not extra_missing:
-        print("字体检查通过：无缺字")
+    any_missing = False
+    for name, path in SUBSETS.items():
+        if not os.path.exists(path):
+            print(f"[{name}] 子集字体不存在: {os.path.relpath(path, ROOT)}")
+            any_missing = True
+            continue
+        cmap = load_cmap(path)
+        missing = {c: ui[c] for c in ui if ord(c) not in cmap}
+        extra_missing = [c for c in EXTRA_CHARS if ord(c) not in cmap]
+        print(f"[{name}] 子集 {len(cmap)} 字形；UI 非 ASCII 字 {len(ui)} 个")
+        if missing:
+            any_missing = True
+            print(f"  缺字 {len(missing)} 个（UI 里会变豆腐块）:")
+            for ch in sorted(missing):
+                print(f"    {ch} U+{ord(ch):04X}  {', '.join(missing[ch])}")
+        if extra_missing:
+            any_missing = True
+            print(f"  动态兜底字缺失: {''.join(extra_missing)}")
+    if not any_missing:
+        print("字体检查通过：Regular/Bold 均无缺字")
         return 0
     if not args.fix:
-        print("\n修复: python3 tools/check_font.py --fix")
+        print("\n修复: python3 tools/build_fonts.py")
         return 1
-
     source = find_source(args.source)
     if not source:
-        print("找不到完整源字体 NotoSansCJK-Bold，用 --source 指定路径", file=sys.stderr)
+        print("找不到 Noto Sans SC 可变字体（NotoSansSC-VF.ttf），用 --source 指定", file=sys.stderr)
         return 2
     print(f"源字体: {source}")
-    # 保留现有子集全部字形 + 文案所需，避免补字时丢掉旧字
-    fix_subset(source, needed | cmap)
-    cmap2 = load_cmap(SUBSET)
-    still = [c for c in ui if ord(c) not in cmap2]
-    if still:
-        print(f"补后仍缺（源字体无此字）: {''.join(still)}", file=sys.stderr)
-        return 1
-    print("字体检查通过：已补齐")
+    import build_fonts
+    build_fonts.build(source, needed)
     return 0
 
 

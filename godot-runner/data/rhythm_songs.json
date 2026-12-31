@@ -1,0 +1,63 @@
+{
+  "_comment": "律动曲目与难度单一来源（架构 P1-3）：GDScript（data/rhythm_data.gd）与 Python（tools/make_rhythm_bgm.py）都只读本文件，改一处即改两处。sections 段落格式 [名称, BPM, 小节数, 类型]。",
+  "songs": [
+    {
+      "id": "neon",
+      "title": "霓虹热身",
+      "style": "电子律动",
+      "peak": 116,
+      "sections": [
+        ["前奏", 96, 4, "intro"],
+        ["主歌", 104, 12, "verse"],
+        ["副歌", 112, 12, "chorus"],
+        ["间奏", 100, 4, "interlude"],
+        ["主歌", 108, 12, "verse"],
+        ["副歌", 116, 12, "chorus"],
+        ["尾声", 96, 4, "outro"]
+      ]
+    },
+    {
+      "id": "morning",
+      "title": "晨光跃动",
+      "style": "活力流行",
+      "peak": 110,
+      "sections": [
+        ["前奏", 92, 4, "intro"],
+        ["主歌", 100, 12, "verse"],
+        ["副歌", 108, 12, "chorus"],
+        ["间奏", 96, 4, "interlude"],
+        ["主歌", 104, 12, "verse"],
+        ["副歌", 110, 12, "chorus"],
+        ["尾声", 92, 4, "outro"]
+      ]
+    },
+    {
+      "id": "star",
+      "title": "星空漫步",
+      "style": "轻柔律动",
+      "peak": 104,
+      "sections": [
+        ["前奏", 84, 4, "intro"],
+        ["主歌", 92, 12, "verse"],
+        ["副歌", 100, 12, "chorus"],
+        ["间奏", 88, 4, "interlude"],
+        ["主歌", 96, 12, "verse"],
+        ["副歌", 104, 12, "chorus"],
+        ["尾声", 84, 4, "outro"]
+      ]
+    }
+  ],
+  "difficulties": [
+    {"id": "easy", "label": "简单", "bpm": 90, "desc": "稀疏谱面 · 踏方块和上方位伸手"},
+    {"id": "normal", "label": "普通", "bpm": 105, "desc": "全动作 · 每拍一个"},
+    {"id": "hard", "label": "困难", "bpm": 120, "desc": "密集组合 · 副歌半拍加音"}
+  ],
+  "action_sets": {
+    "step_actions": ["step_1", "step_2", "step_3", "step_4"],
+    "hand_actions": ["hand_lu", "hand_ld", "hand_ru", "hand_rd"],
+    "easy_actions": ["step_1", "step_2", "step_3", "step_4", "hand_lu", "hand_ru"]
+  },
+  "constraints": {
+    "same_action_min": 0.30
+  }
+}

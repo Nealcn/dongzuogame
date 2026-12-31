@@ -39,6 +39,9 @@ var last_debug := {}  # player_id -> {points: PackedVector2Array, metrics: Dicti
 var swapped := false
 var stats := {}
 var last_frame_at := -99.0
+var last_frame_t_game := -99.0  # 最近一帧的采集时刻（游戏时钟，时钟对齐后）
+var last_ball := {}  # 球检测（感知端可选字段）：{x, y, r, conf, at}
+var last_ball_at := -99.0
 static var _last_frame_global := -99.0  # 跨场景帧时钟，守护心跳用
 
 static func frame_age() -> float:
@@ -226,7 +229,24 @@ func _handle(data: Dictionary) -> void:
 				_offset_samples[_offset_cursor] = sample
 				_offset_cursor = (_offset_cursor + 1) % 120
 			clock_offset = _offset_samples.min()
+	last_frame_t_game = (t_send + clock_offset) if is_finite(t_send) else recv
 	swapped = data.get("swapped", false) == true
+	# 球检测（可选字段；老感知端 / simulator 不发时保持原样）
+	if data.has("ball"):
+		var b_v: Variant = data.get("ball")
+		if b_v is Dictionary and not b_v.is_empty():
+			var bx := _finite(b_v.get("x"), NAN)
+			var by := _finite(b_v.get("y"), NAN)
+			var br := _finite(b_v.get("r"), NAN)
+			var bc := _finite(b_v.get("conf"), 0.0)
+			if is_finite(bx) and is_finite(by) and is_finite(br):
+				last_ball = {"x": clampf(bx, 0.0, 1.0), "y": clampf(by, 0.0, 1.0),
+					"r": clampf(br, 0.0, 0.5), "conf": clampf(bc, 0.0, 1.0), "at": recv}
+				last_ball_at = recv
+			else:
+				last_ball = {}
+		else:
+			last_ball = {}
 	if data.get("stats") is Dictionary:
 		stats = data["stats"]
 	# v2 players[]；v1 帧包装成单玩家兼容。players 类型错时按 v1 处理。
@@ -282,8 +302,13 @@ func _parse_debug(dbg: Variant, pid: int, recv: float) -> void:
 				var v := _finite(m_in[k], NAN)
 				if is_finite(v):
 					metrics[k] = clampf(v, -5.0, 5.0)
+	# 画面宽高比（骨骼点为 0..1 归一化坐标，绘制时按 aspect 还原真实比例）
+	var aspect := 1.3333
+	var a_f := _finite(dbg.get("aspect", 1.3333), NAN)
+	if is_finite(a_f):
+		aspect = clampf(a_f, 0.5, 2.5)
 	if not pts.is_empty() or not metrics.is_empty():
-		last_debug[pid] = {"points": pts, "metrics": metrics, "at": recv}
+		last_debug[pid] = {"points": pts, "metrics": metrics, "aspect": aspect, "at": recv}
 
 func _handle_event(e: Dictionary, pid: int, recv: float) -> void:
 	var action_v: Variant = e.get("action", "")

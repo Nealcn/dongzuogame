@@ -19,13 +19,9 @@ const ENERGY_WALL := preload("res://assets/shaders/energy_wall.gdshader")
 
 const ACTIONS := RhythmData.ACTIONS
 const EVENT_TO_ACTION := RhythmData.EVENT_TO_ACTION
-const HAND_ACTIONS := RhythmData.HAND_ACTIONS
 const HAND_POS := RhythmData.HAND_POS
 const PAD_X := RhythmData.PAD_X
-const SONGS := RhythmData.SONGS
-const DIFFICULTIES := RhythmData.DIFFICULTIES
-const PERFECT_WIN := 0.12
-const GOOD_WIN := 0.28
+## 曲目/难度表读 data/rhythm_songs.json（与 Python 音频生成脚本同源，改一处即改两处）
 const SFX := {"success": "res://assets/audio/success.ogg",
 	"coin": "res://assets/audio/coin.ogg", "combo": "res://assets/audio/combo.ogg",
 	"milestone": "res://assets/audio/milestone.ogg", "star": "res://assets/audio/star.ogg",
@@ -100,6 +96,10 @@ var arrow_flash := {"left": 0.0, "right": 0.0}
 var preview_panel: PanelContainer
 var preview_title: Label
 var preview_sub: Label
+var preview_area: Control  # 预览骨架绘制区（真实骨骼 / 模拟骨架共用）
+var _pv_scale := 0.0  # 真实骨骼自适应取景（平滑）
+var _pv_cx := 0.0
+var _pv_cy := 0.0
 var skel_lines: Array = []
 var skel_joints: Array = []
 var fp_hand_mats := {}
@@ -151,6 +151,7 @@ var pause_label: Label
 var mode_label: Label
 var flash_rect: ColorRect
 var _font: Font = null
+var _font_regular: Font = null
 var shot_path := ""
 var shot_frame := 210
 var shot_frames := 0
@@ -164,7 +165,7 @@ var _sfx_cache := {}
 func _ui_font() -> Font:
 	if _font != null:
 		return _font
-	var f: FontFile = load("res://assets/fonts/NotoSansSC-Bold-subset.ttf")
+	var f: FontFile = load(UIStyle.FONT_BOLD_PATH)
 	if f != null:
 		var sys := SystemFont.new()
 		sys.font_names = PackedStringArray(["Noto Sans CJK SC", "Noto Sans SC",
@@ -178,6 +179,24 @@ func _ui_font() -> Font:
 		sys2.font_weight = 700
 		_font = sys2
 	return _font
+
+func _ui_font_regular() -> Font:
+	if _font_regular != null:
+		return _font_regular
+	var f: FontFile = load(UIStyle.FONT_REGULAR_PATH)
+	if f != null:
+		var sys := SystemFont.new()
+		sys.font_names = PackedStringArray(["Noto Sans CJK SC", "Noto Sans SC",
+			"Microsoft YaHei", "PingFang SC", "sans-serif"])
+		sys.font_weight = 400
+		f.fallbacks = [sys]
+		_font_regular = f
+	else:
+		var sys2 := SystemFont.new()
+		sys2.font_names = PackedStringArray(["Noto Sans CJK SC", "Microsoft YaHei", "sans-serif"])
+		sys2.font_weight = 400
+		_font_regular = sys2
+	return _font_regular
 
 func _mat(c: Color, outline := 0.0, emission := Color(0, 0, 0)) -> ShaderMaterial:
 	var m := ShaderMaterial.new()
@@ -247,7 +266,7 @@ func _ready() -> void:
 		elif arg.begins_with("--song="):
 			song_idx = int(arg.trim_prefix("--song="))
 		elif arg.begins_with("--diff="):
-			diff_idx = clampi(int(arg.trim_prefix("--diff=")), 0, DIFFICULTIES.size() - 1)
+			diff_idx = clampi(int(arg.trim_prefix("--diff=")), 0, RhythmData.difficulties().size() - 1)
 		elif arg.begins_with("--shot="):
 			shot_path = arg.trim_prefix("--shot=")
 		elif arg.begins_with("--shot-frame="):
@@ -335,12 +354,12 @@ func _best_for(si: int, di: int) -> Dictionary:
 	var by_diff_v: Variant = best_all.get(songs[si]["id"], {})
 	if not (by_diff_v is Dictionary):
 		return {"score": 0, "stars": 0}
-	var entry: Variant = by_diff_v.get(DIFFICULTIES[di]["id"], {"score": 0, "stars": 0})
+	var entry: Variant = by_diff_v.get(RhythmData.difficulties()[di]["id"], {"score": 0, "stars": 0})
 	return entry if entry is Dictionary else {"score": 0, "stars": 0}
 
 func _save_best(stars: int) -> void:
 	var sid: String = songs[song_idx]["id"]
-	var did: String = DIFFICULTIES[diff_idx]["id"]
+	var did: String = RhythmData.difficulties()[diff_idx]["id"]
 	if score > int(_best_for(song_idx, diff_idx).get("score", 0)):
 		if not best_all.has(sid):
 			best_all[sid] = {}
@@ -548,62 +567,9 @@ func _build_fp_scene() -> void:
 			var inner := _box(fp_root, spec[1], spec[0], edge_c)
 			inner.material_override = _glow(edge_c * 0.55)
 			inner.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		_label3d(fp_root, str(i + 1), Vector3(px, 0.38, 3.02), 92, edge_c)
-	# 四方位手部目标圈（v27）：画面四角常驻双环+辉光晕+方位字+对角刻度，
-	# 左青右粉、上亮下深；球音符飞入圈心时伸手触碰。无中央提示/判定圈。
-	for action in HAND_ACTIONS:
-		var hc := _fp_color(action)
-		var ring_root := Node3D.new()
-		ring_root.position = HAND_POS[action]
-		ring_root.scale = Vector3.ONE * 0.80
-		fp_root.add_child(ring_root)
-		fp_hand_rings[action] = ring_root
-		fp_hand_flash[action] = 0.0
-		# 外辉光晕（半透明大环）
-		var halo := MeshInstance3D.new()
-		var ht2 := TorusMesh.new()
-		ht2.inner_radius = 0.72
-		ht2.outer_radius = 0.88
-		ht2.rings = 56
-		ht2.ring_segments = 8
-		halo.mesh = ht2
-		var hm2 := StandardMaterial3D.new()
-		hm2.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		hm2.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		hm2.albedo_color = Color(hc.r, hc.g, hc.b, 0.15)
-		halo.material_override = hm2
-		halo.rotation_degrees.x = 90.0
-		halo.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		ring_root.add_child(halo)
-		# 外环（粗，身份色）+ 内环（细，白芯色，命中闪光材质）
-		for spec in [[0.60, 0.69, hc], [0.46, 0.515, Color.WHITE]]:
-			var rm := MeshInstance3D.new()
-			var tor := TorusMesh.new()
-			tor.inner_radius = spec[0]
-			tor.outer_radius = spec[1]
-			tor.rings = 56
-			tor.ring_segments = 10
-			rm.mesh = tor
-			rm.material_override = _glow(spec[2])
-			rm.rotation_degrees.x = 90.0
-			rm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			ring_root.add_child(rm)
-			if spec[2] == Color.WHITE:
-				fp_hand_mats[action] = rm.material_override
-		# 圈心小点（球心对齐参照）
-		var dot := _ball(ring_root, 0.055, Vector3(0, 0, 0.02), hc)
-		dot.material_override = _glow(hc)
-		dot.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		# 对角刻度（科技感瞄准框）
-		for ang in [45.0, 135.0, 225.0, 315.0]:
-			var tick := _box(ring_root, Vector3(0.07, 0.24, 0.05),
-				Vector3(cos(deg_to_rad(ang)) * 0.80, sin(deg_to_rad(ang)) * 0.80, 0), hc)
-			tick.material_override = _glow(hc)
-			tick.rotation_degrees.z = ang - 90.0
-			tick.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		# 方位字（圈外侧：上方位字在圈上方，下方位字在圈下方）
-		var ly := 1.02 if action in ["hand_lu", "hand_ru"] else -1.02
-		_label3d(ring_root, ACTIONS[action]["glyph"], Vector3(0, ly, 0.1), 120, hc)
+		# 方块编号 1-4 与方位字（左上/左下/右上/右下）均已按用户要求移除
+	# 四方位手部目标圈已移除（用户要求）：左上/左下/右上/右下 常驻双环、辉光晕、
+	# 方位字与对角刻度不再显示。球音符仍沿原路线飞向 HAND_POS 目标点（伸手位置不变）。
 	# 大气圆环隧道：圆环更大（半径约 6.1m）、更疏（20 道，间距 6m）、管更粗，
 	# 每道外加一圈半透明辉光晕；青->蓝->紫->品红渐变，呼吸缩放见 _process
 	var ring_palette := [Color(0.10, 0.85, 1.0), Color(0.20, 0.45, 1.0),
@@ -719,7 +685,7 @@ func _fp_target(action: String) -> Vector3:
 func _build_fp_note(action: String) -> Node3D:
 	var root := Node3D.new()
 	var c := _fp_color(action)
-	var glyph: String = ACTIONS[action]["glyph"]
+	# 方块片上不再写数字 1-4，手部球上不再写方位字（均按用户要求移除）
 	match action:
 		"step_1", "step_2", "step_3", "step_4":
 			# 方块脚印音符：发光方块片 + 脚印椭圆 + 大数字，沿车道滑入底部大方块
@@ -731,17 +697,16 @@ func _build_fp_note(action: String) -> Node3D:
 			sole.material_override = _glow(Color.WHITE)
 			var toe := _cyl(root, 0.15, 0.15, 0.10, Vector3(0, 0.06, -0.48), Color.WHITE)
 			toe.material_override = _glow(Color.WHITE)
-			_label3d(root, glyph, Vector3(0, 0.72, 0), 170, c)
 		"hand_lu", "hand_ld", "hand_ru", "hand_rd":
 			# 手部球音符（v27 重新设计）：发光球芯 + 白热内芯 + 双轨道环，
 			# 沿隧道飞向对应方位目标圈，球心入圈时伸手触碰
-			var core := _ball(root, 0.24, Vector3.ZERO, c)
+			var core := _ball(root, 0.34, Vector3.ZERO, c)
 			core.material_override = _glow(c)
 			core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			var inner := _ball(root, 0.13, Vector3(0, 0, 0.13), Color.WHITE)
+			var inner := _ball(root, 0.18, Vector3(0, 0, 0.18), Color.WHITE)
 			inner.material_override = _glow(Color.WHITE)
 			inner.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			for spec in [[0.35, 0.405, 90.0, 0.0], [0.43, 0.47, 90.0, 62.0]]:
+			for spec in [[0.50, 0.575, 90.0, 0.0], [0.62, 0.68, 90.0, 62.0]]:
 				var orbit := MeshInstance3D.new()
 				var ot := TorusMesh.new()
 				ot.inner_radius = spec[0]
@@ -753,7 +718,6 @@ func _build_fp_note(action: String) -> Node3D:
 				orbit.rotation_degrees = Vector3(spec[2], spec[3], 0)
 				orbit.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 				root.add_child(orbit)
-			_label3d(root, glyph, Vector3(0, 0.64, 0.2), 100, c)
 	root.visible = false
 	fp_root.add_child(root)
 	return root
@@ -838,11 +802,11 @@ func _refresh_ready_panel() -> void:
 	for i in range(lo, mini(songs.size(), lo + 5)):
 		var mark := "▶ " if i == song_idx else "　 "
 		lines.append("%s%s · %s" % [mark, songs[i]["title"], songs[i]["style"]])
-	var diff: Dictionary = DIFFICULTIES[diff_idx]
+	var diff: Dictionary = RhythmData.difficulties()[diff_idx]
 	var diff_line := ""
-	for i in range(DIFFICULTIES.size()):
-		diff_line += ("【%s】" % DIFFICULTIES[i]["label"]) if i == diff_idx \
-			else (" %s " % DIFFICULTIES[i]["label"])
+	for i in range(RhythmData.difficulties().size()):
+		diff_line += ("【%s】" % RhythmData.difficulties()[i]["label"]) if i == diff_idx \
+			else (" %s " % RhythmData.difficulties()[i]["label"])
 	lines.append("")
 	if songs[song_idx].get("custom", false):
 		lines.append("难度 %s · 约%d BPM" % [diff_line, int(songs[song_idx]["peak"])])
@@ -854,8 +818,7 @@ func _refresh_ready_panel() -> void:
 	if import_msg != "":
 		lines.append(import_msg)
 	panel_body.text = "\n".join(lines)
-	panel_hint.text = "←→ 选歌 · ↑↓ 选难度 · 回车开始 · I 导入本地歌曲\nV %s · Esc 回大厅 · 摄像头版直接做动作" % \
-		("领舞儿童模式" if view_mode == "fp" else "第一视角")
+	panel_hint.text = "←→ 选歌 · ↑↓ 难度 · 回车开始 · I 导入 · Esc 返回"
 
 func _build_leader() -> void:
 	avatar = Avatar.new()
@@ -905,10 +868,10 @@ func _build_ui() -> void:
 	ui_layer.add_child(hp)
 	var vb := VBoxContainer.new()
 	hp.add_child(vb)
-	hud_score = _label(vb, 42, Color(1.0, 0.95, 0.78), HORIZONTAL_ALIGNMENT_LEFT)
-	hud_combo = _label(vb, 26, Color(0.85, 0.92, 1.0), HORIZONTAL_ALIGNMENT_LEFT)
+	hud_score = _label(vb, UIStyle.SIZE_DISPLAY, Color(1.0, 0.95, 0.78), HORIZONTAL_ALIGNMENT_LEFT)
+	hud_combo = _label(vb, UIStyle.SIZE_BODY, Color(0.85, 0.92, 1.0), HORIZONTAL_ALIGNMENT_LEFT)
 	# 顶部 BPM
-	hud_bpm = _label(ui_layer, 30, Color.WHITE)
+	hud_bpm = _label(ui_layer, UIStyle.SIZE_TITLE, Color.WHITE)
 	hud_bpm.anchor_left = 0.5; hud_bpm.anchor_right = 0.5
 	hud_bpm.offset_left = -280; hud_bpm.offset_right = 280
 	hud_bpm.offset_top = 14; hud_bpm.offset_bottom = 58
@@ -928,7 +891,7 @@ func _build_ui() -> void:
 	ring.custom_minimum_size = Vector2(104, 104)
 	ring.size = Vector2(104, 104)
 	ui_layer.add_child(ring)
-	ring_label = _label(ring, 30, Color.WHITE)
+	ring_label = _label(ring, UIStyle.SIZE_TITLE, Color.WHITE)
 	ring_label.set_anchors_preset(Control.PRESET_FULL_RECT)
 	ring_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	# 儿童大提示（底部中央偏左，不挡轨道）
@@ -938,10 +901,10 @@ func _build_ui() -> void:
 	ui_layer.add_child(prompt_panel)
 	var pv := VBoxContainer.new()
 	prompt_panel.add_child(pv)
-	prompt_label = _label(pv, 76, Color(0.20, 0.24, 0.30))
-	prompt_key = _label(pv, 26, Color(0.45, 0.42, 0.38))
+	prompt_label = _label(pv, UIStyle.SIZE_DISPLAY, Color(0.20, 0.24, 0.30))
+	prompt_key = _label(pv, UIStyle.SIZE_SECONDARY, Color(0.45, 0.42, 0.38))
 	# 判定飘字
-	popup_label = _label(ui_layer, 64, Color(1.0, 0.78, 0.20))
+	popup_label = _label(ui_layer, UIStyle.SIZE_DISPLAY, Color(1.0, 0.78, 0.20))
 	popup_label.set_anchors_preset(Control.PRESET_CENTER)
 	popup_label.position = Vector2(-300, -230)
 	popup_label.size = Vector2(600, 90)
@@ -964,15 +927,17 @@ func _build_ui() -> void:
 	var pb := VBoxContainer.new()
 	pb.add_theme_constant_override("separation", 14)
 	panel.add_child(pb)
-	panel_title = _label(pb, 62, Color(1.0, 0.86, 0.50))
-	panel_body = _label(pb, 30, Color.WHITE)
-	panel_hint = _label(pb, 25, Color(0.72, 0.84, 0.90))
-	pause_label = _label(ui_layer, 44, Color.WHITE)
+	panel_title = _label(pb, UIStyle.SIZE_DISPLAY, Color(1.0, 0.86, 0.50))
+	panel_body = _label(pb, UIStyle.SIZE_BODY, Color.WHITE)
+	panel_body.add_theme_font_override("font", _ui_font_regular())
+	panel_hint = _label(pb, UIStyle.SIZE_SECONDARY, Color(0.72, 0.84, 0.90))
+	panel_hint.add_theme_font_override("font", _ui_font_regular())
+	pause_label = _label(ui_layer, UIStyle.SIZE_DISPLAY, Color.WHITE)
 	pause_label.set_anchors_preset(Control.PRESET_FULL_RECT)
 	pause_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	pause_label.text = "暂停\nEsc 继续 · B 回大厅"
 	pause_label.visible = false
-	mode_label = _label(ui_layer, 24, Color(0.80, 0.92, 1.0),
+	mode_label = _label(ui_layer, UIStyle.SIZE_BODY, Color(0.80, 0.92, 1.0),
 		HORIZONTAL_ALIGNMENT_RIGHT)
 	mode_label.anchor_left = 1.0; mode_label.anchor_right = 1.0
 	mode_label.offset_left = -300; mode_label.offset_right = -18
@@ -1018,18 +983,13 @@ func _build_fp_hud() -> void:
 	preview_panel.add_child(pvb)
 	var title_row := HBoxContainer.new()
 	pvb.add_child(title_row)
-	var rec := ColorRect.new()
-	rec.color = Color(1.0, 0.25, 0.30)
-	rec.custom_minimum_size = Vector2(14, 14)
-	rec.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	title_row.add_child(rec)
 	preview_title = _label(title_row, 24, Color(0.75, 0.95, 1.0),
 		HORIZONTAL_ALIGNMENT_LEFT)
-	preview_title.text = " 真实动作预留区"
-	var skel_area := Control.new()
-	skel_area.custom_minimum_size = Vector2(196, 218)
-	skel_area.clip_contents = true
-	pvb.add_child(skel_area)
+	preview_title.text = "演示"
+	preview_area = Control.new()
+	preview_area.custom_minimum_size = Vector2(196, 218)
+	preview_area.clip_contents = true
+	pvb.add_child(preview_area)
 	# 骨骼线：左青右粉躯干白（关节坐标在 _update_preview 里算）
 	var bone_specs := [
 		["neck", "hip", Color.WHITE], ["neck", "sh_l", Color(0.35, 0.92, 1.0)],
@@ -1044,7 +1004,7 @@ func _build_fp_hud() -> void:
 		ln.default_color = spec[2]
 		ln.begin_cap_mode = Line2D.LINE_CAP_ROUND
 		ln.end_cap_mode = Line2D.LINE_CAP_ROUND
-		skel_area.add_child(ln)
+		preview_area.add_child(ln)
 		skel_lines.append({"line": ln, "a": spec[0], "b": spec[1]})
 	for jname in ["head", "wr_l", "wr_r", "ft_l", "ft_r"]:
 		var dot := Polygon2D.new()
@@ -1055,10 +1015,11 @@ func _build_fp_hud() -> void:
 		dot.polygon = pts
 		dot.color = Color.WHITE if jname == "head" else \
 			(Color(0.35, 0.92, 1.0) if jname.ends_with("_l") else Color(1.0, 0.45, 0.82))
-		skel_area.add_child(dot)
+		preview_area.add_child(dot)
 		skel_joints.append({"dot": dot, "name": jname})
-	preview_sub = _label(pvb, 19, Color(0.62, 0.80, 0.95))
-	preview_sub.text = "摄像头接入后显示真人\n现在是骨骼模拟演示"
+	preview_sub = _label(pvb, UIStyle.SIZE_SECONDARY, Color(0.62, 0.80, 0.95))
+	preview_sub.text = ""
+	preview_sub.visible = false  # 演示占位不再显示说明文字，只保留标题「演示」
 
 var ui_scale := 0.0
 func _layout_ui() -> void:
@@ -1083,8 +1044,9 @@ func _layout_ui() -> void:
 		arrow_r_label.position = Vector2(vp.x - 118 * s - 30 * s, vp.y * 0.42 - 124 * s)
 		arrow_r_label.size = Vector2(60 * s, 52 * s)
 	if preview_panel != null:
-		preview_panel.position = Vector2(18 * s, vp.y - 352 * s)
-		preview_panel.size = Vector2(232 * s, 334 * s)
+		# 说明文字已去掉（只留「演示」），面板高度相应收紧
+		preview_panel.position = Vector2(18 * s, vp.y - 292 * s)
+		preview_panel.size = Vector2(232 * s, 274 * s)
 	if view_mode == "fp":
 		# 第一视角提示放顶部中央，不挡底部方块与迎面音符；判定词右上角
 		prompt_panel.position = Vector2(vp.x * 0.5 - 175 * s, 58 * s)
@@ -1105,26 +1067,24 @@ func _layout_ui() -> void:
 	if absf(s - ui_scale) < 0.01:
 		return
 	ui_scale = s
-	hud_score.add_theme_font_size_override("font_size", int(42 * s))
-	hud_combo.add_theme_font_size_override("font_size", int(26 * s))
-	hud_bpm.add_theme_font_size_override("font_size", int(30 * s))
-	prompt_label.add_theme_font_size_override("font_size",
-		int((52 if view_mode == "fp" else 76) * s))
-	prompt_key.add_theme_font_size_override("font_size",
-		int((20 if view_mode == "fp" else 26) * s))
-	popup_label.add_theme_font_size_override("font_size", int((46 if view_mode == "fp" else 64) * s))
+	hud_score.add_theme_font_size_override("font_size", int(UIStyle.SIZE_DISPLAY * s))
+	hud_combo.add_theme_font_size_override("font_size", int(UIStyle.SIZE_BODY * s))
+	hud_bpm.add_theme_font_size_override("font_size", int(UIStyle.SIZE_TITLE * s))
+	prompt_label.add_theme_font_size_override("font_size", int(UIStyle.SIZE_DISPLAY * s))
+	prompt_key.add_theme_font_size_override("font_size", int(UIStyle.SIZE_SECONDARY * s))
+	popup_label.add_theme_font_size_override("font_size", int(UIStyle.SIZE_DISPLAY * s))
 	count_label.add_theme_font_size_override("font_size", int(190 * s))
-	panel_title.add_theme_font_size_override("font_size", int(62 * s))
-	panel_body.add_theme_font_size_override("font_size", int(30 * s))
-	panel_hint.add_theme_font_size_override("font_size", int(25 * s))
-	ring_label.add_theme_font_size_override("font_size", int(30 * s))
+	panel_title.add_theme_font_size_override("font_size", int(UIStyle.SIZE_DISPLAY * s))
+	panel_body.add_theme_font_size_override("font_size", int(UIStyle.SIZE_BODY * s))
+	panel_hint.add_theme_font_size_override("font_size", int(UIStyle.SIZE_SECONDARY * s))
+	ring_label.add_theme_font_size_override("font_size", int(UIStyle.SIZE_TITLE * s))
 	if mode_label != null:
-		mode_label.add_theme_font_size_override("font_size", int(24 * s))
+		mode_label.add_theme_font_size_override("font_size", int(UIStyle.SIZE_BODY * s))
 	if arrow_l_label != null:
-		arrow_l_label.add_theme_font_size_override("font_size", int(44 * s))
-		arrow_r_label.add_theme_font_size_override("font_size", int(44 * s))
-		preview_title.add_theme_font_size_override("font_size", int(24 * s))
-		preview_sub.add_theme_font_size_override("font_size", int(19 * s))
+		arrow_l_label.add_theme_font_size_override("font_size", int(UIStyle.SIZE_DISPLAY * s))
+		arrow_r_label.add_theme_font_size_override("font_size", int(UIStyle.SIZE_DISPLAY * s))
+		preview_title.add_theme_font_size_override("font_size", int(UIStyle.SIZE_BODY * s))
+		preview_sub.add_theme_font_size_override("font_size", int(UIStyle.SIZE_SECONDARY * s))
 	panel.offset_left = -340 * s; panel.offset_right = 340 * s
 	panel.offset_top = -290 * s; panel.offset_bottom = 290 * s
 	var rsb := ring.get_theme_stylebox("panel") as StyleBoxFlat
@@ -1136,7 +1096,7 @@ func _layout_ui() -> void:
 		pc.size = Vector2(84 * s, 84 * s)
 		var sb := pc.get_theme_stylebox("panel") as StyleBoxFlat
 		sb.set_corner_radius_all(int(42 * s))
-		(pc.get_child(0) as Label).add_theme_font_size_override("font_size", int(30 * s))
+		(pc.get_child(0) as Label).add_theme_font_size_override("font_size", int(UIStyle.SIZE_BODY * s))
 
 func _init_audio() -> void:
 	for i in range(8):
@@ -1187,7 +1147,7 @@ func _ensure_pools() -> void:
 		node.size = Vector2(84, 84)
 		node.visible = false
 		ui_layer.add_child(node)
-		var gl := _label(node, 30, Color.WHITE)
+		var gl := _label(node, UIStyle.SIZE_BODY, Color.WHITE)
 		gl.set_anchors_preset(Control.PRESET_FULL_RECT)
 		gl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		lane_pool.append(node)
@@ -1195,7 +1155,7 @@ func _ensure_pools() -> void:
 func _rebuild_songs() -> void:
 	# 内置曲目 + user://custom_songs 自选歌曲包（tools/import_song.py 生成）
 	songs = []
-	for song in SONGS:
+	for song in RhythmData.songs():
 		songs.append(song)
 	for entry in CustomSongsScript.scan():
 		songs.append(entry)
@@ -1224,10 +1184,10 @@ func _build_chart() -> void:
 	var chart: Dictionary
 	if songs[song_idx].get("custom", false):
 		chart = CustomSongsScript.build_chart(songs[song_idx],
-			DIFFICULTIES[diff_idx]["id"])
+			RhythmData.difficulties()[diff_idx]["id"])
 	else:
 		chart = ChartGeneratorScript.generate(
-			songs[song_idx], DIFFICULTIES[diff_idx])
+			songs[song_idx], RhythmData.difficulties()[diff_idx])
 	sections = chart["sections"]
 	beat_times = chart["beat_times"]
 	notes = chart["notes"]
@@ -1252,7 +1212,7 @@ func _enter_state(st: String) -> void:
 			Color(0.20, 0.24, 0.30))
 	elif st == "countin":
 		_set_prompt("准备！", "《%s》· %s难度" % [songs[song_idx]["title"],
-			DIFFICULTIES[diff_idx]["label"]], Color(0.20, 0.24, 0.30))
+			RhythmData.difficulties()[diff_idx]["label"]], Color(0.20, 0.24, 0.30))
 		session.reset()
 		_profile_recorded = false
 		song_t = 0.0; last_beat = -1; last_section = -1; last_count = -1; _section_idx = 0; _beat_idx = -1; _hud_bpm_text = ""
@@ -1266,7 +1226,7 @@ func _enter_state(st: String) -> void:
 				songs[song_idx]["audio_path"])
 		else:
 			bgm_player.stream = load("res://assets/audio/rhythm_%s_%s.ogg" % [
-				songs[song_idx]["id"], DIFFICULTIES[diff_idx]["id"]])
+				songs[song_idx]["id"], RhythmData.difficulties()[diff_idx]["id"]])
 		_update_hud()
 	elif st == "play":
 		if demo:
@@ -1296,7 +1256,7 @@ func _enter_state(st: String) -> void:
 			ProfileStore.record_session("rhythm", song_dur, float(summary["kcal"]))
 		panel_title.text = "太棒了！" if stars >= 2 else "完成啦！"
 		panel_body.text = "《%s》· %s难度\n%s\n分数  ★ %d\nPerfect %d · Good %d · Miss %d\n最高连击  x%d\n消耗约  %.1f 千卡\n\n最佳  ★ %d" % [
-			songs[song_idx]["title"], DIFFICULTIES[diff_idx]["label"],
+			songs[song_idx]["title"], RhythmData.difficulties()[diff_idx]["label"],
 			"★".repeat(maxi(1, stars)), score, n_perfect, n_good, n_miss,
 			max_combo, float(summary["kcal"]),
 			int(_best_for(song_idx, diff_idx).get("score", 0))]
@@ -1382,7 +1342,7 @@ func _on_note_hit(result: Dictionary) -> void:
 	else:
 		_show_popup("Good 很好！", Color(0.45, 0.90, 0.55))
 		play_sfx("success", 1.0, -10.0)
-	if action in HAND_ACTIONS:
+	if action in RhythmData.hand_actions():
 		play_sfx("punch", 1.5, -12.0)
 	elif PAD_X.has(action):
 		play_sfx("punch", 0.9, -14.0)
@@ -1464,7 +1424,28 @@ func _toggle_pause() -> void:
 	pause_label.visible = paused_game
 	bgm_player.stream_paused = paused_game
 
+func _mouse_to_key(event: InputEventMouseButton) -> bool:
+	# 鼠标只用于菜单：左键 = 回车、右键 = Esc；游戏进行中（未暂停）忽略
+	var mk := 0
+	if event.button_index == MOUSE_BUTTON_LEFT:
+		mk = KEY_ENTER
+	elif event.button_index == MOUSE_BUTTON_RIGHT:
+		mk = KEY_ESCAPE
+	if mk == 0:
+		return false
+	if state == "play" and not paused_game:
+		return true
+	var ev := InputEventKey.new()
+	ev.keycode = mk
+	ev.physical_keycode = mk
+	ev.pressed = true
+	_unhandled_input(ev)
+	return true
+
 func _unhandled_input(event: InputEvent) -> void:
+	# 鼠标：菜单状态左键 = 回车、右键 = Esc；游戏进行中不参与判定
+	if event is InputEventMouseButton and event.pressed and not _mouse_to_key(event):
+		return
 	if not (event is InputEventKey and event.pressed and not event.echo):
 		return
 	var kc: int = event.keycode
@@ -1488,10 +1469,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				song_idx = (song_idx + 1) % songs.size()
 				_build_chart(); _refresh_ready_panel(); play_sfx("star", 1.15, -12.0)
 			elif kc in [KEY_UP, KEY_W]:
-				diff_idx = (diff_idx + DIFFICULTIES.size() - 1) % DIFFICULTIES.size()
+				diff_idx = (diff_idx + RhythmData.difficulties().size() - 1) % RhythmData.difficulties().size()
 				_build_chart(); _refresh_ready_panel(); play_sfx("star", 0.9, -12.0)
 			elif kc in [KEY_DOWN, KEY_S]:
-				diff_idx = (diff_idx + 1) % DIFFICULTIES.size()
+				diff_idx = (diff_idx + 1) % RhythmData.difficulties().size()
 				_build_chart(); _refresh_ready_panel(); play_sfx("star", 1.05, -12.0)
 			elif kc in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]:
 				_enter_state("countin")
@@ -1550,6 +1531,9 @@ func _process(delta: float) -> void:
 			get_tree().quit()
 			return
 	if paused_game:
+		# 暂停时不冻结左下动作预览：保持待机摆动（不播动作姿势）
+		if view_mode == "fp":
+			_update_preview()
 		return
 	if view_mode == "fp":
 		var scroll_speed := 2.6
@@ -1770,11 +1754,8 @@ func _update_notes_ui() -> void:
 			if PAD_X.has(n["action"]) and dt <= 60.0 / float(n["bpm"]) * 0.5:
 				(fp_pad_mats[n["action"]] as ShaderMaterial).set_shader_parameter(
 					"emission_energy", 2.2)  # 方块预亮：马上踏这里
-			if n["action"] in HAND_ACTIONS and dt <= 60.0 / float(n["bpm"]) * 0.5:
-				(fp_hand_mats[n["action"]] as ShaderMaterial).set_shader_parameter(
-					"emission_energy", 2.6)  # 目标圈预亮：马上伸手到这里
 			fp_node.rotation = Vector3.ZERO
-			if n["action"] in HAND_ACTIONS:
+			if n["action"] in RhythmData.hand_actions():
 				fp_node.rotation.z = t * 1.8  # 球轨道环自旋
 				fp_node.rotation.y = sin(t * 3.0) * 0.30
 		return
@@ -1918,54 +1899,106 @@ func _update_fp_hud(delta: float) -> void:
 	_update_preview()
 
 func _update_preview() -> void:
-	# 真实动作预留区骨骼模拟：跟随当前谱面动作演示（摄像头接入后换真人骨骼流）
-	if preview_panel == null or not preview_panel.visible:
+	# 第一视角左下预览：仅第一视角且摄像头已连接时才展开；
+	# 检测到人且有新鲜骨骼数据（≤0.5s）→ 画真实 13 点骨架（标题「真人」）；
+	# 否则回退模拟骨架 + 领舞动作演示（标题「演示」）。
+	if preview_panel == null:
 		return
-	var cx := 98.0
-	var sway := sin(t * 2.2) * 4.0
-	var bob := absf(sin(t * 3.0)) * 5.0
-	var pts := {
-		"head": Vector2(cx + sway, 34 - bob),
-		"neck": Vector2(cx + sway, 54 - bob),
-		"hip": Vector2(cx + sway * 0.6, 118 - bob),
-		"sh_l": Vector2(cx - 34 + sway, 62 - bob),
-		"sh_r": Vector2(cx + 34 + sway, 62 - bob),
-		"el_l": Vector2(cx - 52 + sway, 94 - bob),
-		"el_r": Vector2(cx + 52 + sway, 94 - bob),
-		"wr_l": Vector2(cx - 58 + sway, 126 - bob),
-		"wr_r": Vector2(cx + 58 + sway, 126 - bob),
-		"kn_l": Vector2(cx - 20, 158),
-		"kn_r": Vector2(cx + 20, 158),
-		"ft_l": Vector2(cx - 24, 202),
-		"ft_r": Vector2(cx + 24, 202),
-	}
-	var act := leader_action
-	var k := 0.0
-	if act != "":
-		k = pow(sin(clampf(leader_t / leader_dur, 0.0, 1.0) * PI), 0.8)
-	match act:
-		"hand_lu":
-			pts["el_l"] = pts["el_l"].lerp(Vector2(cx - 56, 34), k)
-			pts["wr_l"] = pts["wr_l"].lerp(Vector2(cx - 66, 4), k)
-		"hand_ld":
-			pts["el_l"] = pts["el_l"].lerp(Vector2(cx - 62, 100), k)
-			pts["wr_l"] = pts["wr_l"].lerp(Vector2(cx - 76, 138), k)
-		"hand_ru":
-			pts["el_r"] = pts["el_r"].lerp(Vector2(cx + 56, 34), k)
-			pts["wr_r"] = pts["wr_r"].lerp(Vector2(cx + 66, 4), k)
-		"hand_rd":
-			pts["el_r"] = pts["el_r"].lerp(Vector2(cx + 62, 100), k)
-			pts["wr_r"] = pts["wr_r"].lerp(Vector2(cx + 76, 138), k)
-		"step_1", "step_2":
-			var reach := 46.0 if act == "step_1" else 26.0
-			pts["ft_l"] = pts["ft_l"].lerp(Vector2(cx - 24 - reach, 196), k)
-			pts["kn_l"] = pts["kn_l"].lerp(Vector2(cx - 20 - reach * 0.7, 150), k)
-			pts["hip"] = pts["hip"].lerp(Vector2(cx - reach * 0.35, 116), k)
-		"step_3", "step_4":
-			var reach2 := 26.0 if act == "step_3" else 46.0
-			pts["ft_r"] = pts["ft_r"].lerp(Vector2(cx + 24 + reach2, 196), k)
-			pts["kn_r"] = pts["kn_r"].lerp(Vector2(cx + 20 + reach2 * 0.7, 150), k)
-			pts["hip"] = pts["hip"].lerp(Vector2(cx + reach2 * 0.35, 116), k)
+	var fp := view_mode == "fp"
+	var tracking := perception != null and perception.conn_state() == "tracking"
+	preview_panel.visible = fp and tracking
+	if not preview_panel.visible:
+		return
+	var dbg: Dictionary = perception.last_debug.get(0, {}) if perception != null else {}
+	var pts3: PackedVector2Array = dbg.get("points", PackedVector2Array())
+	var real: bool = pts3.size() >= 13 \
+		and perception.now_game() - float(dbg.get("at", -99.0)) <= 0.5
+	if preview_title != null:
+		var title := "真人" if real else "演示"
+		if preview_title.text != title:
+			preview_title.text = title
+	var pts := {}
+	if real:
+		# 真实骨骼：13 点图像归一化坐标 → 本地（镜像 + 按画面宽高比还原 + 包围盒居中自适应）
+		var area := preview_area.size if preview_area != null else Vector2(196, 218)
+		var aspect := clampf(float(dbg.get("aspect", 1.333)), 0.5, 2.5)
+		var raw := PackedVector2Array()
+		for i in 13:
+			raw.append(Vector2((1.0 - pts3[i].x) * aspect, pts3[i].y))
+		var minx := 1e9
+		var maxx := -1e9
+		var miny := 1e9
+		var maxy := -1e9
+		for p in raw:
+			minx = minf(minx, p.x); maxx = maxf(maxx, p.x)
+			miny = minf(miny, p.y); maxy = maxf(maxy, p.y)
+		var target := minf(area.x / maxf(maxx - minx, 0.02),
+			area.y / maxf(maxy - miny, 0.02)) * 0.88
+		var tcx := (minx + maxx) * 0.5
+		var tcy := (miny + maxy) * 0.5
+		if _pv_scale <= 0.0:
+			_pv_scale = target; _pv_cx = tcx; _pv_cy = tcy
+		else:
+			_pv_scale = lerpf(_pv_scale, target, 0.15)
+			_pv_cx = lerpf(_pv_cx, tcx, 0.15)
+			_pv_cy = lerpf(_pv_cy, tcy, 0.15)
+		var loc := PackedVector2Array()
+		for p in raw:
+			loc.append(area * 0.5 + Vector2((p.x - _pv_cx) * _pv_scale,
+				(p.y - _pv_cy) * _pv_scale))
+		pts = {
+			"head": loc[0], "sh_l": loc[1], "sh_r": loc[2],
+			"el_l": loc[3], "el_r": loc[4], "wr_l": loc[5], "wr_r": loc[6],
+			"hip": (loc[7] + loc[8]) * 0.5, "neck": (loc[1] + loc[2]) * 0.5,
+			"kn_l": loc[9], "kn_r": loc[10], "ft_l": loc[11], "ft_r": loc[12],
+		}
+	else:
+		_pv_scale = 0.0
+		var cx := 98.0
+		var sway := sin(t * 2.2) * 4.0
+		var bob := absf(sin(t * 3.0)) * 5.0
+		pts = {
+			"head": Vector2(cx + sway, 34 - bob),
+			"neck": Vector2(cx + sway, 54 - bob),
+			"hip": Vector2(cx + sway * 0.6, 118 - bob),
+			"sh_l": Vector2(cx - 34 + sway, 62 - bob),
+			"sh_r": Vector2(cx + 34 + sway, 62 - bob),
+			"el_l": Vector2(cx - 52 + sway, 94 - bob),
+			"el_r": Vector2(cx + 52 + sway, 94 - bob),
+			"wr_l": Vector2(cx - 58 + sway, 126 - bob),
+			"wr_r": Vector2(cx + 58 + sway, 126 - bob),
+			"kn_l": Vector2(cx - 20, 158),
+			"kn_r": Vector2(cx + 20, 158),
+			"ft_l": Vector2(cx - 24, 202),
+			"ft_r": Vector2(cx + 24, 202),
+		}
+		var act := "" if paused_game else leader_action
+		var k := 0.0
+		if act != "":
+			k = pow(sin(clampf(leader_t / leader_dur, 0.0, 1.0) * PI), 0.8)
+		match act:
+			"hand_lu":
+				pts["el_l"] = pts["el_l"].lerp(Vector2(cx - 56, 34), k)
+				pts["wr_l"] = pts["wr_l"].lerp(Vector2(cx - 66, 4), k)
+			"hand_ld":
+				pts["el_l"] = pts["el_l"].lerp(Vector2(cx - 62, 100), k)
+				pts["wr_l"] = pts["wr_l"].lerp(Vector2(cx - 76, 138), k)
+			"hand_ru":
+				pts["el_r"] = pts["el_r"].lerp(Vector2(cx + 56, 34), k)
+				pts["wr_r"] = pts["wr_r"].lerp(Vector2(cx + 66, 4), k)
+			"hand_rd":
+				pts["el_r"] = pts["el_r"].lerp(Vector2(cx + 62, 100), k)
+				pts["wr_r"] = pts["wr_r"].lerp(Vector2(cx + 76, 138), k)
+			"step_1", "step_2":
+				var reach := 46.0 if act == "step_1" else 26.0
+				pts["ft_l"] = pts["ft_l"].lerp(Vector2(cx - 24 - reach, 196), k)
+				pts["kn_l"] = pts["kn_l"].lerp(Vector2(cx - 20 - reach * 0.7, 150), k)
+				pts["hip"] = pts["hip"].lerp(Vector2(cx - reach * 0.35, 116), k)
+			"step_3", "step_4":
+				var reach2 := 26.0 if act == "step_3" else 46.0
+				pts["ft_r"] = pts["ft_r"].lerp(Vector2(cx + 24 + reach2, 196), k)
+				pts["kn_r"] = pts["kn_r"].lerp(Vector2(cx + 20 + reach2 * 0.7, 150), k)
+				pts["hip"] = pts["hip"].lerp(Vector2(cx + reach2 * 0.35, 116), k)
 	for rec in skel_lines:
 		(rec["line"] as Line2D).points = PackedVector2Array([pts[rec["a"]], pts[rec["b"]]])
 	for rec in skel_joints:

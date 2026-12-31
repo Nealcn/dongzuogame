@@ -18,6 +18,7 @@ import argparse
 import json
 import math
 import socket
+import struct
 import time
 
 # MediaPipe Pose 33 点索引
@@ -134,7 +135,7 @@ class ActionDetector:
         self.prev_wrist = {}
         self.prev_t = None
         self.step_ep = {}     # side -> {t0, peak, jump_like} 抬脚 episode
-        self.pause_since = None  # 双腕交叉起始时刻（保持 0.5s 发 PAUSE）
+        self.pause_since = None  # 双腕交叉起始时刻（保持 0.8s 发 PAUSE）
         self.pause_fired = False
 
     def calib_progress(self, t):
@@ -159,6 +160,7 @@ class ActionDetector:
         def lift(side):
             base = b.get(side + "_ankle_y")
             return round(feat[side + "_ankle_y"] - base, 3) if base is not None else 0.0
+        torso_b = float(b.get("torso", 0.0) or 0.0)
         return {"hips_y": round(hips_y, 3),
                 "knee_l": round(feat["left_knee_angle"], 1),
                 "knee_r": round(feat["right_knee_angle"], 1),
@@ -166,7 +168,10 @@ class ActionDetector:
                 "wrist_r": round(feat["right_wrist_above_shoulder"], 3),
                 "ankle_l": lift("left"), "ankle_r": lift("right"),
                 "thigh_l": round(feat["left_thigh_raise"], 1),
-                "thigh_r": round(feat["right_thigh_raise"], 1)}
+                "thigh_r": round(feat["right_thigh_raise"], 1),
+                # 自适应参数：当前躯干长度 + 横向阈值缩放（高矮/体型/距离）
+                "torso": round(float(feat.get("torso_len", 0.0)), 3),
+                "scale": round(max(0.6, min(1.6, torso_b / 0.55)), 2) if torso_b else 1.0}
 
     def update(self, feat, t):
         """返回 (events, hips_y_m)。校准期返回 ([], 0)。"""
@@ -222,7 +227,7 @@ class ActionDetector:
         # 第二个会误判下一音符。故每次上举只发一个、先到者胜：斜上伸手先进入
         # 上方位象限 → HAND_*_UP 取代 RAISE；贴近中线直举不进象限 → 仍发
         # RAISE（runner 抓星星靠它）。episode 在腕回落到肩下附近时复位。
-        scale = max(0.8, min(1.2, b["torso"] / 0.55)) if b["torso"] else 1.0
+        scale = max(0.6, min(1.6, b["torso"] / 0.55)) if b["torso"] else 1.0
         left_sign = b.get("left_sign", 1.0)
         sh_cx = feat.get("shoulder_center", (b["hip_cx"], 0, 0))[0]
         hip_cy = feat.get("hip_center", (0, b["hip_y"], 0))[1]
@@ -291,19 +296,30 @@ class ActionDetector:
                         self._fire(events, action, amp, t, self.RHYTHM_COOLDOWN)
                 elif t - ep["t0"] > self.STEP_MAX_AIR:
                     del self.step_ep[side]  # 久抬取消，之后落脚不再触发
-        # 交叉双臂暂停 PAUSE: 双腕在胸前交叉（左腕越过中线到右侧、右腕反之）、
-        # 高度在髋~肩之间，保持 0.5s 触发一次，解开才复位。垂手/举手/下方位
-        # 伸手腕都不越中线，不误触。
+        # 交叉双臂暂停 PAUSE（v28 收紧防误触）：双腕明显越过中线（>0.10*scale）、
+        # 两腕靠拢在胸口高度（髋上 0.12*scale ~ 肩下 0.02*scale）、双腕都近乎静止
+        # （<0.9 m/s），并保持 0.8s 才触发一次，解开才复位。
+        # 做伸手/踏步/出拳时手臂扫过中线（速度快）或高度不在胸口 → 不再误判暂停。
         sh_cy = feat.get("shoulder_center", (0, hip_cy + 0.55, 0))[1]
         lw, rw = feat["left_wrist"], feat["right_wrist"]
-        crossed = ((lw[0] - sh_cx) * left_sign < -0.05 * scale
-                   and (rw[0] - sh_cx) * left_sign > 0.05 * scale
-                   and hip_cy - 0.10 * scale < lw[1] < sh_cy + 0.05 * scale
-                   and hip_cy - 0.10 * scale < rw[1] < sh_cy + 0.05 * scale)
+        chest_bot = hip_cy + 0.12 * scale
+        chest_top = sh_cy - 0.02 * scale
+        quiet = True
+        if self.prev_t is not None and t > self.prev_t \
+                and "left" in self.prev_wrist and "right" in self.prev_wrist:
+            dt = t - self.prev_t
+            quiet = (math.dist(lw, self.prev_wrist["left"]) / dt < 0.9
+                     and math.dist(rw, self.prev_wrist["right"]) / dt < 0.9)
+        crossed = ((lw[0] - sh_cx) * left_sign < -0.10 * scale
+                   and (rw[0] - sh_cx) * left_sign > 0.10 * scale
+                   and abs(lw[0] - rw[0]) < 0.45 * scale
+                   and chest_bot < lw[1] < chest_top
+                   and chest_bot < rw[1] < chest_top
+                   and quiet)
         if crossed:
             if self.pause_since is None:
                 self.pause_since = t
-            elif t - self.pause_since >= 0.5 and not self.pause_fired:
+            elif t - self.pause_since >= 0.8 and not self.pause_fired:
                 self.pause_fired = True
                 self._fire(events, "PAUSE", 1.0, t, cooldown=1.0)
         else:
@@ -406,6 +422,7 @@ class PlayerTracker:
                                 "calib": round(sl["det"].calib_progress(t), 2),
                                 "pose": pose, "events": events,
                                 "debug": {"points": d.get("points", []),
+                                          "aspect": d.get("aspect", 1.0),
                                           "metrics": sl["det"].debug_metrics(d["feat"], hips_y)}})
             else:
                 if sl["lost_since"] is None:
@@ -431,12 +448,180 @@ class PlayerTracker:
         return players
 
 
-def build_frame_v2(players, t_wall, seq, stats=None, swapped=False):
-    """协议 v2 帧；顶层 pose/events 保留 P1 兼容旧客户端。"""
+def detect_ball(img, prev=None):
+    """橙色球检测（OpenCV HSV 阈值 + 圆度/长宽比筛选 + 上一帧位置优先追踪）。
+
+    返回归一化的 {x, y, r, conf}（x 0→1 左→右，y 0→1 上→下，r 以宽度归一化），
+    未检测到返回 None。纯 OpenCV，无模型依赖。
+    prev：上一帧的检测结果（dict），用于在多个候选里优先选离它近的那个，
+          避免球快速移动时锁到背景里的橙色物体。
+    """
+    import cv2
+    h, w = img.shape[:2]
+    if w < 60 or h < 60:
+        return None
+    small = img
+    if w > 480:
+        small = cv2.resize(img, (480, max(1, int(round(h * 480.0 / w)))),
+                           interpolation=cv2.INTER_AREA)
+    sh, sw = small.shape[:2]
+    hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
+    # 橙色范围（放宽：真实球在暖光下 H 会偏、S 会降）
+    mask = cv2.inRange(hsv, (3, 70, 60), (32, 255, 255))
+    k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, k)
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, k)
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    cands = []
+    for c in contours:
+        area = cv2.contourArea(c)
+        if area < 0.0015 * sw * sh:
+            continue
+        (cx, cy), rad = cv2.minEnclosingCircle(c)
+        if rad < 6.0:
+            continue
+        circ = area / max(1.0, math.pi * rad * rad)
+        if circ < 0.45:
+            continue
+        x, y, bw, bh = cv2.boundingRect(c)
+        if bh == 0:
+            continue
+        ar = bw / float(bh)
+        if ar < 0.6 or ar > 1.7:
+            continue
+        # 越小越像球（背景里的橙色物体通常更大）
+        size_pen = min(1.0, area / (0.02 * sw * sh))
+        score = circ * (0.35 + 0.65 * size_pen)
+        cands.append((score, cx / sw, cy / sh, rad / sw))
+    if not cands:
+        return None
+    if prev is not None and len(cands) > 1:
+        px, py = float(prev.get("x", 0.5)), float(prev.get("y", 0.5))
+        # 追踪加权：离上一帧近的优先
+        cands.sort(key=lambda c: -(c[0] - 1.2 * ((c[1] - px) ** 2 + (c[2] - py) ** 2) ** 0.5))
+    else:
+        cands.sort(key=lambda c: -c[0])
+    score, nx, ny, nr = cands[0]
+    return {"x": round(nx, 4), "y": round(ny, 4), "r": round(nr, 4),
+            "conf": round(min(1.0, score), 3)}
+
+
+def _style_scene(small_bgr, mask):
+    """实拍增强（视频线程里）：压暗+冷色调 + 人影冷青剪影 + 描边辉光。"""
+    import numpy as np
+    import cv2
+    img = small_bgr.astype(np.float32) / 255.0
+    out = img * np.array([0.78, 0.60, 0.55], np.float32)  # BGR：偏冷色
+    if mask is not None:
+        m = mask.astype(np.float32)
+        sil = np.array([1.0, 0.88, 0.62], np.float32)  # BGR：冷青（B 高 R 低）
+        person = sil[None, None, :] * 0.85 + img * 0.22
+        a = (m * 0.72)[..., None]
+        out = out * (1 - a) + person * a
+        edge = np.clip(cv2.dilate(m, np.ones((9, 9), np.uint8)) - m, 0, 1)
+        edge = cv2.GaussianBlur(edge, (0, 0), 4.0)
+        out += edge[..., None] * np.array([1.0, 0.85, 0.55], np.float32)
+    np.clip(out, 0, 1, out=out)
+    return (out * 255).astype(np.uint8)
+
+
+class VideoFeed:
+    """独立视频线程：最新帧 → 320x240 → 剪影增强 → JPEG → UDP（只发最新帧，不排队）。
+
+    与 pose/事件主循环完全解耦；主循环只做一次 frame.copy()+submit()。
+    包格式: b"BKV1" + u32 seq + f64 t(感知时钟) + u16 w + u16 h + JPEG。
+    """
+
+    def __init__(self, host, port, fps=15.0):
+        import threading
+        self._lock = threading.Lock()
+        self._frame = None
+        self._has_new = False
+        self._seq = 0
+        self._stop = False
+        self.W, self.H = 320, 240
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.addr = (host, port)
+        self.fps = max(1.0, float(fps))
+        self._seg = None
+        self._seg_fail = False
+        self._seg_tick = 0
+        self._mask = None
+        self._thread = threading.Thread(target=self._loop, daemon=True)
+        self._thread.start()
+
+    def submit(self, frame):
+        with self._lock:
+            self._frame = frame
+            self._has_new = True
+
+    def stop(self):
+        self._stop = True
+
+    def _get(self):
+        with self._lock:
+            if not self._has_new or self._frame is None:
+                return None
+            self._has_new = False
+            return self._frame
+
+    def _segment(self, small):
+        if self._seg_fail:
+            return None
+        try:
+            if self._seg is None:
+                import mediapipe as mp
+                self._seg = mp.solutions.selfie_segmentation.SelfieSegmentation(
+                    model_selection=0)
+            self._seg_tick += 1
+            if self._seg_tick % 3 == 1:  # 每 3 帧算一次（约 5fps@15fps），省 CPU
+                rgb = small[:, :, ::-1].copy()
+                res = self._seg.process(rgb)
+                m = res.segmentation_mask
+                self._mask = (m > 0.45).astype("float32") if m is not None else None
+            return self._mask
+        except Exception:
+            self._seg_fail = True
+            return None
+
+    def _loop(self):
+        import time as _time
+        import cv2
+        interval = 1.0 / self.fps
+        next_t = 0.0
+        while not self._stop:
+            now = _time.monotonic()
+            if now < next_t:
+                _time.sleep(min(0.005, max(0.0005, next_t - now)))
+                continue
+            next_t = now + interval
+            frame = self._get()
+            if frame is None:
+                _time.sleep(0.005)
+                next_t = _time.monotonic()
+                continue
+            small = cv2.resize(frame, (self.W, self.H), interpolation=cv2.INTER_AREA)
+            mask = self._segment(small)
+            styled = _style_scene(small, mask)
+            ok, buf = cv2.imencode(".jpg", styled,
+                                   [int(cv2.IMWRITE_JPEG_QUALITY), 55])
+            if not ok:
+                continue
+            self._seq += 1
+            header = struct.pack("<4sIdHH", b"BKV1", self._seq, now, self.W, self.H)
+            try:
+                self.sock.sendto(header + buf.tobytes(), self.addr)
+            except OSError:
+                pass
+
+
+def build_frame_v2(players, t_wall, seq, stats=None, swapped=False, ball=None):
+    """协议 v2 帧；顶层 pose/events 保留 P1 兼容旧客户端；ball 为球检测结果（可选）。"""
     p1 = players[0] if players else {"pose": {}, "events": []}
     return {"v": 2, "t": round(t_wall, 3), "seq": seq, "players": players,
             "swapped": swapped, "stats": stats or {},
-            "pose": p1.get("pose", {}), "events": p1.get("events", [])}
+            "pose": p1.get("pose", {}), "events": p1.get("events", []),
+            "ball": ball or {}}
 
 
 def _draw_skeleton(cv2, frame, landmarks, connections):
@@ -515,7 +700,27 @@ def run_camera(args):
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
     # 驱动缓冲只留 1 帧：推理慢时宁可丢旧帧，也不要队列积压把延迟越拖越大
     cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+    if not args.video and not cap.isOpened():
+        # 摄像头可能被上一个进程短暂占用/驱动刚就绪：重试几秒再判失败
+        for _ in range(10):
+            time.sleep(0.5)
+            cap.release()
+            cap = cv2.VideoCapture(args.camera)
+            cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
+            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
+            cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+            if cap.isOpened():
+                break
+        if not cap.isOpened():
+            # 明确报错：设备断开/被占用时旧实现静默退出，只剩守护空转重启
+            print("摄像头打开失败: index %d（设备断开或被占用？）" % args.camera, flush=True)
+            return 3
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    video_feed = None
+    if args.video_stream:
+        video_feed = VideoFeed(args.host, args.video_port, fps=args.video_fps)
+        print("实拍画面流 udp:%d @%.0ffps（独立线程）" % (args.video_port, args.video_fps),
+              flush=True)
     tracker = PlayerTracker(args.players)
     pending = []  # [player_id, event, repeat_left]
     event_seq = 0
@@ -534,6 +739,7 @@ def run_camera(args):
     last_wall = None
     last_event_text = ""
     last_event_wall = -99.0
+    last_ball = None  # 上一帧球位置（用于追踪）
     connections = mp.solutions.pose.POSE_CONNECTIONS
     print("请站到镜头前校准 2 秒（站直不动）%s..." %
           ("，双人左 P1 右 P2" if args.players > 1 else ""), flush=True)
@@ -557,6 +763,8 @@ def run_camera(args):
             continue
         read_failures = 0
         frame_start = time.monotonic()
+        if video_feed is not None:
+            video_feed.submit(frame.copy())  # 交给独立视频线程（预览会在 frame 上画骨架，先拷）
         t = frame_i / fps if video_mode else frame_start
         frame_i += 1
         if video_mode:
@@ -597,6 +805,7 @@ def run_camera(args):
             pts = [[round(float(draw_lm[i].x), 3), round(float(draw_lm[i].y), 3)]
                    for i in DEBUG_IDX]
             detections.append({"feat": feat, "pose": pose_dict,
+                               "aspect": round(frame.shape[1] / max(1.0, float(frame.shape[0])), 3),
                                "hip_img_x": hip_x, "points": pts})
         players = tracker.update(detections, t)
         for pl in players:
@@ -619,10 +828,20 @@ def run_camera(args):
         pending = [i for i in pending if i[2] > 0]
         if len(pending) > 64:
             pending = pending[-64:]  # 异常事件洪泛上限
+        ball = detect_ball(frame, last_ball) if args.ball else None
+        if ball is not None:
+            last_ball = ball
+        if args.dump_frames and frame_i % 15 == 0 and frame_i < 240:
+            try:
+                import os as _os
+                _os.makedirs(args.dump_frames, exist_ok=True)
+                cv2.imwrite(_os.path.join(args.dump_frames, "f%04d.jpg" % frame_i), frame)
+            except Exception:
+                pass
         msg = build_frame_v2(players, frame_start, frame_i,
                              {"fps": round(fps_ema, 1), "infer_ms": round(infer_ms, 1),
                               "drop": send_errors},
-                             swapped=tracker.swapped)
+                             swapped=tracker.swapped, ball=ball)
         try:
             sock.sendto(json.dumps(msg, separators=(",", ":")).encode("utf-8"), (args.host, args.port))
             sent += 1
@@ -653,6 +872,8 @@ def run_camera(args):
             else (frame_start + 1.0 / 30.0 - time.monotonic())
         if wait > 0:
             time.sleep(wait)
+    if video_feed is not None:
+        video_feed.stop()
     cap.release()
     sock.close()
     if legacy_pose is not None:
@@ -766,18 +987,25 @@ def selftest():
     ev = run_case(hand_frames("lw", (0.42, -0.85)), flip=True)
     check("--flip-x 左上伸手仍 HAND_LEFT_UP", ev.count("HAND_LEFT_UP") == 1)
 
-    # --- PAUSE 交叉双臂（保持 0.5s 触发、短暂交叉不触发、解开复位） ---
+    # --- PAUSE 交叉双臂（保持 0.8s 触发、短暂交叉不触发、解开复位、快速扫过不触发） ---
     cross = {"lw": (-0.15, -0.25), "rw": (0.15, -0.25)}
     ev = run_case([cross] * 10)  # 0.33s
-    check("交叉<0.5s 不触发 PAUSE", "PAUSE" not in ev)
+    check("交叉 0.33s 不触发 PAUSE", "PAUSE" not in ev)
+    ev = run_case([cross] * 22)  # 0.73s < 0.8s
+    check("交叉 0.73s 不触发 PAUSE", "PAUSE" not in ev)
     ev = run_case([cross] * 30)
-    check("交叉保持>=0.5s 触发 PAUSE 一次", ev.count("PAUSE") == 1)
+    check("交叉保持>=0.8s 触发 PAUSE 一次", ev.count("PAUSE") == 1)
     ev = run_case([cross] * 30 + [{}] * 10 + [cross] * 30)
     check("解开后再次交叉可再触发 PAUSE", ev.count("PAUSE") == 2)
     ev = run_case([{"lw": (-0.15, -0.25)}] * 30)  # 只一腕越中线
     check("单腕越中线不触发 PAUSE", "PAUSE" not in ev)
     ev = run_case([{"lw": (-0.15, 0.30), "rw": (0.15, 0.30)}] * 30)  # 腹部以下交叉
     check("低位交叉不触发 PAUSE", "PAUSE" not in ev)
+    # 手臂快速扫过中线（如伸手/出拳收手）：位置越过中线但速度高 → 不误触暂停
+    sweep = [{"lw": (-0.30 if i % 2 else -0.18, -0.25),
+              "rw": (0.18 if i % 2 else 0.30, -0.25)} for i in range(30)]
+    ev = run_case(sweep)
+    check("快速扫过中线不触发 PAUSE", "PAUSE" not in ev)
 
     # --- 双人跟踪：左右就位、独立检测器、身份保持、换位、丢失 ---
     def det_of(kw, img_x):
@@ -820,6 +1048,19 @@ def selftest():
     _dm = ActionDetector().debug_metrics(_fd, -0.2)
     check("debug指标齐全", _dm["hips_y"] == -0.2 and _dm["wrist_l"] > 0.25
           and _dm["ankle_l"] == 0.0 and len(DEBUG_IDX) == 13)
+    # --- 球检测：合成橙圆可检出、空图/绿圆不误报 ---
+    import numpy as np
+    import cv2 as _cv2
+    _img = np.zeros((360, 480, 3), dtype=np.uint8)
+    _cv2.circle(_img, (300, 150), 60, (0, 140, 255), -1)  # BGR 橙
+    _b = detect_ball(_img)
+    check("橙圆可检出", _b is not None and abs(_b["x"] - 300 / 480) < 0.05
+          and abs(_b["y"] - 150 / 360) < 0.05 and 0.08 < _b["r"] < 0.16
+          and _b["conf"] > 0.0)
+    check("空图不误报", detect_ball(np.zeros((360, 480, 3), dtype=np.uint8)) is None)
+    _g = np.zeros((360, 480, 3), dtype=np.uint8)
+    _cv2.circle(_g, (240, 180), 60, (0, 200, 0), -1)  # BGR 绿
+    check("绿圆不误报", detect_ball(_g) is None)
     print("SELFTEST", "ALL PASS" if not fails else f"FAILURES {fails}")
     return 1 if fails else 0
 
@@ -832,6 +1073,16 @@ if __name__ == "__main__":
     ap.add_argument("--port", type=int, default=9527)
     ap.add_argument("--flip-x", action="store_true", help="左右反了时加")
     ap.add_argument("--preview", action="store_true")
+    ap.add_argument("--no-ball", dest="ball", action="store_false",
+                    help="关闭橙色球检测（默认开启）")
+    ap.add_argument("--video-stream", dest="video_stream", action="store_true",
+                    help="开启实拍画面流（默认关；篮球改用骨骼人影）")
+    ap.add_argument("--dump-frames", default="",
+                    help="调试：把原始摄像头帧存到该目录（每 15 帧一张）")
+    ap.add_argument("--video-port", type=int, default=9528,
+                    help="实拍画面 UDP 端口（默认 9528）")
+    ap.add_argument("--video-fps", type=float, default=15.0,
+                    help="实拍画面帧率上限（默认 15）")
     ap.add_argument("--event-repeat", type=int, default=1,
                     help="事件重复发送帧数（默认1；游戏端按 event_id 去重，"
                          "丢包环境可调大）")

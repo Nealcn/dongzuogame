@@ -146,20 +146,20 @@ func _build_overlay_panel(title: String, w: float, h: float) -> Array:
 	t.text = title
 	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	t.add_theme_font_override("font", call("_ui_font"))
-	t.add_theme_font_size_override("font_size", 52)
+	t.add_theme_font_size_override("font_size", UIStyle.SIZE_DISPLAY)
 	t.add_theme_color_override("font_color", Color(0.16, 0.36, 0.42))
 	vb.add_child(t)
 	var body := Label.new()
 	body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	body.add_theme_font_override("font", call("_ui_font"))
-	body.add_theme_font_size_override("font_size", 34)
+	body.add_theme_font_override("font", call("_ui_font_regular"))
+	body.add_theme_font_size_override("font_size", UIStyle.SIZE_BODY)
 	body.add_theme_color_override("font_color", Color(0.22, 0.2, 0.16))
 	vb.add_child(body)
 	var hint := Label.new()
 	hint.text = "↑↓选择 · ←→调整 · 回车确认 · Esc返回"
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	hint.add_theme_font_override("font", call("_ui_font"))
-	hint.add_theme_font_size_override("font_size", 26)
+	hint.add_theme_font_override("font", call("_ui_font_regular"))
+	hint.add_theme_font_size_override("font_size", UIStyle.SIZE_SECONDARY)
 	hint.add_theme_color_override("font_color", Color(0.45, 0.55, 0.5))
 	vb.add_child(hint)
 	layer.visible = false
@@ -171,7 +171,7 @@ func _build_settings_pause_ui() -> void:
 	var s := _build_overlay_panel("设置", 700, 680)
 	settings_panel = s[0]
 	settings_body = s[1]
-	settings_body.add_theme_font_size_override("font_size", 31)
+	settings_body.add_theme_font_size_override("font_size", UIStyle.SIZE_BODY)
 	var p := _build_overlay_panel("已暂停", 560, 520)
 	pause_panel = p[0]
 	pause_body = p[1]
@@ -238,28 +238,28 @@ func _build_flow_ui() -> void:
 	ui_panel.offset_left = -320; ui_panel.offset_right = 320
 	ui_panel.offset_top = -280; ui_panel.offset_bottom = 280
 	var sb: StyleBoxFlat = call("_white_card", call("_player_accent"), 28)  # v29 白卡一套化
-	sb.set_content_margin_all(28)
+	sb.set_content_margin_all(24)
 	ui_panel.add_theme_stylebox_override("panel", sb)
 	ui_layer.add_child(ui_panel)
 	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 14)
+	vb.add_theme_constant_override("separation", 10)
 	ui_panel.add_child(vb)
 	ui_title = Label.new()
 	ui_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	ui_title.add_theme_font_override("font", call("_ui_font"))
-	ui_title.add_theme_font_size_override("font_size", 64)
+	ui_title.add_theme_font_size_override("font_size", UIStyle.SIZE_DISPLAY)
 	ui_title.add_theme_color_override("font_color", Color(0.13, 0.35, 0.62))
 	vb.add_child(ui_title)
 	ui_body = Label.new()
 	ui_body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	ui_body.add_theme_font_override("font", call("_ui_font"))
-	ui_body.add_theme_font_size_override("font_size", 32)
+	ui_body.add_theme_font_override("font", call("_ui_font_regular"))
+	ui_body.add_theme_font_size_override("font_size", UIStyle.SIZE_BODY)
 	ui_body.add_theme_color_override("font_color", Color(0.16, 0.22, 0.32))
 	vb.add_child(ui_body)
 	ui_hint = Label.new()
 	ui_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	ui_hint.add_theme_font_override("font", call("_ui_font"))
-	ui_hint.add_theme_font_size_override("font_size", 26)
+	ui_hint.add_theme_font_override("font", call("_ui_font_regular"))
+	ui_hint.add_theme_font_size_override("font_size", UIStyle.SIZE_SECONDARY)
 	ui_hint.add_theme_color_override("font_color", Color(0.42, 0.52, 0.62))
 	vb.add_child(ui_hint)
 	ui_count = Label.new()
@@ -285,20 +285,19 @@ func _build_flow_ui() -> void:
 	tutorial_body = Label.new()
 	tutorial_body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	tutorial_body.add_theme_font_override("font", call("_ui_font"))
-	tutorial_body.add_theme_font_size_override("font_size", 36)
+	tutorial_body.add_theme_font_size_override("font_size", UIStyle.SIZE_TITLE)
 	tutorial_body.add_theme_color_override("font_color", Color(0.2, 0.24, 0.2))
 	tutorial_panel.add_child(tutorial_body)
 
 func _refresh_lobby_text() -> void:
-	ui_title.text = "体感游戏"
-	ui_body.text = "跟着障碍做动作\n蹲 · 跳 · 举手 · 出拳\n\n游戏：%s\n模式：%s · 主题：%s\n画质：%s · 半速：%s\n最佳成绩  ★ %d   %dm" % [
-		"音乐律动跟练" if game_choice == "rhythm" else "体感跑酷",
-		"双人分屏" if mode_2p else "单人",
-		"未来赛道" if call("_is_future") else "田园",
-		QUALITY_NAMES[quality],
-		"开" if dev_slow else "关",
-		int(best.get("score",0)), int(best.get("dist",0))]
-	ui_hint.text = "回车开始 · G切换游戏 · O设置 · H新手引导\n1单人 2双人 · T主题 · F10画质 · F9半速\nW跳 S蹲 Q左手 E右手\nF出拳 R单脚 T高抬腿"
+	# 大厅减法：主界面只留「游戏名 + 最佳成绩 + 开始」；
+	# 画质/半速/主题/键位都在 O 设置与 H 新手引导里，不再堆在大厅卡片上。
+	ui_title.text = "音乐律动跟练" if game_choice == "rhythm" else "体感跑酷"
+	ui_body.text = "最佳成绩  ★ %d   %dm" % [int(best.get("score", 0)), int(best.get("dist", 0))]
+	ui_hint.text = "回车开始 · 1 单人 · 2 双人 · O 设置"
+	# 大厅内容少了，面板收成紧凑高度（不再留一大片空白）
+	ui_panel.offset_top = -118.0
+	ui_panel.offset_bottom = 118.0
 
 func _layout_ui_panel(left_side: bool) -> void:
 	# 大厅/选人：面板靠左，右侧留给 Avatar（原居中 0.94 不透明面板把人物整个挡住）；
@@ -307,7 +306,8 @@ func _layout_ui_panel(left_side: bool) -> void:
 		ui_panel.anchor_left = 0.0; ui_panel.anchor_right = 0.0
 		ui_panel.anchor_top = 0.5; ui_panel.anchor_bottom = 0.5
 		ui_panel.offset_left = 44.0; ui_panel.offset_right = 604.0
-		ui_panel.offset_top = -280.0; ui_panel.offset_bottom = 280.0
+		# 顶部上移 20px：内容最小高约 580，面板底须停在手势导航条（y=662）以上
+		ui_panel.offset_top = -300.0; ui_panel.offset_bottom = 280.0
 	else:
 		ui_panel.anchor_left = 0.5; ui_panel.anchor_right = 0.5
 		ui_panel.anchor_top = 0.5; ui_panel.anchor_bottom = 0.5
@@ -357,19 +357,18 @@ func _enter_state(st: String) -> void:
 		if MODEL_NOTES[sel_idx] != "":
 			ui_body.text += "\n\n" + MODEL_NOTES[sel_idx]
 		ui_hint.text = "← → 切换 · 回车确认" + ("\nP2 自动用下一人物" if mode_2p else "")
+		ui_panel.offset_top = -160.0
+		ui_panel.offset_bottom = 160.0
 	elif st == "countdown":
 		avatar.position.x = 0.0
 		avatar.rotation_degrees.y = 180.0
 		cam.position = call("_cam_play_pos")
 		cam.rotation_degrees = Vector3(_cam_play_pitch(), 0, 0)
 		call("_reset_run")
-		# 倒计时阶段 HUD 已显示：给占位文字，避免空面板缩成一条竖条
+		# 倒计时阶段 HUD 已显示；下一个障碍预告由 _process 在出现时展开
 		hud_score.text = "★ 0"
 		hud_lives.text = "♥♥♥   连击 x0"
 		hud_sub.text = "0m · 道具：无"
-		hud_next.text = "下一个：跑步"
-		hud_next_panel.offset_left = -18.0 - hud_next_panel.get_minimum_size().x
-		hud_next_panel.offset_right = -18.0
 	if blob_shadow != null and st in ["lobby", "select", "countdown", "tutorial"]:
 		blob_shadow.position.x = avatar.position.x
 	if st == "result":

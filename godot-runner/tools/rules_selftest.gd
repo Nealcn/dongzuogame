@@ -8,7 +8,7 @@ const JudgementScript := preload("res://logic/judgement_system.gd")
 const RhythmSessionScript := preload("res://logic/rhythm_session.gd")
 const RhythmJudgementScript := preload("res://logic/rhythm_judgement.gd")
 const ChartGeneratorScript := preload("res://logic/chart_generator.gd")
-const RhythmScript := preload("res://rhythm.gd")
+const RhythmDataScript := preload("res://data/rhythm_data.gd")
 const CustomSongsScript := preload("res://logic/custom_songs.gd")
 
 var _fails := 0
@@ -248,8 +248,8 @@ func _test_rhythm_result() -> void:
 
 # RULES-rhythm §4 谱面确定性/难度动作集 + 感知约束校验
 func _test_chart() -> void:
-	var songs: Array = RhythmScript.SONGS
-	var diffs: Array = RhythmScript.DIFFICULTIES
+	var songs: Array = RhythmDataScript.songs()
+	var diffs: Array = RhythmDataScript.difficulties()
 	var expected_counts := [[106, 185, 225], [106, 194, 229], [106, 192, 227]]
 	for si in range(songs.size()):
 		for di in range(diffs.size()):
@@ -268,7 +268,7 @@ func _test_chart() -> void:
 			if diffs[di]["id"] == "easy":
 				var ok := true
 				for n in notes:
-					if n["action"] not in ChartGeneratorScript.EASY_ACTIONS:
+					if n["action"] not in ChartGeneratorScript.easy_actions():
 						ok = false
 				_check("easy action set " + label, ok)
 			if diffs[di]["id"] == "hard":

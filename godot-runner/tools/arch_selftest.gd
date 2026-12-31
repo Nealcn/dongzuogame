@@ -45,8 +45,8 @@ func _init() -> void:
 		and RunnerData.MODEL_PATHS.size() == 9 and RunnerData.MODEL_ANIMS.size() == 9)
 	_check("data obstacles 7 kinds", RunnerData.LABELS.size() == 7
 		and RunnerData.KIND_COLORS.size() == 7 and RunnerData.KINDS.size() == 8)
-	_check("data songs/difficulties", RhythmData.SONGS.size() == 3
-		and RhythmData.DIFFICULTIES.size() == 3 and RhythmData.ACTIONS.size() == 8)
+	_check("data songs/difficulties", RhythmData.songs().size() == 3
+		and RhythmData.difficulties().size() == 3 and RhythmData.ACTIONS.size() == 8)
 	# 输入路由 player_id
 	_check("input p1/p2 split", InputRouter.key_action(0, KEY_W, true) == "mudpit"
 		and InputRouter.key_action(1, KEY_UP, true) == "mudpit"
@@ -172,10 +172,12 @@ func _init() -> void:
 		and int(dirty["best_runner"]["score"]) == 0)
 	_check("profile totals survive dirty history",
 		ProfileStore.totals({"history": {"x": "bad"}})["sessions"] == 0)
-	# 字体构建检查：UI 字符串非 ASCII 字必须都在子集 cmap 内（缺字=豆腐块）
-	var missing := _font_missing_chars()
-	_check("font subset covers UI text" + ("" if missing == "" else " missing:" + missing),
-		missing == "")
+	# 字体构建检查：Regular/Bold 两个字重的子集 cmap 都必须覆盖 UI 文案（缺字=豆腐块）
+	for fp in ["res://assets/fonts/NotoSansSC-Bold-subset.ttf",
+			"res://assets/fonts/NotoSansSC-Regular-subset.ttf"]:
+		var missing := _font_missing_chars(fp)
+		_check("font subset covers UI text " + fp.get_file()
+			+ ("" if missing == "" else " missing:" + missing), missing == "")
 	# 日志系统：分级落盘 + 导出包
 	GameLog.info("selftest", "日志自检标记")
 	GameLog.warn("selftest", "日志自检警告")
@@ -229,8 +231,8 @@ func _init() -> void:
 
 # 扫描 UI 源码字符串字面量（排除 addons/tools/.godot 与注释），
 # 返回不在子集字体支持集内的非 ASCII 字串；与 tools/check_font.py 同口径。
-func _font_missing_chars() -> String:
-	var font: FontFile = load("res://assets/fonts/NotoSansSC-Bold-subset.ttf")
+func _font_missing_chars(font_path: String) -> String:
+	var font: FontFile = load(font_path)
 	var supported := {}
 	for ch in font.get_supported_chars():
 		supported[ch] = true
