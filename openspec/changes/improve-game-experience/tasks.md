@@ -4,10 +4,10 @@
 
 ## 1. 架构拆分（纯搬移，不改行为）
 
-- [ ] 1.1 拆分 `rhythm.gd`：把 `_build_ui` / `_build_fp_hud` / 面板绘制与命中区搬到 `view/rhythm_ui.gd`；`rhythm.gd` 保留状态机、`RhythmSession` 判定与音频时钟。验证：`rules_selftest` / `arch_selftest` 通过，律动截图（ready/play/fp/leader）与拆分前一致
-- [ ] 1.2 拆分 `home.gd`：首页滚轮卡片与 `more` 页面（设置/档案/成就/周报）绘制与命中区搬到 `view/home_pages.gd`；`home.gd` 保留 page 状态与解码输入。验证：鼠标/键盘/手势导航正常，首页与各页截图不变
-- [ ] 1.3 拆分 `camera_check.gd`、`runner3d.gd` 余下表现代码到 `view/`。验证：两场景可运行、截图不变、自检通过
-- [ ] 1.4 记录模块边界说明（core/ 服务、logic/ 规则、view/ 表现、场景脚本只做装配）。验证：文档与代码一致
+- [x] 1.1 拆分 `rhythm.gd`：把 `_build_ui` / `_build_fp_hud` / 面板绘制与命中区搬到 `view/rhythm_ui.gd`；`rhythm.gd` 保留状态机、`RhythmSession` 判定与音频时钟。验证：`rules_selftest` / `arch_selftest` 通过，律动截图（ready/play/fp/leader）与拆分前一致
+- [x] 1.2 拆分 `home.gd`：首页滚轮卡片与 `more` 页面（设置/档案/成就/周报）绘制与命中区搬到 `view/home_pages.gd`；`home.gd` 保留 page 状态与解码输入。验证：鼠标/键盘/手势导航正常，首页与各页截图不变
+- [x] 1.3 拆分 `camera_check.gd`、`runner3d.gd` 余下表现代码到 `view/`。验证：两场景可运行、截图不变、自检通过
+- [x] 1.4 记录模块边界说明（core/ 服务、logic/ 规则、view/ 表现、场景脚本只做装配）。验证：文档与代码一致
 
 ## 2. 设计令牌、组件与色板
 

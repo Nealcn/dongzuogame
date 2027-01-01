@@ -351,3 +351,37 @@
   首页/跑酷设置，GameSettings.gesture_nav）。游戏中手势不导航（判定优先）。
 - 验证：架构自检新增 8 项（保持/取消/锁定/双手确认/打叉返回/P2 忽略/开关），
   展示60-手势导航.png；真人手感（阈值/保持时长）待摄像头实机标定。
+
+## §35 视图/界面层拆分与模块边界（2026-12-31，improve-game-experience）
+
+- 分层约定（职责单一，依方向依赖）：
+  - `core/` 服务层：跨场景服务与共享状态——`input_router.gd`（实例路由/会话与置信度过滤）、
+    `match_controller.gd`、`state_machine.gd`、`perception_supervisor.gd`、`camera_status.gd`、
+    `gesture_nav.gd`、`latency_calib.gd`、`game_settings.gd`、`profile_store.gd`、`save_store.gd`、
+    `game_log.gd`、`adaptive_quality.gd`、`ui_style.gd`。不直接做场景绘制。
+  - `logic/` 规则层：`run_session.gd`、`rhythm_session.gd`、`judgement_system.gd`、
+    `rhythm_judgement.gd`、`chart_generator.gd`、`custom_songs.gd`、动作/球检测等纯逻辑；
+    不引用场景节点，headless 自检覆盖判定/计分/谱面。
+  - `view/` 表现层：`runner_scene.gd`（场景与状态基类）、`runner_menus.gd`（菜单/教学）、
+    `runner_hud_fx.gd`（HUD/摄像头小窗/特效/音频 + 角色表现）、`rhythm_ui.gd`（律动界面层）、
+    `home_pages.gd`（首页滚轮与各页绘制/命中区）、`camera_check_view.gd`（验证页绘制）。
+    view 层只读状态/登记命中区/做表现，不做判定、计分、存档。
+  - 场景脚本只做装配与流程：`home.gd` 保留 page 状态/输入/手势/档案流程；`rhythm.gd` 保留
+    状态机/`RhythmSession` 判定/音频时钟/输入；`runner3d.gd` 保留主循环/动作入口/输入/双人；
+    `camera_check.gd` 保留感知/诊断逻辑。绘制与 UI 节点委托 view 模块。
+- 本轮拆分（OpenSpec `improve-game-experience` 1.1–1.3）：
+  - `rhythm.gd` → `view/rhythm_ui.gd`：Control 树构建、布局缩放、选歌/结算文案、飘字/节拍环闪光、
+    鼠标命中区映射（`mouse_to_key`）、左下骨架预览绘制（`update_preview`）。
+  - `home.gd` → `view/home_pages.gd`：`_draw` 全部绘制（顶部数据条/滚轮/更多/档案/成就/周报/设置页）
+    与 `_hits` 命中区登记。
+  - `runner3d.gd` → `view/runner_hud_fx.gd`：`_apply_idle_pose`、`_action_envelope`、`_jump_lift`、
+    `_jump_hips_curve`、`_native_anim`、`_update_native_avatar`、`_update_avatar`、`_ground_avatar`
+    （角色动画/触地/影子表现）。
+  - `camera_check.gd` → `view/camera_check_view.gd`：骨骼叠加/指标阈值条/计数绘制。
+- 约定：UI 节点与绘制只在 view/UI 模块；判定/计分只在 logic；场景脚本只装配与分发输入；
+  新增界面先改对应 view 模块；`palette_selftest.gd` 的 ALLOWLIST 条目随代码迁移（拆分时给新文件
+  补同原因豁免，色板收敛见后续任务）。
+- 验证（2026-12-31）：`rules_selftest` 99 checks / `arch_selftest` 56 checks / `palette_selftest` 9 checks
+  全部通过，`perception_selftest` 通过；律动 4 张截图（ready/fp/leader/leader_ready）与拆分前一致
+  （fp 仅时间相位造成少量像素差）；首页 7 张截图 SHA256 完全一致；摄像头验证页截图一致；
+  跑酷 demo/default 截图仅时间相位差（<0.4% 像素）。

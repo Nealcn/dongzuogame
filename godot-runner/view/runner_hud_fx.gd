@@ -380,3 +380,349 @@ func _show_popup(text: String) -> void:
 	popup_t = 0.9
 	_pop(hud_popup, 1.3, 0.34)
 
+
+## ---- 角色表现（从 runner3d.gd 拆入，OpenSpec improve-game-experience 1.3）----
+
+func _apply_idle_pose(delta: float) -> void:
+	# 待机真因：UAL idle 片段本身是重心偏一侧的休闲站姿，骨盆扭转 +
+	# 右小腿大角度扭转，腿呈交叉。保留上半身呼吸/轻摆，下半身与骨盆
+	# 旋转归零到模型 rest 站姿，双腿平行微分、脚尖向前。
+	var pose: Dictionary = avatar.clip_pose("idle", t)
+	var bones: Dictionary = pose["bones"]
+	for std_name in ["hips", "leftUpperLeg", "rightUpperLeg",
+			"leftLowerLeg", "rightLowerLeg", "leftFoot", "rightFoot",
+			"leftToes", "rightToes"]:
+		if bones.has(std_name):
+			bones[std_name] = Quaternion.IDENTITY
+	pose["bones"] = bones
+	avatar.apply_clip_pose(pose)
+	# 大腿略外分、小腿回收，脚距约一拳宽，不并脚僵立也不交叉
+	avatar.set_bone_direction("leftUpperLeg", Vector3(0.10, -1.0, 0.0), "leftLowerLeg")
+	avatar.set_bone_direction("rightUpperLeg", Vector3(-0.10, -1.0, 0.0), "rightLowerLeg")
+	avatar.set_bone_direction("leftLowerLeg", Vector3(-0.035, -1.0, 0.0), "leftFoot")
+	avatar.set_bone_direction("rightLowerLeg", Vector3(0.035, -1.0, 0.0), "rightFoot")
+	# 手臂同步改自然下垂（idle 片段原手臂前伸偏僵），只留呼吸微摆
+	var sway := sin(t * 1.4) * 0.03
+	avatar.set_arm_directions(
+		Vector3(0.20, -1.0, 0.03 + sway), Vector3(0.16, -0.88, 0.30),
+		Vector3(-0.20, -1.0, 0.03 - sway), Vector3(-0.16, -0.88, 0.30))
+	avatar.apply_proportions()
+	_ground_avatar(delta)
+
+
+func _action_envelope(u: float) -> float:
+	# 平滑包络：进出都用 smoothstep，无导数突变（旧 sin 包络起止有顿挫跳变）
+	return smoothstep(0.0, 0.2, u) * (1.0 - smoothstep(0.8, 1.0, u))
+
+func _jump_lift(u: float) -> float:
+	# native 角色（KayKit/Quaternius 等）跳跃动画多半是原地动作，没有根位移，
+	# 只在原地屈膝抬手 → 看不出「跳」。这里补一条显式腾空弧：0.62m 峰值。
+	# u 0..0.12 蓄力贴地，0.12..0.86 抛物线腾空，之后落地。
+	if u < 0.12:
+		return 0.0
+	var k := clampf((u - 0.12) / 0.74, 0.0, 1.0)
+	return 0.62 * 4.0 * k * (1.0 - k)
+
+func _jump_hips_curve(u: float) -> float:
+	# 跳跃三段：下蹲蓄力 -> 腾空 -> 落地压缩回弹（旧版只有正弦弧，无重量感）
+	if u < 0.15:
+		return -0.13 * sin(u / 0.15 * PI * 0.5)
+	elif u < 0.55:
+		var k := (u - 0.15) / 0.4
+		return lerpf(-0.13, 0.58, 1.0 - pow(1.0 - k, 2.0))
+	elif u < 0.85:
+		var k2 := (u - 0.55) / 0.3
+		return lerpf(0.58, 0.0, k2 * k2)
+	else:
+		return -0.15 * sin((u - 0.85) / 0.15 * PI)
+
+func _native_anim(key: String) -> String:
+	return str(MODEL_ANIMS[sel_idx].get(key, "Idle"))
+
+func _update_native_avatar(delta: float) -> void:
+	# native 角色（KayKit/Quaternius/机器人/雪人）：自带动画为主，
+	# 蹲（无 clip）/摘星左右/单脚/高抬腿程序叠加；判定/计分与 VRM 一致
+	var base := _native_anim("run")
+	var speed := 1.15
+	var squash := 1.0
+	var k := 0.0
+	var jump_lift := 0.0
+	if action_name != "":
+		action_t += delta
+		var u: float = clampf(action_t / 0.95, 0.0, 1.0)
+		k = _action_envelope(u) * (0.45 + 0.55 * action_amp)
+		match action_name:
+			"mudpit":
+				avatar.play_native(_native_anim("jump"))
+				speed = 1.6
+				jump_lift = _jump_lift(u)
+			"brick":
+				avatar.play_native(_native_anim("punch"))
+				speed = 1.5
+			"star_left", "star_right":
+				avatar.play_native(_native_anim("star"))
+				speed = 1.4
+			"bar":
+				if _native_anim("squat") != "":
+					avatar.play_native(_native_anim("squat"))
+					speed = 1.3
+				else:
+					avatar.play_native(base)
+					speed = 0.55
+					squash = 1.0 - 0.20 * k
+			"beam":
+				avatar.play_native(base)
+				speed = 0.45
+			"puddle":
+				avatar.play_native(base)
+				speed = 1.95
+		if action_t > 0.95:
+			action_name = ""
+	else:
+		avatar.play_native(base)
+	if freeze_pose != "":
+		avatar.seek_native(0.45)
+	else:
+		avatar.advance_native(delta * speed)
+	# 程序叠加（在 native 动画姿态之上）
+	if action_name == "star_left" or action_name == "star_right":
+		# 摘星左右区分：目标手上举、另一手下垂（自带 clip 双手同举）
+		var up := Vector3(0.72, 0.92, 0.12)  # Q版手臂短，斜上举才不被头/兜帽挡住
+		var down := Vector3(0.22, -1.0, 0.0)
+		if action_name == "star_left":
+			avatar.set_arm_directions(
+				down.lerp(up, k), Vector3(0.18, -0.6, 0.2).lerp(Vector3(0.62, 0.95, 0.15), k),
+				Vector3(-0.22, -1.0, 0.0), Vector3(-0.18, -0.6, 0.2))
+		else:
+			avatar.set_arm_directions(
+				Vector3(0.22, -1.0, 0.0), Vector3(0.18, -0.6, 0.2),
+				Vector3(-0.22, -1.0, 0.0).lerp(Vector3(-0.72, 0.92, 0.12), k),
+				Vector3(-0.18, -0.6, 0.2).lerp(Vector3(-0.62, 0.95, 0.15), k))
+	elif action_name == "beam":
+		avatar.set_arm_directions(
+			Vector3(1.0, -0.12, 0.05).lerp(Vector3(0.22, -1.0, 0.0), 1.0 - k),
+			Vector3(1.0, -0.05, 0.1), Vector3(-1.0, -0.12, 0.05), Vector3(-1.0, -0.05, 0.1))
+		avatar.set_bone_direction("leftUpperLeg",
+			Vector3(0.12, -1.0, 0.0).lerp(Vector3(0.15, -0.15, 1.0), k), "leftLowerLeg")
+		avatar.set_bone_direction("leftLowerLeg",
+			Vector3(0.05, -1.0, 0.0).lerp(Vector3(0.08, -1.0, -0.15), k), "leftFoot")
+	elif action_name == "bar" and _native_anim("squat") == "":
+		# 蹲叠加：屈膝屈髋+躯干前倾+双臂前伸（配合压扁）
+		avatar.set_bone_direction("leftUpperLeg",
+			Vector3(0.12, -1.0, 0.0).lerp(Vector3(0.18, -0.55, 0.85), k), "leftLowerLeg")
+		avatar.set_bone_direction("rightUpperLeg",
+			Vector3(-0.12, -1.0, 0.0).lerp(Vector3(-0.18, -0.55, 0.85), k), "rightLowerLeg")
+		avatar.set_bone_direction("leftLowerLeg",
+			Vector3(0.05, -1.0, 0.0).lerp(Vector3(0.08, -1.0, -0.30), k), "leftFoot")
+		avatar.set_bone_direction("rightLowerLeg",
+			Vector3(-0.05, -1.0, 0.0).lerp(Vector3(-0.08, -1.0, -0.30), k), "rightFoot")
+		avatar.set_bone_direction("spine",
+			Vector3(0, 1.0, 0.0).lerp(Vector3(0, 1.0, 0.30), k), "chest")
+		avatar.set_arm_directions(
+			Vector3(0.22, -1.0, 0.0).lerp(Vector3(0.62, -0.62, 0.72), k),
+			Vector3(0.5, -0.55, 0.8), Vector3(-0.22, -1.0, 0.0).lerp(Vector3(-0.62, -0.62, 0.72), k),
+			Vector3(-0.5, -0.55, 0.8))
+	elif action_name == "puddle":
+		# 高抬腿叠加：下肢快速交替提膝（加速跑之上）
+		var hk := sin(t * 17.0)
+		var lift_l := maxf(0.0, hk) * k
+		var lift_r := maxf(0.0, -hk) * k
+		avatar.set_bone_direction("leftUpperLeg",
+			Vector3(0.12, -1.0, 0.1).lerp(Vector3(0.15, -0.10, 1.0), lift_l), "leftLowerLeg")
+		avatar.set_bone_direction("rightUpperLeg",
+			Vector3(-0.12, -1.0, 0.1).lerp(Vector3(-0.15, -0.10, 1.0), lift_r), "rightLowerLeg")
+		avatar.set_bone_direction("leftLowerLeg",
+			Vector3(0.05, -1.0, -0.1).lerp(Vector3(0.08, -1.0, -0.35), lift_l), "leftFoot")
+		avatar.set_bone_direction("rightLowerLeg",
+			Vector3(-0.05, -1.0, -0.1).lerp(Vector3(-0.08, -1.0, -0.35), lift_r), "rightFoot")
+	elif glide_t > 0.0 and action_name == "":
+		avatar.set_arm_directions(
+			Vector3(0.95, -0.25, -0.25), Vector3(0.95, -0.2, -0.1),
+			Vector3(-0.95, -0.25, -0.25), Vector3(-0.95, -0.2, -0.1))
+	avatar.scale = MODEL_SCALES[sel_idx]
+	avatar.scale.y *= squash
+	avatar.position.y = MODEL_Y_OFFSET[sel_idx]
+	for fb in foot_blobs:
+		fb.visible = true
+	_ground_avatar(delta, true)  # native 动画自带地面，只防穿地不拉回腾空
+	avatar.position.y += jump_lift  # 显式腾空弧（自带动画无根位移时补足「跳」的可见性）
+	# 落脚扬尘与步频同相位
+	if dust != null and state == "play":
+		var phase := int(t * 1.42 * 2.0)
+		if phase != _strike_phase:
+			_strike_phase = phase
+			if action_name in ["", "puddle"] or glide_t > 0.0:
+				dust.restart()
+
+func _update_avatar(delta: float) -> void:
+	if MODEL_NATIVE[sel_idx]:
+		_update_native_avatar(delta)
+		return
+	# v17 分层混合：基础层永远是 jog 动捕片段，动作只叠加目标肢体，
+	# 不再整身切换程序姿态（举手/单脚/高抬腿/蹲的跳变与纸片感来源）。
+	# 步频对齐：jog 片段 0.93s，播放 1.32 倍 -> 1.42 周期/s = 170 步/分，
+	# 8.5m/s 下步长 3.0m，与地面速度匹配防滑步；摆臂/扬尘同相位。
+	var cycle := t * 1.42
+	var sw: float = sin(cycle * TAU)
+	var pose: Dictionary = avatar.clip_pose("jog", t * 1.32)
+	# 跑步重心起伏与脚步同步（片段 hips 之外再加小幅 bob，落地相位最低）
+	pose["hips"] = (pose["hips"] as Vector3) + Vector3(0, -0.02 + absf(cos(cycle * TAU)) * 0.035, 0)
+	var arm_ul := Vector3(0.22, -1.0, sw * 0.42)
+	var arm_ur := Vector3(-0.22, -1.0, -sw * 0.42)
+	var arm_ll := Vector3(0.18, -0.5, 0.85 + sw * 0.25)
+	var arm_lr := Vector3(-0.18, -0.5, 0.85 - sw * 0.25)
+	var overlay := {}
+	var overlay_w := 0.0
+	var dur := 0.95
+	if action_name != "":
+		action_t += delta
+		var u: float = clampf(action_t / dur, 0.0, 1.0)
+		var k := _action_envelope(u) * (0.45 + 0.55 * action_amp)
+		match action_name:
+			"mudpit":  # 跳：动捕片段 + 三段髋曲线 + 收腿叠加修正
+				var ap: Dictionary = avatar.clip_pose("jump", u * 1.83)
+				pose = Avatar.blend_poses(pose, ap, pow(sin(u * PI), 0.75) * 0.94)
+				pose["hips"] = (pose["hips"] as Vector3) + Vector3(0, _jump_hips_curve(u) + 0.3, 0)
+				# 腿姿三段：蹬地伸展 -> 腾空收腿 -> 落地屈膝缓冲
+				var leg_k: float = smoothstep(0.1, 0.35, u) * (1.0 - smoothstep(0.78, 0.97, u))
+				overlay = {
+					"leftUpperLeg": Vector3(80, 0, 0), "rightUpperLeg": Vector3(54, 0, 0),
+					"leftLowerLeg": Vector3(98, 0, 0), "rightLowerLeg": Vector3(72, 0, 0),
+					"leftFoot": Vector3(-28, 0, 0), "rightFoot": Vector3(-20, 0, 0),
+					"spine": Vector3(12, 0, 0)}
+				overlay_w = leg_k * 0.95
+				if u > 0.8:  # 落地缓冲：双腿屈膝、躯干前倾吸收
+					var lk: float = sin((u - 0.8) / 0.2 * PI)
+					overlay = {
+						"leftUpperLeg": Vector3(36, 0, 0), "rightUpperLeg": Vector3(30, 0, 0),
+						"leftLowerLeg": Vector3(58, 0, 0), "rightLowerLeg": Vector3(50, 0, 0),
+						"spine": Vector3(16, 0, 0), "chest": Vector3(8, 0, 0)}
+					overlay_w = lk * 0.8
+				arm_ul = arm_ul.lerp(Vector3(0.36, -0.5, 0.68), k)
+				arm_ur = arm_ur.lerp(Vector3(-0.36, -0.5, 0.68), k)
+				arm_ll = arm_ll.lerp(Vector3(0.4, -0.2, 0.65), k)
+				arm_lr = arm_lr.lerp(Vector3(-0.4, -0.2, 0.65), k)
+			"brick":  # 出拳：动捕片段整身混合（原有，效果可）
+				var ap2: Dictionary = avatar.clip_pose("punch", u * 1.0)
+				pose = Avatar.blend_poses(pose, ap2, k * 0.9)
+			"bar":  # 蹲：下肢+躯干叠加半蹲，手臂前伸平衡；髋下沉
+				pose["hips"] = (pose["hips"] as Vector3) + Vector3(0, -0.34 * k, 0)
+				overlay = {
+					"leftUpperLeg": Vector3(58, 0, 0), "rightUpperLeg": Vector3(58, 0, 0),
+					"leftLowerLeg": Vector3(68, 0, 0), "rightLowerLeg": Vector3(68, 0, 0),
+					"leftFoot": Vector3(-24, 0, 0), "rightFoot": Vector3(-24, 0, 0),
+					"spine": Vector3(12, 0, 0), "chest": Vector3(5, 0, 0), "head": Vector3(-7, 0, 0)}
+				overlay_w = k * 0.92
+				arm_ul = arm_ul.lerp(Vector3(0.62, -0.62, 0.72), k)
+				arm_ur = arm_ur.lerp(Vector3(-0.62, -0.62, 0.72), k)
+				arm_ll = arm_ll.lerp(Vector3(0.5, -0.55, 0.8), k)
+				arm_lr = arm_lr.lerp(Vector3(-0.5, -0.55, 0.8), k)
+			"star_left", "star_right":  # 举手：只叠上肢+头，下肢继续跑
+				pose["hips"] = (pose["hips"] as Vector3) + Vector3(0, 0.1 * k, 0)
+				overlay = {"head": Vector3(-14, 0, 0), "spine": Vector3(-4, 0, 0),
+					"chest": Vector3(-3, 6 if action_name == "star_left" else -6, 0)}
+				overlay_w = k
+				if action_name == "star_left":
+					arm_ul = arm_ul.lerp(Vector3(0.28, 1.0, 0.18), k)
+					arm_ll = arm_ll.lerp(Vector3(0.18, 1.0, 0.22), k)
+				else:
+					arm_ur = arm_ur.lerp(Vector3(-0.28, 1.0, 0.18), k)
+					arm_lr = arm_lr.lerp(Vector3(-0.18, 1.0, 0.22), k)
+			"beam":  # 单脚：支撑腿伸直、提膝腿叠加、手臂侧平举、躯干微晃
+				overlay = {
+					"leftUpperLeg": Vector3(70, 0, 0), "leftLowerLeg": Vector3(56, 0, 0),
+					"rightUpperLeg": Vector3(-3, 0, 0), "rightLowerLeg": Vector3(5, 0, 0),
+					"rightFoot": Vector3(-4, 0, 0),
+					"spine": Vector3(2, 0, sin(t * 6.0) * 6), "head": Vector3(0, 0, sin(t * 6.0) * -4)}
+				overlay_w = k * 0.95
+				arm_ul = arm_ul.lerp(Vector3(1.0, -0.12, 0.05), k)
+				arm_ur = arm_ur.lerp(Vector3(-1.0, -0.12, 0.05), k)
+				arm_ll = arm_ll.lerp(Vector3(1.0, -0.05, 0.1), k)
+				arm_lr = arm_lr.lerp(Vector3(-1.0, -0.05, 0.1), k)
+			"puddle":  # 高抬腿：下肢快速交替叠加（频率高于跑步），摆臂配合
+				var hk := sin(t * 17.0)
+				pose["hips"] = (pose["hips"] as Vector3) + Vector3(0, absf(hk) * 0.07 * k, 0)
+				overlay = {
+					"leftUpperLeg": Vector3(maxf(0.0, hk) * 80 + 6, 0, 0),
+					"rightUpperLeg": Vector3(maxf(0.0, -hk) * 80 + 6, 0, 0),
+					"leftLowerLeg": Vector3(maxf(0.0, hk) * 68 + 8, 0, 0),
+					"rightLowerLeg": Vector3(maxf(0.0, -hk) * 68 + 8, 0, 0),
+					"spine": Vector3(9, 0, 0)}
+				overlay_w = k * 0.92
+				arm_ul = arm_ul.lerp(Vector3(0.22, -1.0, -hk * 0.55), k)
+				arm_ur = arm_ur.lerp(Vector3(-0.22, -1.0, hk * 0.55), k)
+		if action_t > dur:
+			action_name = ""
+	avatar.apply_clip_pose(pose)
+	if overlay_w > 0.001:
+		avatar.overlay_euler(overlay, overlay_w)
+	if glide_t > 0.0 and action_name == "":
+		avatar.set_arm_directions(
+			Vector3(0.95, -0.25, -0.25), Vector3(0.95, -0.2, -0.1),
+			Vector3(-0.95, -0.25, -0.25), Vector3(-0.95, -0.2, -0.1))
+	elif action_name != "brick":
+		avatar.set_arm_directions(arm_ul, arm_ll, arm_ur, arm_lr)
+	avatar.apply_proportions()
+	_ground_avatar(delta)
+
+func _ground_avatar(delta: float, anti_penetration_only := false) -> void:
+	# 触地校正（IK-lite）：最低脚踝对齐该角色鞋底贴地时的脚踝高度
+	# （MODEL_ANKLE_Y 逐角色实测，路面顶 y=0），防穿地/漂浮；
+	# 双脚 AO 跟随脚掌、接触阴影随腾空高度变淡变小（扎实感）。
+	# ground_offset 是相对 MODEL_Y_OFFSET 的修正量——旧版直接写
+	# avatar.position.y = ground_offset 把模型偏移覆盖掉，KayKit 沉 0.16m。
+	if avatar == null or avatar.skeleton == null:
+		return
+	var fl: Vector3 = avatar.foot_world_pos("left")
+	var fr: Vector3 = avatar.foot_world_pos("right")
+	var min_y := minf(fl.y, fr.y)
+	var ankle: float = MODEL_ANKLE_Y[sel_idx]
+	var target := ground_offset
+	if anti_penetration_only or action_name == "mudpit":
+		# native 动画/跳跃只防穿地，不把腾空拉回来；无穿地时回落到基准
+		target = ground_offset + (ankle - min_y) if min_y < ankle else 0.0
+	else:
+		target = ground_offset + clampf(ankle - min_y, -ground_clamp, ground_clamp)
+	target = clampf(target, -0.2, ground_clamp + 0.05)
+	ground_offset = lerpf(ground_offset, target, clampf(delta * 14.0, 0.0, 1.0)) if delta > 0.0 else target
+	# 平衡木/滑行板承托：人物站到木顶（0.69）/板面（0.08）上，不穿身不沉脚
+	var lift := 0.08 if glide_t > 0.0 else 0.0
+	for ob in obstacles:
+		if ob.get_meta("kind") == "beam" and (ob.get_meta("cleared", false) or action_name == "beam"):
+			var bz: float = ob.position.z
+			if bz > -1.4 and bz < 6.0:
+				var up := smoothstep(-1.4, 0.3, bz)
+				var down := 1.0 - smoothstep(4.9, 6.0, bz)
+				lift = maxf(lift, 0.69 * minf(up, down))
+	avatar.position.y = MODEL_Y_OFFSET[sel_idx] + ground_offset + lift
+	# 接触阴影：腾空越高越淡越大（物理直觉），落地最实
+	var air: float = clampf((min_y - ankle) / 0.55, 0.0, 1.0)
+	if player_ring != null:
+		player_ring.position.x = avatar.position.x
+	if blob_shadow != null:
+		blob_shadow.position.x = avatar.position.x
+		var rp: float = 1.0 + sin(t * 4.2) * 0.045  # 呼吸脉冲
+		player_ring.scale = Vector3(rp, 1.0, rp)
+	if blob_shadow != null:
+		var bs: float = 1.0 + air * 0.45
+		blob_shadow.scale = Vector3(bs, 1.0, bs)
+		var bm := blob_shadow.material_override as StandardMaterial3D
+		if bm != null:
+			bm.albedo_color.a = lerpf(0.48, 0.20, air) * shadow_alpha_scale
+	for i in range(foot_blobs.size()):
+		var fp := fl if i == 0 else fr
+		var fb := foot_blobs[i] as MeshInstance3D
+		fb.position = Vector3(fp.x, 0.02, fp.z)
+		var fh: float = clampf((fp.y - ankle) / 0.4, 0.0, 1.0)
+		var fs: float = 1.0 + fh * 0.8
+		fb.scale = Vector3(fs, 1.0, fs)
+		var fm := fb.material_override as StandardMaterial3D
+		if fm != null:
+			fm.albedo_color.a = lerpf(0.42, 0.10, fh) * shadow_alpha_scale
+	# 落脚扬尘与步频同相位：每半周期一次（旧版持续喷，像拖烟）
+	if dust != null and state == "play":
+		var phase := int(t * 1.42 * 2.0)
+		if phase != _strike_phase:
+			_strike_phase = phase
+			if action_name in ["", "puddle"] or glide_t > 0.0:
+				dust.restart()
