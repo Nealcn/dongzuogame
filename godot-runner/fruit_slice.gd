@@ -11,7 +11,6 @@ const RhythmDataScript := preload("res://data/rhythm_data.gd")
 const ChartGeneratorScript := preload("res://logic/chart_generator.gd")
 
 const ROUND_TIME := 120.0
-const HEARTS_MAX := 10
 const GRAVITY := 1500.0
 const SLICE_SPEED := 300.0  # 手腕挥动最小速度 px/s
 const SLICE_GRACE := 12.0   # 判定半径余量 px
@@ -35,7 +34,6 @@ var chart: Dictionary = {}
 var beat_times: Array = []
 var beat_next := 0
 var song_t := 0.0
-var hearts := HEARTS_MAX
 var score := 0
 var combo := 0
 var max_combo := 0
@@ -119,7 +117,6 @@ func _build_chart() -> void:
 
 func _begin_round() -> void:
 	_build_chart()
-	hearts = HEARTS_MAX
 	score = 0
 	combo = 0
 	max_combo = 0
@@ -156,7 +153,7 @@ func _end_round() -> void:
 	state = "result"
 	state_t = 0.0
 	bgm.stop()
-	_play_sfx("success" if hearts > 0 else "fail")
+	_play_sfx("success" if score > 0 else "fail")
 	if score > best_score:
 		best_score = score
 		ProfileStore.save_best_fruit(score)
@@ -193,7 +190,6 @@ func _force_shot_state(st: String) -> void:
 			score = 1280
 			max_combo = 15
 			cut_count = 42
-			hearts = 7
 			timer_left = 34.0
 			state = "result"
 
@@ -233,7 +229,7 @@ func _update_play(delta: float) -> void:
 	_spawn_by_beat()
 	_update_objects(delta)
 	_process_slicing()
-	if timer_left <= 0.0 or hearts <= 0:
+	if timer_left <= 0.0:
 		_end_round()
 
 func _spawn_by_beat() -> void:
@@ -284,7 +280,7 @@ func _update_objects(delta: float) -> void:
 				_miss_fruit()
 
 func _miss_fruit() -> void:
-	hearts = maxi(0, hearts - 1)
+	# 无生命机制：漏切只清零连击（分数/时间不变、不结束；OpenSpec fruit-slice）
 	combo = 0
 	_flash = 0.35
 	_push_popup("漏掉了", Vector2(size.x * 0.5, size.y * 0.38), UIStyle.FEEDBACK_MISS)
@@ -334,7 +330,7 @@ func _slice_segment(a: Vector2, b: Vector2) -> void:
 func _hit_object(o: Dictionary) -> void:
 	var p: Vector2 = o["pos"]
 	if o["bomb"]:
-		hearts = maxi(0, hearts - 1)
+		# 无生命机制：炸弹只清零连击（分数/时间不变、不结束）
 		combo = 0
 		_flash = 0.6
 		_play_sfx("fail")
@@ -682,10 +678,6 @@ func _draw_hud() -> void:
 	var safe := UIStyle.safe_rect(size)
 	_txt("★ %d" % score, Vector2(safe.position.x + 16, 126), UIStyle.SIZE_DISPLAY, Palettes.FRUIT["gold"])
 	_txt("连击 x%d" % combo, Vector2(safe.position.x + 16, 164), UIStyle.SIZE_BODY, Palettes.FRUIT["ice"])
-	_txt("生命", Vector2(safe.position.x + 16, 208), UIStyle.SIZE_CAPTION, Palettes.FRUIT["pale"])
-	for i in HEARTS_MAX:
-		_txt("♥", Vector2(safe.position.x + 72 + i * 30, 204), UIStyle.SIZE_BODY,
-			Palettes.FRUIT["red"] if i < hearts else Palettes.FRUIT["slate"])
 	var sec := int(ceil(timer_left))
 	_txt_c("%d:%02d" % [sec / 60, sec % 60], w * 0.5, 82, UIStyle.SIZE_DISPLAY,
 		Palettes.FRUIT["red"] if sec <= 10 else Color.WHITE)
@@ -734,8 +726,6 @@ func _draw_result() -> void:
 	_txt_c("分数 ★ %d" % score, cx, panel.position.y + 150, UIStyle.SIZE_TITLE, Color.WHITE)
 	_txt_c("切中 %d 个 · 最高连击 x%d" % [cut_count, max_combo], cx,
 		panel.position.y + 200, UIStyle.SIZE_BODY, Palettes.FRUIT["ice"])
-	_txt_c("剩余生命 %d / %d" % [hearts, HEARTS_MAX], cx,
-		panel.position.y + 240, UIStyle.SIZE_BODY, Palettes.FRUIT["ice"])
 	_txt_c("最佳成绩 ★ %d" % best_score, cx, panel.position.y + 300,
 		UIStyle.SIZE_TITLE, Palettes.FRUIT["gold"])
 	_txt_c("回车再来一局 · Esc 回准备页", cx, panel.end.y - 36,

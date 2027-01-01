@@ -900,8 +900,6 @@ func _enter_state(st: String) -> void:
 		play_sfx("milestone", 1.0, -6.0)
 		burst.amount = int(24.0 * (0.4 + 0.6 * action_amp))
 	burst.restart()
-	if amp_from_camera:
-		ui.show_popup("完美动作！" if action_amp >= 0.8 else ("不错，继续！" if action_amp >= 0.5 else "再深一点！"), UIStyle.feedback_color("perfect" if action_amp >= 0.8 else ("good" if action_amp >= 0.5 else "miss")))
 
 func _section_at(time: float) -> Dictionary:
 	if sections.is_empty():
@@ -944,17 +942,14 @@ func _do_action(action: String, at_song_t := -1.0, amplitude := 1.0) -> void:
 		if view_mode == "leader":
 			var info: Dictionary = ACTIONS[best_note["action"]]
 			ui.set_prompt(info["label"], "按 %s · 摄像头直接做" % info["key"], info["color"])
-		ui.show_popup("看提示哦", Palettes.RHYTHM["coral"])
 	# status none：窗口外动作只当热身，不判定；hit 由信号处理
 
 func _on_note_hit(result: Dictionary) -> void:
 	var action: String = result["action"]
 	if result["perfect"]:
-		ui.show_popup("Perfect 太棒了！", UIStyle.FEEDBACK_PERFECT)
 		play_sfx_layered([["coin", 1.0 + combo * 0.02, -10.0],
 			["star", 2.0 + combo * 0.02, -18.0]])  # Perfect 金币+高八度闪光
 	else:
-		ui.show_popup("Good 很好！", UIStyle.FEEDBACK_GOOD)
 		play_sfx("success", 1.0, -10.0)
 	if action in RhythmData.hand_actions():
 		play_sfx("punch", 1.5, -12.0)
@@ -962,7 +957,9 @@ func _on_note_hit(result: Dictionary) -> void:
 		play_sfx("punch", 0.9, -14.0)
 	if result["combo_milestone"]:
 		play_sfx_layered([["combo", 1.0, -8.0], ["milestone", 1.25, -14.0]])
-		ui.show_popup("连击 x%d！" % combo, Palettes.RHYTHM["pink"])
+	# 顶部中间里程碑：每 10 连击「太棒了！」（显示阈值独立于音效 COMBO_MILESTONES；OpenSpec rhythm-hud）
+	if combo > 0 and combo % 10 == 0:
+		ui.show_milestone("太棒了！", UIStyle.FEEDBACK_PERFECT)
 	burst.color = _fp_color(action) if view_mode == "fp" else ACTIONS[action]["color"]
 	if view_mode == "fp":
 		burst.position = _fp_target(action) + Vector3(0, 0.15, 0.35)
@@ -988,7 +985,6 @@ func _on_note_hit(result: Dictionary) -> void:
 	ui.update_hud(score, combo)
 
 func _on_note_missed(_note: Dictionary) -> void:
-	ui.show_popup("没关系，继续！", UIStyle.FEEDBACK_MISS)
 	ui.update_hud(score, combo)
 
 # InputRouter 收口（OpenSpec 3.2/3.3）：动作事件只经路由消费，不再直连感知信号。
@@ -1240,7 +1236,6 @@ func _update_play(delta: float) -> void:
 		_beat_pulse(beat_idx)
 	var sec_idx := _section_idx
 	if sec_idx != last_section:
-		ui.show_popup("%s！" % sec_now["name"], Palettes.RHYTHM["pink"])
 		ui.flash_rect.color = Color(1, 1, 1, 0.30)
 		var tw := create_tween()
 		tw.tween_property(ui.flash_rect, "color:a", 0.0, 0.5)

@@ -221,12 +221,12 @@ func _draw_cam_status(r: Rect2) -> void:
 
 func _draw_page() -> void:
 	host.draw_rect(Rect2(Vector2.ZERO, host.size), Color(Palettes.UI["ink"], 0.45))
-	var panel := Rect2(290, 70, 700, 580)
+	var panel := Rect2(290, 40, 700, 640)
 	_rect(panel, host.CARD, 24, host.LINE, 1)
 	if host.page == "profiles":
 		_draw_profiles(panel)
 	elif host.page == "settings":
-		_txt_c("设置", 640, 150, UIStyle.SIZE_DISPLAY)
+		_txt_c("设置", 640, 110, UIStyle.SIZE_DISPLAY)
 		var rows := [
 			"音乐音量　◀ %d ▶" % GameSettings.music_volume,
 			"音效音量　◀ %d ▶" % GameSettings.sfx_volume,
@@ -245,15 +245,16 @@ func _draw_page() -> void:
 			"日志目录　%s" % GameLog.log_dir_path(),
 			"关闭",
 		]
+		# 16 行（含「关闭」）：行距 29、高亮条高 29（不压相邻行）、末行与提示留 ≥40px
 		for i in rows.size():
-			var y := 176.0 + i * 29.0
-			host._hits.append({"rect": Rect2(370, y - 34, 540, 46), "kind": "set", "id": i})
+			var y := 150.0 + i * 29.0
+			host._hits.append({"rect": Rect2(370, y - 23, 540, 29), "kind": "set", "id": i})
 			if i == host.settings_idx:
-				_rect(Rect2(370, y - 34, 540, 46), Palettes.UI["bg"], 12)
+				_rect(Rect2(370, y - 23, 540, 29), Palettes.UI["bg"], 10)
 			_txt_c(rows[i], 640, y, UIStyle.SIZE_CAPTION if i == 14 else UIStyle.SIZE_BODY,
 				host.ACCENT if i == host.settings_idx else host.INK)
 		_txt_c(host.log_msg if host.log_msg != "" else "↑↓选择 · ←→调整 · Esc返回",
-			640, 628, UIStyle.SIZE_SECONDARY, host.MUTED)
+			640, 632, UIStyle.SIZE_SECONDARY, host.MUTED)
 	elif host.page == "achieve":
 		_draw_achieve(panel)
 	elif host.page == "more":

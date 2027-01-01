@@ -45,6 +45,9 @@ PAGES = [
     ("basketball_play", "basketball.tscn", ["--autostart", "--shot-state=play", "--shot-frame=200"]),
     ("fruit_ready", "fruit_slice.tscn", ["--shot-frame=90"]),
     ("fruit_play", "fruit_slice.tscn", ["--autostart", "--shot-state=play", "--shot-frame=260"]),
+    ("rhythm_fp_milestone", "rhythm.tscn", ["--demo-rhythm", "--fp", "--shot-frame=600"]),
+    ("fruit_result", "fruit_slice.tscn", ["--autostart", "--shot-state=result", "--shot-frame=60"]),
+    ("runner_settings", "runner3d.tscn", ["--open-settings", "--shot-frame=45"]),
     ("taichi_preview", "taichi_preview.tscn", ["--shot-frame=95"]),
     ("camera_check", "camera_check.tscn", ["--demo-check"]),
 ]

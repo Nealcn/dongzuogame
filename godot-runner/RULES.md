@@ -495,3 +495,20 @@
   rules / bounce / ball_bounce / perception 自检在每次改动前后均 ALL PASS；本 change 全部改动为 UI/色板/绘制层。
 - 字体子集：重建后 1245 字形；本机 Godot 编辑器的 import 不刷新 (`--import` 被 addon 挂起)，
   UI 文案统一改用现有字形覆盖（新文案无缺字）；`check_font.py` 通过、arch_selftest 字体项通过。
+
+## §42 律动 HUD / 切水果去生命 / 设置版式（2027-01-01，simplify-play-hud-and-settings）
+
+- 律动 HUD：右侧只保留「连击 xN」读数（锚右、右距 SAFE_MARGIN；领舞模式让到右侧节拍轨道左侧）；左上分数面板只留 ★ 分数，
+  并下移到 CameraStatus 胶囊下方（避免被盖）；判定/评语/章节/提示/连击飘字不再弹出（rhythm.gd 的 show_popup 调用删除），
+  仅 `combo % 10 == 0` 时顶部中间「太棒了！」（`RhythmUI.show_milestone`，位置固定、两种模式居中）；判定/计分/音效
+  COMBO_MILESTONES 不变；右上 V 模式标注不改。
+- 切水果：无生命（HEARTS_MAX/hearts/生命 HUD/剩余生命 删除）；只倒计时归零结束；炸弹/漏切只清零连击（不扣分、不扣时、不结束），
+  小飘字保留；结算音效按 score>0 选 success/fail；结果页保留分数/切中/最高连击/最佳。滑动切果判定/得分公式/生成节奏不变。
+- 设置版式：首页设置面板 Rect2(290,40,700,640)、标题 y=110、行 y=150+i*29、高亮/命中条高 29 不压邻行、提示 y=632；
+  16 行、顺序、索引、键鼠与手势语义不变。跑酷暂停设置（700×680，15 行）核对无重叠；新增 `runner3d --open-settings`
+  仅截图/调试用（不改手势映射）。
+- 手臂控制设置页方案（单卡大字、左右切项、双手确认/调整、调整态左右改值、交叉双臂返回、高级子页）记录在
+  `openspec/changes/simplify-play-hud-and-settings/design.md` D4，未实施。
+- 验证：rhythm/home/fruit/runner headless 无脚本错；rules 99 / arch 56 / palette 34 / perception 通过；截图见
+  .tools/simplify_after（rhythm_fp_play、rhythm_fp_600 里程碑、rhythm_leader_play、fruit_play/fruit_result、
+  home_settings 三尺寸、runner_settings）。

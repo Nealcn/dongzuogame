@@ -8,6 +8,7 @@ var ui_layer: CanvasLayer
 var flash_rect: ColorRect
 var hud_score: Label
 var hud_combo: Label
+var hud_panel: PanelContainer  # 左上分数面板（放相机状态胶囊下方，避免遮挡）
 var hud_bpm: Label
 var prompt_panel: PanelContainer
 var prompt_label: Label
@@ -118,8 +119,12 @@ func build(owner, on_import: Callable) -> void:
 	ui_layer.add_child(hp)
 	var vb := VBoxContainer.new()
 	hp.add_child(vb)
+	hud_panel = hp
 	hud_score = _label(vb, UIStyle.SIZE_DISPLAY, Palettes.RHYTHM["cream"], HORIZONTAL_ALIGNMENT_LEFT)
-	hud_combo = _label(vb, UIStyle.SIZE_BODY, Palettes.RHYTHM["blue_pale"], HORIZONTAL_ALIGNMENT_LEFT)
+	# 连击读数：右侧独立显示（左侧面板只留分数；OpenSpec rhythm-hud）
+	hud_combo = _label(ui_layer, UIStyle.SIZE_BODY, Palettes.RHYTHM["blue_pale"],
+		HORIZONTAL_ALIGNMENT_RIGHT)
+	hud_combo.anchor_left = 1.0; hud_combo.anchor_right = 1.0
 	# 顶部 BPM
 	hud_bpm = _label(ui_layer, UIStyle.SIZE_TITLE, Color.WHITE)
 	hud_bpm.anchor_left = 0.5; hud_bpm.anchor_right = 0.5
@@ -153,11 +158,12 @@ func build(owner, on_import: Callable) -> void:
 	prompt_panel.add_child(pv)
 	prompt_label = _label(pv, UIStyle.SIZE_DISPLAY, Palettes.RHYTHM["panel"])
 	prompt_key = _label(pv, UIStyle.SIZE_SECONDARY, Palettes.RHYTHM["panel"])
-	# 判定飘字
+	# 顶部中间里程碑提示（「太棒了！」，两种模式通用；判定词不再弹出）
 	popup_label = _label(ui_layer, UIStyle.SIZE_DISPLAY, Palettes.RHYTHM["amber"])
-	popup_label.set_anchors_preset(Control.PRESET_CENTER)
-	popup_label.position = Vector2(-300, -230)
-	popup_label.size = Vector2(600, 90)
+	popup_label.anchor_left = 0.5; popup_label.anchor_right = 0.5
+	popup_label.offset_left = -320; popup_label.offset_right = 320
+	popup_label.offset_top = 90; popup_label.offset_bottom = 180
+	popup_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	# 预备拍大字
 	count_label = _label(ui_layer, 190, Color.WHITE)
 	count_label.anchor_left = 0.5; count_label.anchor_right = 0.5
@@ -302,6 +308,8 @@ func _layout_ui() -> void:
 		return
 	_layout_key = layout_key
 	var s := clampf(vp.y / 720.0, 0.6, 1.6)
+	# 左上分数面板放到 CameraStatus 胶囊（(SAFE_MARGIN,SAFE_MARGIN)，高约 50）下方，避免被盖住
+	hud_panel.position = Vector2(UIStyle.SAFE_MARGIN * s, (UIStyle.SAFE_MARGIN + 56) * s)
 	var lane_x := vp.x - 150.0 * s
 	lane.position = Vector2(lane_x - 72 * s, 84 * s)
 	lane.size = Vector2(144 * s, vp.y - 150 * s)
@@ -319,22 +327,26 @@ func _layout_ui() -> void:
 		preview_panel.position = Vector2(UIStyle.SAFE_MARGIN * s, vp.y - (UIStyle.SAFE_MARGIN + 274) * s)
 		preview_panel.size = Vector2(232 * s, 274 * s)
 	if host.view_mode == "fp":
-		# 第一视角提示放顶部中央，不挡底部方块与迎面音符；判定词右上角
+		# 第一视角提示放顶部中央，不挡底部方块与迎面音符
 		prompt_panel.position = Vector2(vp.x * 0.5 - 175 * s, 58 * s)
 		prompt_panel.size = Vector2(350 * s, 112 * s)
-		popup_label.anchor_left = 1.0; popup_label.anchor_right = 1.0
-		popup_label.anchor_top = 0.0; popup_label.anchor_bottom = 0.0
-		popup_label.offset_left = -560 * s; popup_label.offset_right = -24 * s
-		popup_label.offset_top = vp.y * 0.40; popup_label.offset_bottom = vp.y * 0.40 + 100 * s
-		popup_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	else:
 		prompt_panel.position = Vector2(vp.x * 0.5 - 330 * s, vp.y - 196 * s)
 		prompt_panel.size = Vector2(470 * s, 168 * s)
-		popup_label.anchor_left = 0.5; popup_label.anchor_right = 0.5
-		popup_label.anchor_top = 0.5; popup_label.anchor_bottom = 0.5
-		popup_label.offset_left = -300; popup_label.offset_right = 300
-		popup_label.offset_top = -230; popup_label.offset_bottom = -140
-		popup_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	# 连击读数：右侧（模式标注下方、右对齐）；领舞模式右侧有节拍轨道，读数让到轨道左侧
+	if host.view_mode == "leader":
+		hud_combo.offset_right = -(UIStyle.SAFE_MARGIN + 160.0) * s
+		hud_combo.offset_left = hud_combo.offset_right - 360 * s
+	else:
+		hud_combo.offset_left = -360 * s; hud_combo.offset_right = -float(UIStyle.SAFE_MARGIN) * s
+	hud_combo.offset_top = vp.y * 0.32; hud_combo.offset_bottom = vp.y * 0.32 + 78 * s
+	# 顶部中间里程碑提示：固定位置、两种模式一致
+	popup_label.anchor_left = 0.5; popup_label.anchor_right = 0.5
+	popup_label.anchor_top = 0.0; popup_label.anchor_bottom = 0.0
+	popup_label.offset_left = -320 * s; popup_label.offset_right = 320 * s
+	popup_label.offset_top = UIStyle.SAFE_MARGIN + 68 * s
+	popup_label.offset_bottom = UIStyle.SAFE_MARGIN + 68 * s + 96 * s
+	popup_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	if absf(s - ui_scale) < 0.01:
 		return
 	ui_scale = s
@@ -412,7 +424,8 @@ func update_hud(score_val: int, combo_val: int) -> void:
 	hud_combo.text = "连击 x%d" % combo_val
 
 
-func show_popup(text: String, color: Color) -> void:
+func show_milestone(text: String, color: Color) -> void:
+	# 仅用于顶部中间连击里程碑（每 10 连击「太棒了！」）；判定词不再弹出
 	popup_label.text = text
 	popup_label.add_theme_color_override("font_color", color)
 	popup_label.modulate.a = 1.0

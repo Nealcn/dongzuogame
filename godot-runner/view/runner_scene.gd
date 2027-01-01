@@ -566,6 +566,8 @@ func _ready() -> void:
 		elif arg == "--demo-countdown":
 			demo = true
 			demo_countdown = true
+		elif arg == "--open-settings":
+			settings_reopen = true  # 仅截图/调试：直接打开设置面板
 		elif arg == "--record-v20":
 			demo = true
 			record_v20 = true
