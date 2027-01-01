@@ -446,3 +446,22 @@
 - 验证：四游戏 headless 无脚本错；rules 99 / arch 56 / palette 34 / perception 通过；
   用 UDP 驱动（.tools/drive_preview.py）同数据对比 `--skeleton-feedback` / `--no-skeleton-feedback`
   截图（.tools/group3_after）：开→左下骨骼预览，关→无；判定路径未改。
+
+## §39 摄像头状态拆分与统一提示（2026-12-31，improve-game-experience 4.1–4.3）
+
+- `core/camera_status.gd`：camera 与 tracking 分开呈现（4.1）。`CameraStatus.state_parts(conn, sub, sup, calib)`
+  纯函数：camera ∈ ok/no_frame/unavailable/disconnected/starting/failed/not_found/disabled/unknown；
+  tracking ∈ tracking/no_person/calibrating/waiting/swapped/idle。摄像头/链路异常时 tracking 置 idle，
+  不再把原因误报成「未检测到人」。`parts_for(perception, demo)` / `line(perception, demo)` 供各处调用。
+- 文案统一（4.2）：未连接→「摄像头未连接 · 检查摄像头/USB」；无画面→「摄像头无画面 · 重连中…」；
+  不可用→「摄像头不可用 · 检查摄像头/USB」；未检测到人→「未检测到人 · 后退一步，让全身入镜」；
+  校准中→「校准中 · 站直不动 N%」；等位/换位/已检测到人。`PerceptionSupervisor.state_name()` 暴露守护状态
+  （starting/failed/not_found/disabled 优先覆盖摄像头状态）。
+- 统一组件复用（4.3）：首页胶囊（home_pages）、各玩法准备/进行页的 `CameraStatus` HUD
+  （律动/篮球/切水果/延迟校准）、跑酷摄像头小窗（runner_hud_fx）、验证页顶栏（camera_check_view）
+  共用同一文案；验证页诊断提示（`_diagnosis_text`）直接引用同一张文案表。
+- 截图模式（`--shot/--demo/--record/无头`）下守护保持 idle，不再显示「感知已关闭」；只有设置里
+  关掉「摄像头自动启动」才显示 disabled。
+- 站位提示改为「约 2 米」（适配 91.7° 无畸变的 C 摄像头；自动站位提示仍按骨架判断「后退一步」等）。
+- 验证：`perception_selftest` 新增 8 项状态组合/文案/颜色检查全过；rules 99 / arch 56 / palette 34 通过；
+  截图（.tools/group4_after）确认首页/篮球准备页/律动准备页/跑酷大厅/验证页文案一致。

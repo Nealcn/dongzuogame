@@ -205,17 +205,12 @@ func draw_all() -> void:
 				break
 
 func _draw_cam_status(r: Rect2) -> void:
-	# 首页常驻摄像头状态胶囊：能不能被看见、在不在校准，一眼就知道
+	# 首页常驻摄像头状态胶囊：camera 与 tracking 分开呈现（与各准备页同文案，见 CameraStatus）
 	if host.perception == null:
 		return
-	var state: String = host.perception.conn_state()
-	var text: String = CameraStatus.TEXTS.get(state, state)
-	var col: Color = CameraStatus.COLORS.get(state, Color.GRAY)
-	if state == "calibrating":
-		text = "%s %d%%" % [text, int(host.perception.calib_progress(0) * 100)]
-	var override := PerceptionSupervisor.status_override()
-	if override != "" and state == "disconnected":
-		text = override
+	var parts: Dictionary = CameraStatus.parts_for(host.perception)
+	var text: String = parts["text"]
+	var col: Color = parts["color"]
 	var fs := UIStyle.SIZE_BODY
 	var tw := _font_for(fs).get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 	var pw := tw + 70.0

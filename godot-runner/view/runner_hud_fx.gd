@@ -343,28 +343,23 @@ func _update_cam_window() -> void:
 	if now_ms - _cam_ui_at_ms < 250:
 		return
 	_cam_ui_at_ms = now_ms
-	var state := "disconnected" if perception == null else perception.conn_state()
-	var override := PerceptionSupervisor.status_override()
-	var text: String = override if override != "" and state == "disconnected" else str(CameraStatus.TEXTS.get(state, state))
-	if state == "calibrating" and perception != null:
-		var p := 1.0
-		for i in range(perception.expected_players):
-			p = minf(p, perception.calib_progress(i))
-		text = "%s %d%%" % [text, int(p * 100)]
-	var key := state + "|" + text
+	var parts: Dictionary = CameraStatus.parts_for(perception)
+	var text: String = parts["text"]
+	var key: String = str(parts["camera"]) + "|" + str(parts["tracking"]) + "|" + text
 	if key == _cam_ui_key:
 		return
 	_cam_ui_key = key
-	_set_cam_dot(CameraStatus.COLORS.get(state, Color.GRAY))
+	_set_cam_dot(parts["color"])
 	cam_status.text = text
 	if cam_frame != null:
-		cam_frame.visible = state == "tracking"  # 连接后才展开画面区
+		cam_frame.visible = str(parts["tracking"]) == "tracking"  # 已检测到人才展开画面区
 	# 面板宽度随文案（不同状态文案长度不同）：右锚定 + 左偏移按最小宽度，
 	# 否则长文案（未检测到人…）会越过窗口右缘被裁掉
 	var cw := cam_panel.get_minimum_size().x
 	cam_panel.offset_left = -float(UIStyle.SAFE_MARGIN) - cw
 	cam_panel.offset_right = -float(UIStyle.SAFE_MARGIN)
-	GameLog.info("perception", "摄像头状态：%s（%s）cw=%.1f rect=%s win=%s" % [text, state, cw,
+	GameLog.info("perception", "摄像头状态：%s（%s/%s）cw=%.1f rect=%s win=%s" % [text,
+		str(parts["camera"]), str(parts["tracking"]), cw,
 		str(cam_panel.get_rect()), str(DisplayServer.window_get_size())])
 
 func _show_popup(text: String, color: Color = Color(0, 0, 0, 0)) -> void:

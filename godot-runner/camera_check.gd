@@ -277,7 +277,7 @@ func _read_timeout_text(diag: Dictionary) -> String:
 func _stance_hint() -> Array:
 	var pts: PackedVector2Array = _debug(0).get("points", PackedVector2Array())
 	if pts.size() < 13:
-		return ["站位：等待骨骼 · 站到镜头前约 1.5 米", false]
+		return ["站位：等待骨骼 · 站到镜头前约 2 米，全身入镜", false]
 	var head := pts[0]
 	var ankle_y := maxf(pts[11].y, pts[12].y)
 	var height := ankle_y - head.y
@@ -309,17 +309,17 @@ func _diagnosis_text(state: String, diag: Dictionary, stance_ok: bool) -> String
 		return _retry_msg
 	match state:
 		"disconnected":
-			return "提示：未收到感知帧 · 查连接后按 T 重启"
+			return "提示：" + str(CameraStatus.CAMERA_TEXTS["disconnected"]) + " · 按 T 重启"
 		"no_frame":
-			return "提示：画面中断 · 查遮挡连接或按 T 重启"
+			return "提示：" + str(CameraStatus.CAMERA_TEXTS["no_frame"]) + " · 按 T 重启"
 		"no_person":
-			return "提示：未检测到人 · 站到镜头前全身入框"
+			return "提示：" + str(CameraStatus.TRACKING_TEXTS["no_person"])
 		"calibrating":
-			return "提示：校准中 · 站直不动约 2 秒"
+			return "提示：" + str(CameraStatus.TRACKING_TEXTS["calibrating"]) + "约 2 秒"
 		"waiting":
-			return "提示：双人未就位 · 两人左右站好"
+			return "提示：" + str(CameraStatus.TRACKING_TEXTS["waiting"])
 		"swapped":
-			return "提示：双人换位 · 回到各自左右位置"
+			return "提示：" + str(CameraStatus.TRACKING_TEXTS["swapped"])
 	var proto := int(_as_float(diag.get("protocol_errors"), 0.0))
 	var gaps := int(_as_float(diag.get("seq_gaps"), 0.0))
 	var ooo := int(_as_float(diag.get("seq_out_of_order"), 0.0))

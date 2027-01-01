@@ -26,9 +26,9 @@
 
 ## 4. 摄像头准备与诊断提示
 
-- [ ] 4.1 camera 与 tracking 状态分开呈现（基于 `PerceptionClient.conn_state()` + `PerceptionSupervisor.state`）。验证：`perception_selftest` 覆盖状态组合；界面显示区分
-- [ ] 4.2 可执行提示统一：未连接→检查摄像头/USB，未检测到人→后退一步全身入镜，校准中→进度，无画面→重连中。验证：`camera_check` 与首页/准备页显示一致
-- [ ] 4.3 各玩法准备页复用同一文字/组件。验证：进入跑酷/律动/篮球/切水果准备页提示一致
+- [x] 4.1 camera 与 tracking 状态分开呈现（基于 `PerceptionClient.conn_state()` + `PerceptionSupervisor.state`）。验证：`perception_selftest` 覆盖状态组合；界面显示区分
+- [x] 4.2 可执行提示统一：未连接→检查摄像头/USB，未检测到人→后退一步全身入镜，校准中→进度，无画面→重连中。验证：`camera_check` 与首页/准备页显示一致
+- [x] 4.3 各玩法准备页复用同一文字/组件。验证：进入跑酷/律动/篮球/切水果准备页提示一致
 
 ## 5. 各玩法视觉身份（按美术方向 P1→P3）
 

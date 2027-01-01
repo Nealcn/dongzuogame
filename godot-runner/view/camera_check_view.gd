@@ -84,9 +84,10 @@ func draw_all() -> void:
 	host.draw_rect(Rect2(Vector2.ZERO, host.size), host.BG)
 	_txt("摄像头验证", Vector2(40, 54), 36)
 	var state: String = "tracking" if host.demo else ("disconnected" if host.perception == null else host.perception.conn_state())
-	var state_col: Color = host.GREEN if state == "tracking" else host.ORANGE
+	var parts: Dictionary = CameraStatus.parts_for(host.perception, host.demo)
+	var state_col: Color = parts["color"]
 	host.draw_circle(Vector2(252, 42), 9, state_col)
-	_txt(host.STATE_TEXT.get(state, state), Vector2(272, 54), 22, host.MUTED)
+	_txt(str(parts["text"]), Vector2(272, 54), 22, host.MUTED)
 	_txt("Esc 返回 · R 清空计数 · Tab 单/双人 · T 重启感知", Vector2(796, 54), 18, host.MUTED)
 	# 左：骨骼叠加
 	var panel := Rect2(40, 84, 600, 430)
@@ -99,7 +100,7 @@ func draw_all() -> void:
 	_draw_skeleton(view, 0, 1.0)
 	if host._debug(0).is_empty():
 		_txt_c("等待骨骼数据", panel.get_center().x, panel.get_center().y - 30, 26, Palettes.UI["line"])
-		_txt_c("站到镜头前约 1.5 米，全身入框", panel.get_center().x, panel.get_center().y + 8, 18, Palettes.UI["cover_taichi"])
+		_txt_c("站到镜头前约 2 米，全身入框", panel.get_center().x, panel.get_center().y + 8, 18, Palettes.UI["cover_taichi"])
 	# 站位 + 提示条（面板底部）：可执行提示 + 重试入口
 	var stance: Array = host._stance_hint()
 	_rect(Rect2(panel.position + Vector2(12, 368), Vector2(576, 52)), Color(1, 1, 1, 0.07), 12)
