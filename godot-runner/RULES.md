@@ -169,7 +169,7 @@
   albedo 为近白调制不改色相；泥坑低粗糙湿润反光、水洼/板岩半光滑、草地土路近哑光，
   高光由 toon shader 粗糙度驱动。纯色块地面禁止回退。
 - 调色：饱和度田园 1.07 / 未来 1.12（>=1.0 治偏灰），亮度 0.98，对比度 1.05，
-  环境光田园 0.24 / 未来 0.26（首帧实测 0.34 过曝发白回调）。全局色板 PALETTE 16 色内，新增颜色先入板。
+  环境光田园 0.24 / 未来 0.26（首帧实测 0.34 过曝发白回调）。跑酷色板 RunnerData.PALETTE 16 色内，新增颜色先入板；全站分模式色板见 §37。
 - 颜色编码变更：拳=紫（原橙），跳=橙，两者禁止同色系；§3/§11 已同步。
 - 柔和阴影：shadow_blur 随画质档 0.8/1.3/1.8，shadow_opacity 0.70，
   bias 0.18 / normal_bias 0.9 防法线地面痤疮。
@@ -201,7 +201,7 @@
 - 右上摄像头状态小窗占位：状态点（灰未连接/黄等待真人/绿已连接）+ 真人画面预留框，
   状态由 PerceptionClient 帧新鲜度驱动；摄像头联调后换真人画面/骨骼流。
 - 角色保留现有分工不删（跑酷 KayKit 主角、篮球 Casual、机器人/雪人可选）；
-  色板仍 16 色内（PALETTE），新增颜色先入板。
+  跑酷色板仍 16 色内（RunnerData.PALETTE），全站分模式色板见 §37；新增颜色先入对应模式色板。
 
 ## 20. 去掉障碍文字提示（2026-12-30 v30）
 
@@ -402,5 +402,28 @@
   base=1280×720（12 页），narrow=1024×768、wide=1600×720（7 个关键页：首页/设置/档案/
   律动 ready + fp play/跑酷 play/验证页）。`--list` 列名字、`--only ...` 单跑、`--sizes base` 只跑基准；
   每张图由 Godot 真实场景的 `--shot` 机制截取。
-- 未做（待定）：2.3 颜色令牌化 / 2.4 色板收敛——16 色硬上限（RULES §11/§19）与美术方向
-  「每模式独立多色配色」冲突，需先定色板策略（扩板 / 分模式色板 / 全部映射到现 16 色）。
+- 2.3/2.4 已完成（见 §37）：UIKit 颜色改为引用分模式色板（Palettes.*），各页面颜色/字号/圆角均走令牌+UIKit。
+
+## §37 分模式色板（2026-12-31，improve-game-experience 2.4）
+
+- 决策（用户选定方案 3）：共享中性灰 + 每个模式一套 ≤16 色色板；不再用全站单一 16 色。
+- `data/palettes.gd`（`class_name Palettes`）：
+  - `UI` 16 色（首页/验证页/通用服务/选人菜单）：bg/ink/muted/line/accent + 五模式封面 cover_* +
+    green/green_soft/orange/cyan/yellow/blue。
+  - `CHARACTER` 12 色（avatar.gd 角色材质）。
+  - `RHYTHM` 16 色（午夜蓝底 + 电光青 + 玫粉 + 紫/蓝/金等；左青右粉保持）。
+  - `BASKETBALL` 16 色（球场蓝/木地板橙/奶油白；左青右粉保持）。
+  - `FRUIT` 16 色（深靛蓝/柑橘橙/青柠绿/冰青）。
+  - `TAICHI` 10 色（松石绿/米白/淡金，入口锁定预留）。
+  - 跑酷沿用 `RunnerData.PALETTE` 16 色（田园/未来主题共用；障碍语义色不变：橙跳/红蹲/紫拳/金星/青单脚/蓝水洼）。
+- 文件归属（`tools/palette_selftest.gd` FILE_GROUPS）：home/camera_check/home_pages/camera_check_view/
+  core 服务/ui_style/ui_kit → UI；avatar → CHARACTER；runner3d/runner_scene/runner_menus/runner_hud_fx/
+  runner_data → RUNNER；rhythm/rhythm_ui/rhythm_data → RHYTHM；basketball → BASKETBALL；fruit_slice → FRUIT。
+- 收敛：476 处裸 `Color(...)` 换成 `Palettes.*["key"]` / `RunnerData.PALETTE["key"]`（仅非中性、非透明）；
+  中性灰保留；带 alpha 的写成 `Color(Palettes.X["k"], a)`。ALLOWLIST 只剩演示页
+  （home_demo / basketball_casual_demo / perception_demo / avatar_demo）与遗留 main.gd。
+- 自检：`tools/palette_selftest.gd` 34 checks：各色板 ≤16 / 唯一 / 键非空；按文件归属校验裸色；
+  KIND_COLORS/KENNEY 引用检查；白名单仅 5 项。`arch_selftest` / `rules_selftest` / `perception_selftest` /
+  `bounce_selftest` / `ball_bounce_selftest` 全过。
+- 视觉：首页/验证页与收敛前一致；律动、篮球、切水果、跑酷（田园/未来）关键色保持（截图 `.tools/palette_after`）。
+  验收截图集 `style-ref/ui_acceptance/` 已在收敛后重新生成。

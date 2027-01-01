@@ -41,7 +41,7 @@ func _on_item_used(used: String) -> void:
 		"glide":
 			glide_board.visible = true
 			_show_popup("滑行路！加速")
-			_burst(Vector3(0, 0.5, 2.4), Color(0.3, 0.85, 0.95), 26, 3.4, 0.03, 0.8)
+			_burst(Vector3(0, 0.5, 2.4), RunnerData.PALETTE["neon"], 26, 3.4, 0.03, 0.8)
 			play_sfx("star", 1.3, -6.0)
 		"attack":
 			_show_popup("给对方加砖墙！")
@@ -50,7 +50,7 @@ func _on_item_used(used: String) -> void:
 				peer.receive_attack()
 		"shield":
 			_show_popup("护盾开启")
-			_burst(Vector3(0, 1.2, 2.4), Color(0.45, 0.8, 1.0), 24, 2.6, 0.03, 0.8)
+			_burst(Vector3(0, 1.2, 2.4), RunnerData.PALETTE["sky"], 24, 2.6, 0.03, 0.8)
 			play_sfx("success", 1.2, -8.0)
 		"double":
 			_show_popup("双倍分 30 秒！")
@@ -67,7 +67,7 @@ func _on_obstacle_resolved(result: Dictionary) -> void:
 	if not result["success"]:
 		if result["shield_blocked"]:
 			_show_popup("护盾抵挡！")
-			_burst(Vector3(0, 1.2, 2.4), Color(0.45, 0.8, 1.0), 30, 3.6, 0.032, 0.8)
+			_burst(Vector3(0, 1.2, 2.4), RunnerData.PALETTE["sky"], 30, 3.6, 0.032, 0.8)
 			play_sfx("success", 0.8, -6.0)
 		else:
 			shake = 1.0
@@ -372,7 +372,7 @@ func _process(delta: float) -> void:
 	if hud_lives.text != lives_text:
 		hud_lives.text = lives_text
 		hud_lives.add_theme_color_override("font_color",
-			Color(0.9, 0.55, 0.05) if combo >= 5 else Color(0.85, 0.25, 0.3))
+			RunnerData.PALETTE["jump_orange"] if combo >= 5 else RunnerData.PALETTE["squat_red"])
 	var sub_text := "%dm · %s" % [int(dist), _item_hud_text()]
 	if hud_sub.text != sub_text:
 		hud_sub.text = sub_text

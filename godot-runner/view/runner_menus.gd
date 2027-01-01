@@ -123,7 +123,7 @@ func _build_overlay_panel(title: String, w: float, h: float) -> Array:
 	layer.layer = 30
 	add_child(layer)
 	var dim := ColorRect.new()
-	dim.color = Color(0.02, 0.06, 0.12, 0.55)
+	dim.color = Color(RunnerData.PALETTE["slate"], 0.55)
 	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
 	layer.add_child(dim)
 	var panel := PanelContainer.new()
@@ -131,20 +131,20 @@ func _build_overlay_panel(title: String, w: float, h: float) -> Array:
 	panel.anchor_top = 0.5; panel.anchor_bottom = 0.5
 	panel.offset_left = -w * 0.5; panel.offset_right = w * 0.5
 	panel.offset_top = -h * 0.5; panel.offset_bottom = h * 0.5
-	var sb := UIKit.stylebox(Color(1.0, 1.0, 1.0, 0.98), 28, Color(0.35, 0.62, 0.95), 0, 34, false, 6)
+	var sb := UIKit.stylebox(Color(1.0, 1.0, 1.0, 0.98), 28, RunnerData.PALETTE["sky"], 0, 34, false, 6)
 	panel.add_theme_stylebox_override("panel", sb)
 	layer.add_child(panel)
 	var vb := VBoxContainer.new()
 	vb.add_theme_constant_override("separation", 16)
 	panel.add_child(vb)
-	var t := UIKit.make_label(title, UIStyle.SIZE_DISPLAY, Color(0.16, 0.36, 0.42),
+	var t := UIKit.make_label(title, UIStyle.SIZE_DISPLAY, RunnerData.PALETTE["slate"],
 		HORIZONTAL_ALIGNMENT_CENTER, call("_ui_font"))
 	vb.add_child(t)
-	var body := UIKit.make_label("", UIStyle.SIZE_BODY, Color(0.22, 0.2, 0.16),
+	var body := UIKit.make_label("", UIStyle.SIZE_BODY, RunnerData.PALETTE["slate"],
 		HORIZONTAL_ALIGNMENT_CENTER, call("_ui_font_regular"))
 	vb.add_child(body)
 	var hint := UIKit.make_label("↑↓选择 · ←→调整 · 回车确认 · Esc返回",
-		UIStyle.SIZE_SECONDARY, Color(0.45, 0.55, 0.5),
+		UIStyle.SIZE_SECONDARY, RunnerData.PALETTE["grass"],
 		HORIZONTAL_ALIGNMENT_CENTER, call("_ui_font_regular"))
 	vb.add_child(hint)
 	layer.visible = false
@@ -229,17 +229,17 @@ func _build_flow_ui() -> void:
 	var vb := VBoxContainer.new()
 	vb.add_theme_constant_override("separation", 10)
 	ui_panel.add_child(vb)
-	ui_title = UIKit.make_label("", UIStyle.SIZE_DISPLAY, Color(0.13, 0.35, 0.62),
+	ui_title = UIKit.make_label("", UIStyle.SIZE_DISPLAY, RunnerData.PALETTE["slate"],
 		HORIZONTAL_ALIGNMENT_CENTER, call("_ui_font"))
 	vb.add_child(ui_title)
-	ui_body = UIKit.make_label("", UIStyle.SIZE_BODY, Color(0.16, 0.22, 0.32),
+	ui_body = UIKit.make_label("", UIStyle.SIZE_BODY, RunnerData.PALETTE["slate"],
 		HORIZONTAL_ALIGNMENT_CENTER, call("_ui_font_regular"))
 	vb.add_child(ui_body)
-	ui_hint = UIKit.make_label("", UIStyle.SIZE_SECONDARY, Color(0.42, 0.52, 0.62),
+	ui_hint = UIKit.make_label("", UIStyle.SIZE_SECONDARY, RunnerData.PALETTE["slate"],
 		HORIZONTAL_ALIGNMENT_CENTER, call("_ui_font_regular"))
 	vb.add_child(ui_hint)
 	ui_count = UIKit.make_label("", 180, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER,
-		call("_ui_font"), 24, Color(0.05, 0.2, 0.4))
+		call("_ui_font"), 24, RunnerData.PALETTE["slate"])
 	ui_count.set_anchors_preset(Control.PRESET_FULL_RECT)
 	ui_count.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	ui_layer.add_child(ui_count)
@@ -248,7 +248,7 @@ func _build_flow_ui() -> void:
 	tutorial_panel.anchor_left = 0.5; tutorial_panel.anchor_right = 0.5
 	tutorial_panel.offset_left = -430; tutorial_panel.offset_right = 430
 	tutorial_panel.offset_top = 28; tutorial_panel.offset_bottom = 168
-	var tsb: StyleBoxFlat = call("_white_card", Color(0.35, 0.62, 0.95), 24)
+	var tsb: StyleBoxFlat = call("_white_card", RunnerData.PALETTE["sky"], 24)
 	tsb.set_content_margin_all(20)
 	tutorial_panel.add_theme_stylebox_override("panel", tsb)
 	tutorial_panel.visible = false
@@ -257,7 +257,7 @@ func _build_flow_ui() -> void:
 	tutorial_body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	tutorial_body.add_theme_font_override("font", call("_ui_font"))
 	tutorial_body.add_theme_font_size_override("font_size", UIStyle.SIZE_TITLE)
-	tutorial_body.add_theme_color_override("font_color", Color(0.2, 0.24, 0.2))
+	tutorial_body.add_theme_color_override("font_color", RunnerData.PALETTE["slate"])
 	tutorial_panel.add_child(tutorial_body)
 
 func _refresh_lobby_text() -> void:

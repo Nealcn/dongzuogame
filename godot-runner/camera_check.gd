@@ -25,14 +25,14 @@ const STATE_TEXT := {
 	"no_person": "未检测到人", "calibrating": "校准中 · 站直不动",
 	"waiting": "双人未就位", "swapped": "双人换位", "tracking": "已连接",
 }
-const BG := Color(0.949, 0.953, 0.961)
+const BG := Palettes.UI["bg"]
 const CARD := Color.WHITE
-const INK := Color(0.133, 0.149, 0.169)
-const MUTED := Color(0.478, 0.51, 0.557)
-const LINE := Color(0.878, 0.89, 0.902)
-const ACCENT := Color(0.357, 0.486, 0.6)
-const GREEN := Color(0.16, 0.72, 0.38)
-const ORANGE := Color(0.95, 0.55, 0.18)
+const INK := Palettes.UI["ink"]
+const MUTED := Palettes.UI["muted"]
+const LINE := Palettes.UI["line"]
+const ACCENT := Palettes.UI["accent"]
+const GREEN := Palettes.UI["green"]
+const ORANGE := Palettes.UI["orange"]
 
 var font: Font
 var perception: PerceptionClient
@@ -94,9 +94,9 @@ func _build_viewport() -> void:
 	var we := WorldEnvironment.new()
 	var env := Environment.new()
 	env.background_mode = Environment.BG_COLOR
-	env.background_color = Color(0.86, 0.91, 0.97)
+	env.background_color = Palettes.UI["line"]
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.9, 0.93, 1.0)
+	env.ambient_light_color = Palettes.UI["bg"]
 	env.ambient_light_energy = 0.55
 	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
 	we.environment = env
@@ -115,7 +115,7 @@ func _build_viewport() -> void:
 	pm.size = Vector2(10, 10)
 	ground.mesh = pm
 	var gm := StandardMaterial3D.new()
-	gm.albedo_color = Color(0.62, 0.82, 0.58)
+	gm.albedo_color = Palettes.UI["green_soft"]
 	ground.material_override = gm
 	vp.add_child(ground)
 	avatar = Avatar.new()

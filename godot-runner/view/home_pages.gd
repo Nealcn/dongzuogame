@@ -52,7 +52,7 @@ func _motif(id: int, r: Rect2, locked: bool) -> void:
 			host.draw_arc(c, 34, 0, TAU, 48, w, 4.0)
 			host.draw_circle(c + Vector2(0, -17), 17, w)
 			host.draw_circle(c + Vector2(0, 17), 17, Color(1, 1, 1, a * 0.35))
-			host.draw_circle(c + Vector2(0, -17), 5, Color(0.52, 0.6, 0.52, a))
+			host.draw_circle(c + Vector2(0, -17), 5, Color(Palettes.UI["cover_taichi"], a))
 			host.draw_circle(c + Vector2(0, 17), 5, w)
 		4:
 			# 切水果：圆果 + 高光 + 叶片 + 斜切一刀
@@ -62,7 +62,7 @@ func _motif(id: int, r: Rect2, locked: bool) -> void:
 			host.draw_line(c + Vector2(0, -30), c + Vector2(6, -46), Color(1, 1, 1, a), 3.0)
 			host.draw_colored_polygon(PackedVector2Array([c + Vector2(4, -44),
 				c + Vector2(30, -52), c + Vector2(22, -30)]), Color(1, 1, 1, a * 0.75))
-			host.draw_line(c + Vector2(-30, 22), c + Vector2(30, -22), Color(0.72, 0.32, 0.36, a), 5.0)
+			host.draw_line(c + Vector2(-30, 22), c + Vector2(30, -22), Color(Palettes.UI["cover_fruit"], a), 5.0)
 
 func _game_card(r: Rect2, idx: int) -> void:
 	# 滚轮中间那一张：最大 + 高亮边框 + 操作提示
@@ -73,7 +73,7 @@ func _game_card(r: Rect2, idx: int) -> void:
 	var cover := Rect2(r.position + Vector2(16, 16), Vector2(r.size.x - 32, r.size.y * 0.42))
 	var cc: Color = g[2]
 	if g[3]:
-		cc = cc.lerp(Color(0.75, 0.76, 0.78), 0.55)
+		cc = cc.lerp(Palettes.UI["line"], 0.55)
 	_rect(cover, cc, 14)
 	_motif(g[4], cover, g[3])
 	if g[3]:
@@ -105,7 +105,7 @@ func _game_card(r: Rect2, idx: int) -> void:
 func _more_card(r: Rect2) -> void:
 	_rect(r, host.CARD, 22, host.ACCENT, 6)
 	var cover := Rect2(r.position + Vector2(16, 16), Vector2(r.size.x - 32, r.size.y * 0.42))
-	_rect(cover, Color(0.55, 0.58, 0.66), 14)
+	_rect(cover, Palettes.UI["muted"], 14)
 	for i in 4:
 		var col := i % 2
 		var rowi := i / 2
@@ -127,14 +127,14 @@ func _side_card(r: Rect2, i: int) -> void:
 	# 滚轮左右邻项：缩小、变淡，只露封面和名字
 	var slot: int = host.WHEEL[i]
 	var nm := "更多"
-	var cc := Color(0.55, 0.58, 0.66)
+	var cc := Palettes.UI["muted"]
 	var locked := true
 	var motif := -1
 	if slot >= 0:
 		var g: Array = host.GAMES[slot]
 		nm = g[0]; cc = g[2]; locked = g[3]; motif = g[4]
 		if locked:
-			cc = cc.lerp(Color(0.75, 0.76, 0.78), 0.55)
+			cc = cc.lerp(Palettes.UI["line"], 0.55)
 	_rect(r, host.CARD, 20, host.LINE, 1)
 	var cover := Rect2(r.position + Vector2(14, 14), Vector2(r.size.x - 28, r.size.y * 0.52))
 	_rect(cover, cc.lerp(host.BG, 0.42), 14)
@@ -192,7 +192,7 @@ func draw_all() -> void:
 		var tw := _font_for(UIStyle.SIZE_BODY).get_string_size(
 			host.toast, HORIZONTAL_ALIGNMENT_LEFT, -1, UIStyle.SIZE_BODY).x + 56.0
 		var tr := Rect2((host.size.x - tw) / 2.0, 500, tw, 56)
-		_rect(tr, Color(0.13, 0.15, 0.17, clampf(host.toast_t, 0.0, 1.0) * 0.88), 28)
+		_rect(tr, Color(Palettes.UI["ink"], clampf(host.toast_t, 0.0, 1.0) * 0.88), 28)
 		_txt_c(host.toast, host.size.x / 2.0, 537, UIStyle.SIZE_BODY, Color.WHITE)
 	if host.page != "":
 		_draw_page()
@@ -225,7 +225,7 @@ func _draw_cam_status(r: Rect2) -> void:
 	_txt(text, Vector2(pr.position.x + 44, pr.get_center().y + 8), fs, host.INK)
 
 func _draw_page() -> void:
-	host.draw_rect(Rect2(Vector2.ZERO, host.size), Color(0.05, 0.07, 0.1, 0.45))
+	host.draw_rect(Rect2(Vector2.ZERO, host.size), Color(Palettes.UI["ink"], 0.45))
 	var panel := Rect2(290, 70, 700, 580)
 	_rect(panel, host.CARD, 24, host.LINE, 1)
 	if host.page == "profiles":
@@ -253,7 +253,7 @@ func _draw_page() -> void:
 			var y := 186.0 + i * 29.0
 			host._hits.append({"rect": Rect2(370, y - 34, 540, 46), "kind": "set", "id": i})
 			if i == host.settings_idx:
-				_rect(Rect2(370, y - 34, 540, 46), Color(0.92, 0.94, 0.96), 12)
+				_rect(Rect2(370, y - 34, 540, 46), Palettes.UI["bg"], 12)
 			_txt_c(rows[i], 640, y, UIStyle.SIZE_CAPTION if i == 13 else UIStyle.SIZE_BODY,
 				host.ACCENT if i == host.settings_idx else host.INK)
 		_txt_c(host.log_msg if host.log_msg != "" else "↑↓选择 · ←→调整 · Esc返回",
@@ -277,7 +277,7 @@ func _draw_more(panel: Rect2) -> void:
 		var r := Rect2(panel.position.x + 49 + i * 154, panel.position.y + 150, 140, 220)
 		var foc: bool = i == host.more_idx
 		host._hits.append({"rect": r, "kind": "more", "id": i})
-		_rect(r, Color(0.92, 0.95, 0.97) if foc else Color(0.97, 0.97, 0.98), 16,
+		_rect(r, Palettes.UI["bg"] if foc else Palettes.UI["bg"], 16,
 			host.ACCENT if foc else host.LINE, 4 if foc else 1)
 		_txt_c(host.ENTRIES[i], r.get_center().x, r.position.y + 104, UIStyle.SIZE_TITLE,
 			host.ACCENT if foc else host.INK)
@@ -293,7 +293,7 @@ func _draw_profiles(panel: Rect2) -> void:
 		var r := Rect2(panel.position.x + 70, panel.position.y + 92 + i * 62, 560, 52)
 		host._hits.append({"rect": r, "kind": "profile", "id": i})
 		var is_active: bool = pr.get("id", "") == host.profile.get("id", "")
-		_rect(r, Color(0.92, 0.95, 0.97) if i == host.profile_idx else Color(0.97, 0.97, 0.98),
+		_rect(r, Palettes.UI["bg"] if i == host.profile_idx else Palettes.UI["bg"],
 			14, host.ACCENT if i == host.profile_idx else host.LINE, 3 if i == host.profile_idx else 1)
 		var saved = host.profile
 		host.profile = pr
@@ -318,8 +318,8 @@ func _draw_achieve(panel: Rect2) -> void:
 		var col := i % 2
 		var rowi := i / 2
 		var r := Rect2(panel.position.x + 36 + col * 324, panel.position.y + 96 + rowi * 92, 308, 80)
-		_rect(r, Color(0.94, 0.97, 0.94) if a["unlocked"] else Color(0.96, 0.96, 0.97), 14,
-			Color(0.42, 0.62, 0.55) if a["unlocked"] else host.LINE, 2 if a["unlocked"] else 1)
+		_rect(r, Palettes.UI["bg"] if a["unlocked"] else Palettes.UI["bg"], 14,
+			Palettes.UI["cover_runner"] if a["unlocked"] else host.LINE, 2 if a["unlocked"] else 1)
 		_txt(("★ " if a["unlocked"] else "☆ ") + a["name"],
 			r.position + Vector2(16, 32), UIStyle.SIZE_BODY, host.INK if a["unlocked"] else host.MUTED)
 		_txt(a["desc"], r.position + Vector2(16, 58), UIStyle.SIZE_CAPTION, host.MUTED)
@@ -345,7 +345,7 @@ func _draw_report(panel: Rect2) -> void:
 		var x := panel.position.x + 70 + i * 84.0
 		var h := 220.0 * float(d["minutes"]) / max_min
 		_rect(Rect2(x, base_y - h, 52, maxf(h, 4.0)),
-			Color(0.42, 0.62, 0.55) if h > 4.0 else host.LINE, 8)
+			Palettes.UI["cover_runner"] if h > 4.0 else host.LINE, 8)
 		_txt_c("%d" % int(d["minutes"]), x + 26, base_y - h - 12, UIStyle.SIZE_SECONDARY, host.INK)
 		_txt_c(d["label"], x + 26, base_y + 32, UIStyle.SIZE_SECONDARY, host.MUTED)
 	_txt_c("单位：分钟 · Esc 返回首页", 640, panel.end.y - 24, UIStyle.SIZE_SECONDARY, host.MUTED)

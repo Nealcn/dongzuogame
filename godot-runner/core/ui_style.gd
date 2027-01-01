@@ -37,30 +37,30 @@ const SHADOW_COLOR := Color(0, 0, 0, 0.06)
 
 ## ---- 颜色令牌 ----
 ## 中性灰（r=g=b）不占色板额度；有彩色一律取 RunnerData.PALETTE。
-const COLOR_BG := Color(0.95, 0.95, 0.95)
+const COLOR_BG := Palettes.UI["bg"]
 const COLOR_CARD := Color(1, 1, 1)
-const COLOR_TEXT := RunnerData.PALETTE["slate"]
-const COLOR_MUTED := Color(0.48, 0.48, 0.48)
-const COLOR_LINE := Color(0.88, 0.88, 0.88)
-const COLOR_ACCENT := RunnerData.PALETTE["slate"]
-const COLOR_ACCENT_SOFT := RunnerData.PALETTE["horizon"]
+const COLOR_TEXT := Palettes.UI["ink"]
+const COLOR_MUTED := Palettes.UI["muted"]
+const COLOR_LINE := Palettes.UI["line"]
+const COLOR_ACCENT := Palettes.UI["accent"]
+const COLOR_ACCENT_SOFT := Palettes.UI["blue"]
 const COLOR_ON_ACCENT := Color(1, 1, 1)
-const COLOR_SUCCESS := RunnerData.PALETTE["grass"]
-const COLOR_DANGER := RunnerData.PALETTE["squat_red"]
-const COLOR_WARNING := RunnerData.PALETTE["jump_orange"]
+const COLOR_SUCCESS := Palettes.UI["green"]
+const COLOR_DANGER := Palettes.UI["cover_fruit"]
+const COLOR_WARNING := Palettes.UI["orange"]
 
 ## ---- 按钮五态（默认 / 悬停 / 按下 / 禁用 / 聚焦）----
 const BUTTON_STATES := {
-	"default": {"bg": RunnerData.PALETTE["slate"], "fg": Color(1, 1, 1),
+	"default": {"bg": Palettes.UI["accent"], "fg": Color(1, 1, 1),
 		"border": Color(0, 0, 0, 0)},
-	"hover": {"bg": RunnerData.PALETTE["sky"], "fg": Color(1, 1, 1),
+	"hover": {"bg": Palettes.UI["blue"], "fg": Color(1, 1, 1),
 		"border": Color(0, 0, 0, 0)},
-	"pressed": {"bg": RunnerData.PALETTE["neon"], "fg": Color(1, 1, 1),
+	"pressed": {"bg": Palettes.UI["cyan"], "fg": Color(1, 1, 1),
 		"border": Color(0, 0, 0, 0)},
 	"disabled": {"bg": Color(0.80, 0.80, 0.80), "fg": Color(0.52, 0.52, 0.52),
 		"border": Color(0, 0, 0, 0)},
-	"focus": {"bg": RunnerData.PALETTE["slate"], "fg": Color(1, 1, 1),
-		"border": RunnerData.PALETTE["star_gold"]},
+	"focus": {"bg": Palettes.UI["accent"], "fg": Color(1, 1, 1),
+		"border": Palettes.UI["yellow"]},
 }
 
 static var _font_bold: Font = null

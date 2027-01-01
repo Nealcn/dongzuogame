@@ -42,20 +42,20 @@ var demo_gesture := ""
 var rec_t := 0.0
 var rec_stage := 0
 
-const BG := Color(0.949, 0.953, 0.961)
+const BG := Palettes.UI["bg"]
 const CARD := Color.WHITE
-const INK := Color(0.133, 0.149, 0.169)
-const MUTED := Color(0.478, 0.51, 0.557)
-const LINE := Color(0.878, 0.89, 0.902)
-const ACCENT := Color(0.357, 0.486, 0.6)
+const INK := Palettes.UI["ink"]
+const MUTED := Palettes.UI["muted"]
+const LINE := Palettes.UI["line"]
+const ACCENT := Palettes.UI["accent"]
 
 # name, desc, cover color, locked, motif id, scene
 const GAMES := [
-	["体感跑酷", "全身动作躲避障碍\n跳跃下蹲左右摘星", Color(0.42, 0.62, 0.55), false, 0, "res://runner3d.tscn"],
-	["音乐律动跟练", "踩点踏步跟拍节奏\n四方位手部触碰", Color(0.45, 0.47, 0.65), false, 1, "res://rhythm.tscn"],
-	["篮球运球", "左右手运球与变向\n球感和协调训练", Color(0.72, 0.5, 0.38), false, 2, "res://basketball.tscn"],
-	["太极八段锦", "慢动作跟练修身养性\n适合全家一起练", Color(0.52, 0.6, 0.52), true, 3, ""],
-	["切水果", "挥动手臂切开飞起的目标\n别切到炸弹", Color(0.72, 0.32, 0.36), false, 4, "res://fruit_slice.tscn"],
+	["体感跑酷", "全身动作躲避障碍\n跳跃下蹲左右摘星", Palettes.UI["cover_runner"], false, 0, "res://runner3d.tscn"],
+	["音乐律动跟练", "踩点踏步跟拍节奏\n四方位手部触碰", Palettes.UI["cover_rhythm"], false, 1, "res://rhythm.tscn"],
+	["篮球运球", "左右手运球与变向\n球感和协调训练", Palettes.UI["cover_basketball"], false, 2, "res://basketball.tscn"],
+	["太极八段锦", "慢动作跟练修身养性\n适合全家一起练", Palettes.UI["cover_taichi"], true, 3, ""],
+	["切水果", "挥动手臂切开飞起的目标\n别切到炸弹", Palettes.UI["cover_fruit"], false, 4, "res://fruit_slice.tscn"],
 ]
 # 首页滚轮：条目顺序（-1 = 「更多」卡；其余指向 GAMES 下标）
 const WHEEL := [0, 1, 4, -1, 2, 3]

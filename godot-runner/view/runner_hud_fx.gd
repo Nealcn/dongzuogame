@@ -70,7 +70,7 @@ func _build_dust() -> void:
 	dust.damping_max = 2.6
 	dust.scale_amount_min = 0.7
 	dust.scale_amount_max = 1.9
-	var proto := _particle_mesh(0.034, Color(0.45, 0.75, 1.0, 0.30) if call("_is_future") else Color(0.92, 0.80, 0.60, 0.36))
+	var proto := _particle_mesh(0.034, Color(RunnerData.PALETTE["sky"], 0.30) if call("_is_future") else Color(RunnerData.PALETTE["cream"], 0.36))
 	dust.mesh = proto.mesh
 	dust.material_override = proto.material_override
 	proto.free()
@@ -100,7 +100,7 @@ func _build_ambient_particles() -> void:
 	p.angle_max = 180.0
 	p.angular_velocity_min = -90.0
 	p.angular_velocity_max = 90.0
-	var c := Color(0.45, 0.85, 1.0, 0.75) if call("_is_future") else Color(0.62, 0.88, 0.42, 0.85)
+	var c := Color(RunnerData.PALETTE["sky"], 0.75) if call("_is_future") else Color(RunnerData.PALETTE["dirt"], 0.85)
 	var proto := _particle_mesh(0.045 if call("_is_future") else 0.055, c)
 	p.mesh = proto.mesh
 	p.material_override = proto.material_override
@@ -116,37 +116,37 @@ func _fx_success(kind: String, amp := 1.0) -> void:
 	if kind in ["star_left", "star_right"]:
 		# 摘星：金色大爆发 + 上升拖尾
 		var x := -1.05 if kind == "star_left" else 1.05
-		_burst(Vector3(x, 2.35, 2.2), Color(1.0, 0.82, 0.2), int(34 * (0.4 + 0.6 * q)), 3.6, 0.032, 0.85)
-		_burst(Vector3(x * 0.6, 1.7, 2.35), Color(1.0, 0.92, 0.5), int(16 * (0.4 + 0.6 * q)), 1.4, 0.022,
+		_burst(Vector3(x, 2.35, 2.2), RunnerData.PALETTE["star_gold"], int(34 * (0.4 + 0.6 * q)), 3.6, 0.032, 0.85)
+		_burst(Vector3(x * 0.6, 1.7, 2.35), RunnerData.PALETTE["cream"], int(16 * (0.4 + 0.6 * q)), 1.4, 0.022,
 			0.9, Vector3(0, 1.6, 0), 35.0, Vector3(0, 1, 0))
 	else:
 		_burst(Vector3(0, 1.35, 2.3), c, int(30 * (0.4 + 0.6 * q)), 3.4, 0.03, 0.75)
-		_burst(Vector3(0, 1.35, 2.3), Color(1, 0.98, 0.9), int(12 * (0.4 + 0.6 * q)), 2.2, 0.02, 0.55)
+		_burst(Vector3(0, 1.35, 2.3), RunnerData.PALETTE["cream"], int(12 * (0.4 + 0.6 * q)), 2.2, 0.02, 0.55)
 		if not call("_is_future"):  # 田园命中扬起落叶
-			_burst(Vector3(0, 0.4, 2.35), Color(0.55, 0.85, 0.38), int(12 * (0.4 + 0.6 * q)), 2.0, 0.045,
+			_burst(Vector3(0, 0.4, 2.35), RunnerData.PALETTE["dirt"], int(12 * (0.4 + 0.6 * q)), 2.0, 0.045,
 				1.0, Vector3(0, -2.2, 0), 70.0, Vector3(0, 1, 0.3))
 
 func _fx_fail() -> void:
-	_burst(Vector3(0, 1.1, 2.3), Color(0.85, 0.3, 0.2), 26, 3.8, 0.03, 0.75)
-	_burst(Vector3(0, 0.5, 2.4), Color(0.55, 0.42, 0.3), 14, 2.4, 0.035, 0.65)
+	_burst(Vector3(0, 1.1, 2.3), RunnerData.PALETTE["squat_red"], 26, 3.8, 0.03, 0.75)
+	_burst(Vector3(0, 0.5, 2.4), RunnerData.PALETTE["wood"], 14, 2.4, 0.035, 0.65)
 
 func _fx_combo5() -> void:
 	# 连击满 5：三色彩带（红/金/青）从人物两侧喷
 	for i in range(3):
-		var c: Color = [Color(1, 0.42, 0.36), Color(1, 0.8, 0.2), Color(0.3, 0.9, 0.85)][i]
+		var c: Color = [RunnerData.PALETTE["squat_red"], RunnerData.PALETTE["star_gold"], RunnerData.PALETTE["balance_teal"]][i]
 		_burst(Vector3(-0.7 + i * 0.7, 1.9, 2.35), c, 18, 4.4, 0.026, 1.0,
 			Vector3(0, -6.5, 0), 38.0, Vector3(-0.35 + i * 0.35, 1, 0))
 
 func _fx_milestone() -> void:
 	# 里程碑小烟花：前方上空三连爆
 	for i in range(3):
-		var c: Color = [Color(1, 0.75, 0.3), Color(0.45, 0.8, 1), Color(1, 0.55, 0.75)][i]
+		var c: Color = [RunnerData.PALETTE["star_gold"], RunnerData.PALETTE["sky"], RunnerData.PALETTE["dirt"]][i]
 		_burst(Vector3(-2.2 + i * 2.2, 4.6 + (i % 2) * 0.8, -7.0), c, 30, 4.2, 0.04,
 			1.15, Vector3(0, -3.2, 0))
 
 func _fx_land() -> void:
 	# 跳跃落地尘圈：扁平环向外扩
-	_burst(Vector3(0, 0.12, 2.45), Color(0.87, 0.76, 0.58, 0.75), 22, 2.6, 0.04,
+	_burst(Vector3(0, 0.12, 2.45), Color(RunnerData.PALETTE["dirt"], 0.75), 22, 2.6, 0.04,
 		0.6, Vector3(0, -0.4, 0), 180.0, Vector3(0, 0.12, 0), 0.22)
 
 # ---------- UI 动效（Tween） ----------
@@ -225,19 +225,19 @@ func _build_hud() -> void:
 	hud_score.add_theme_font_override("font", call("_ui_font"))
 	hud_score.add_theme_font_size_override("font_size",
 		UIStyle.SIZE_TITLE if split_view else UIStyle.SIZE_DISPLAY)
-	hud_score.add_theme_color_override("font_color", Color(0.13, 0.22, 0.38))
+	hud_score.add_theme_color_override("font_color", RunnerData.PALETTE["slate"])
 	hud_score.add_theme_color_override("font_outline_color", Color(1, 1, 1))
 	hud_score.add_theme_constant_override("outline_size", 0)
 	vb.add_child(hud_score)
 	hud_lives = Label.new()
 	hud_lives.add_theme_font_override("font", call("_ui_font"))
 	hud_lives.add_theme_font_size_override("font_size", UIStyle.SIZE_BODY)
-	hud_lives.add_theme_color_override("font_color", Color(0.85, 0.25, 0.3))
+	hud_lives.add_theme_color_override("font_color", RunnerData.PALETTE["squat_red"])
 	vb.add_child(hud_lives)
 	hud_sub = Label.new()
 	hud_sub.add_theme_font_override("font", call("_ui_font_regular"))
 	hud_sub.add_theme_font_size_override("font_size", UIStyle.SIZE_SECONDARY)
-	hud_sub.add_theme_color_override("font_color", Color(0.35, 0.45, 0.58))
+	hud_sub.add_theme_color_override("font_color", RunnerData.PALETTE["slate"])
 	vb.add_child(hud_sub)
 	var panel2 := PanelContainer.new()
 	# 右上角锚点 + 向左生长：贴着右边缘，宽度随文字自适应
@@ -256,13 +256,13 @@ func _build_hud() -> void:
 	hud_next.add_theme_font_override("font", call("_ui_font"))
 	hud_next.add_theme_font_size_override("font_size",
 		UIStyle.SIZE_BODY if split_view else UIStyle.SIZE_TITLE)
-	hud_next.add_theme_color_override("font_color", Color(0.35, 0.24, 0.14))
+	hud_next.add_theme_color_override("font_color", RunnerData.PALETTE["slate"])
 	panel2.add_child(hud_next)
 	hud_popup = Label.new()
 	hud_popup.add_theme_font_override("font", call("_ui_font"))
 	hud_popup.add_theme_font_size_override("font_size", UIStyle.SIZE_DISPLAY)
-	hud_popup.add_theme_color_override("font_color", Color(1.0, 0.72, 0.15))
-	hud_popup.add_theme_color_override("font_outline_color", Color(0.35, 0.2, 0.05))
+	hud_popup.add_theme_color_override("font_color", RunnerData.PALETTE["star_gold"])
+	hud_popup.add_theme_color_override("font_outline_color", RunnerData.PALETTE["slate"])
 	hud_popup.add_theme_constant_override("outline_size", 10)
 	# 水平居中锚点：飘字始终在画面中线，不随窗口宽度跑偏
 	hud_popup.anchor_left = 0.5
@@ -306,12 +306,12 @@ func _build_cam_window(layer: CanvasLayer) -> void:
 	cam_status.text = "摄像头未连接"
 	cam_status.add_theme_font_override("font", call("_ui_font_regular"))
 	cam_status.add_theme_font_size_override("font_size", UIStyle.SIZE_SECONDARY)
-	cam_status.add_theme_color_override("font_color", Color(0.25, 0.35, 0.48))
+	cam_status.add_theme_color_override("font_color", RunnerData.PALETTE["slate"])
 	row.add_child(cam_status)
 	var frame := PanelContainer.new()
 	frame.custom_minimum_size = Vector2(150, 84)
 	var fsb := StyleBoxFlat.new()
-	fsb.bg_color = Color(0.08, 0.14, 0.26, 0.95)
+	fsb.bg_color = Color(RunnerData.PALETTE["slate"], 0.95)
 	fsb.set_corner_radius_all(10)
 	frame.add_theme_stylebox_override("panel", fsb)
 	frame.visible = false  # 未连接时折叠成状态胶囊，连接后才展开画面区
@@ -323,7 +323,7 @@ func _build_cam_window(layer: CanvasLayer) -> void:
 	stick.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	stick.add_theme_font_override("font", call("_ui_font_regular"))
 	stick.add_theme_font_size_override("font_size", UIStyle.SIZE_CAPTION)
-	stick.add_theme_color_override("font_color", Color(0.55, 0.85, 0.95))
+	stick.add_theme_color_override("font_color", RunnerData.PALETTE["horizon"])
 	frame.add_child(stick)
 
 func _set_cam_dot(c: Color) -> void:

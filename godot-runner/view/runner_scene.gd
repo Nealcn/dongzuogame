@@ -305,16 +305,16 @@ func _is_future() -> bool:
 func _kind_color(kind: String) -> Color:
 	# 未来主题的泥坑是品红能量坑：与蓝色水洼/蓝色能量墙拉开，语义仍是「跳」
 	if _is_future() and kind == "mudpit":
-		return Color(0.86, 0.42, 0.86)
+		return RunnerData.PALETTE["punch_purple"]
 	return KIND_COLORS[kind]
 
 func _shadow_tint_for(c: Color) -> Color:
 	# 阴影色随材质类别走：绿叶偏青蓝、暖色物体暖阴影、冷色/灰保持蓝紫
 	if c.g > c.r and c.g >= c.b:
-		return Color(0.46, 0.60, 0.74)
+		return RunnerData.PALETTE["sky"]
 	if c.r > c.b + 0.08:
-		return Color(0.72, 0.58, 0.64)
-	return Color(0.58, 0.64, 0.98)
+		return RunnerData.PALETTE["dirt"]
+	return RunnerData.PALETTE["punch_purple"]
 
 func mat(c: Color, outline := 0.0, emission := Color(0, 0, 0), tex: Texture2D = null, alpha_cutoff := 0.0, surface := "") -> ShaderMaterial:
 	# toon 色阶材质（带缓存，路段/道具共用）；outline>0 时加反转外壳描边
@@ -381,7 +381,7 @@ func _stylize(node: Node, outline := 0.012) -> void:
 				var sm := src as StandardMaterial3D
 				var c: Color = KENNEY_RECOLOR.get(sm.resource_name, sm.albedo_color)
 				if sm.albedo_texture != null:
-					c = Color(1.0, 0.97, 0.92)  # colormap/树皮/叶贴图暖色校正
+					c = RunnerData.PALETTE["cream"]  # colormap/树皮/叶贴图暖色校正
 				var nm := sm.resource_name
 				var is_leaf: bool = nm.begins_with("Leaves") or nm.begins_with("Flowers") or nm == "Grass"
 				var tex: Texture2D = sm.albedo_texture
@@ -589,20 +589,20 @@ func _ready() -> void:
 	var sky := Sky.new()
 	var sm := ProceduralSkyMaterial.new()
 	if future:  # 深蓝夜空
-		sm.sky_top_color = Color(0.015, 0.05, 0.16)
-		sm.sky_horizon_color = Color(0.08, 0.2, 0.42)
-		sm.ground_bottom_color = Color(0.02, 0.05, 0.12)
-		sm.ground_horizon_color = Color(0.08, 0.2, 0.42)
+		sm.sky_top_color = RunnerData.PALETTE["slate"]
+		sm.sky_horizon_color = RunnerData.PALETTE["slate"]
+		sm.ground_bottom_color = RunnerData.PALETTE["slate"]
+		sm.ground_horizon_color = RunnerData.PALETTE["slate"]
 	else:
 		sm.sky_top_color = PALETTE["sky"]
 		sm.sky_horizon_color = PALETTE["horizon"]
-		sm.ground_bottom_color = Color(0.34, 0.52, 0.34)
+		sm.ground_bottom_color = RunnerData.PALETTE["grass"]
 		sm.ground_horizon_color = PALETTE["horizon"]
 	sm.sun_angle_max = 30.0
 	sky.sky_material = sm
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.42, 0.58, 1.0) if future else Color(0.72, 0.82, 1.0)
+	env.ambient_light_color = RunnerData.PALETTE["sky"] if future else RunnerData.PALETTE["horizon"]
 	# 六技调色（v28）：饱和度 >=1.0 治偏灰、亮度回 1.0、环境光抬升；
 	# 人物色阶靠 toon/MToon 自身分档，ambient 0.24 不再冲淡（旧 0.12 画面发脏）
 	env.ambient_light_energy = 0.26 if future else 0.24
@@ -616,7 +616,7 @@ func _ready() -> void:
 	# 雾会被静默关闭（此前正是如此）。
 	env.fog_enabled = true
 	env.fog_mode = Environment.FOG_MODE_DEPTH
-	env.fog_light_color = Color(0.06, 0.16, 0.38) if future else PALETTE["horizon"]
+	env.fog_light_color = RunnerData.PALETTE["slate"] if future else PALETTE["horizon"]
 	env.fog_light_energy = 1.0
 	env.fog_sun_scatter = 0.15
 	env.fog_density = 0.0
@@ -638,7 +638,7 @@ func _ready() -> void:
 	sun.rotation_degrees = Vector3(-52, -32, 0)
 	sun.shadow_enabled = not record2p  # 录制软件渲染关阴影贴图，实机开
 	sun.light_energy = 0.72 if future else 0.90
-	sun.light_color = Color(0.75, 0.85, 1.0) if future else Color(1.0, 0.96, 0.89)
+	sun.light_color = RunnerData.PALETTE["horizon"] if future else RunnerData.PALETTE["cream"]
 	sun.shadow_opacity = 0.70  # 柔和阴影：不压死黑，保留地面纹理
 	sun.shadow_bias = 0.3
 	sun.shadow_normal_bias = 0.6
@@ -661,7 +661,7 @@ func _ready() -> void:
 	add_child(cam)
 	# --- 草地与土路分段 ---
 	box(self, Vector3(140, 0.1, 180), Vector3(0, -0.08, -70),
-		Color(0.05, 0.1, 0.22) if future else PALETTE["grass"], 0.0,
+		RunnerData.PALETTE["slate"] if future else PALETTE["grass"], 0.0,
 		"slate" if future else "grass")
 	for i in range(30 if split_view else 42):
 		var seg := Node3D.new()
@@ -669,14 +669,14 @@ func _ready() -> void:
 		add_child(seg)
 		if future:
 			_batch_box(seg, Vector3(3.4, 0.09, 4.0), Vector3(0, -0.045, 0),  # 路面顶 y=0，与鞋底基准一致
-				mat(PALETTE["slate"] if i % 2 == 0 else Color(0.22, 0.27, 0.38), 0.0, Color(0,0,0), null, 0.0, "slate"))
-			_batch_box(seg, Vector3(0.16, 0.1, 4.0), Vector3(-1.62, -0.05, 0), mat(Color(0.98, 0.78, 0.12)))
-			_batch_box(seg, Vector3(0.16, 0.1, 4.0), Vector3(1.62, -0.05, 0), mat(Color(0.98, 0.78, 0.12)))
-			var gm := mat(Color(0.15, 0.6, 1.0), 0.0, Color(0.1, 0.55, 1.0))
+				mat(PALETTE["slate"] if i % 2 == 0 else RunnerData.PALETTE["slate"], 0.0, Color(0,0,0), null, 0.0, "slate"))
+			_batch_box(seg, Vector3(0.16, 0.1, 4.0), Vector3(-1.62, -0.05, 0), mat(RunnerData.PALETTE["star_gold"]))
+			_batch_box(seg, Vector3(0.16, 0.1, 4.0), Vector3(1.62, -0.05, 0), mat(RunnerData.PALETTE["star_gold"]))
+			var gm := mat(RunnerData.PALETTE["knee_blue"], 0.0, RunnerData.PALETTE["knee_blue"])
 			_batch_box(seg, Vector3(0.07, 0.11, 4.0), Vector3(-1.86, -0.055, 0), gm)
 			_batch_box(seg, Vector3(0.07, 0.11, 4.0), Vector3(1.86, -0.055, 0), gm)
 			if i % 2 == 0:
-				_batch_box(seg, Vector3(0.14, 0.1, 1.6), Vector3(0, -0.04, 0), mat(Color(0.62, 0.68, 0.78)))
+				_batch_box(seg, Vector3(0.14, 0.1, 1.6), Vector3(0, -0.04, 0), mat(RunnerData.PALETTE["horizon"]))
 		else:
 			_batch_box(seg, Vector3(3.4, 0.09, 4.0), Vector3(0, -0.045, 0),  # 路面顶 y=0，与鞋底基准一致
 				mat(PALETTE["dirt"] if i % 2 == 0 else PALETTE["dirt_dark"], 0.0, Color(0,0,0), null, 0.0, "dirt"))
@@ -685,7 +685,7 @@ func _ready() -> void:
 			_batch_box(seg, Vector3(0.18, 0.1, 4.0), Vector3(1.78, -0.05, 0),
 				mat(PALETTE["cream"], 0.0, Color(0,0,0), null, 0.0, "dirt"))
 			if i % 2 == 0:
-				_batch_box(seg, Vector3(0.16, 0.1, 1.6), Vector3(0, -0.04, 0), mat(Color(0.9, 0.88, 0.82)))
+				_batch_box(seg, Vector3(0.16, 0.1, 1.6), Vector3(0, -0.04, 0), mat(RunnerData.PALETTE["cream"]))
 		movers.append(seg)
 	if split_view:
 		_build_median()
@@ -785,7 +785,7 @@ func _ready() -> void:
 	# 拉近到 (-1.1,2.0,3.9)、放宽 range 与衰减，全身照度均匀
 	fill.position = Vector3(-1.1, 2.0, 3.9)
 	fill.light_energy = 0.15  # 放宽 range/衰减后能量大幅上升，压回接近原来的贡献
-	fill.light_color = Color(0.8, 0.9, 1.0) if future else Color(1.0, 0.94, 0.86)  # 人物 rim/补光适配夜景
+	fill.light_color = RunnerData.PALETTE["horizon"] if future else RunnerData.PALETTE["cream"]  # 人物 rim/补光适配夜景
 	fill.omni_range = 6.0
 	fill.omni_attenuation = 1.15
 	fill.shadow_enabled = false
@@ -802,7 +802,7 @@ func _ready() -> void:
 	gt.fill_from = Vector2(0.5, 0.5)
 	gt.fill_to = Vector2(1.0, 0.5)
 	var grad := Gradient.new()
-	grad.set_color(0, Color(0.05, 0.04, 0.1, 1.0))  # alpha 走材质 albedo_color，避免每帧改渐变纹理重传
+	grad.set_color(0, RunnerData.PALETTE["slate"])  # alpha 走材质 albedo_color，避免每帧改渐变纹理重传
 	grad.set_color(1, Color(0.08, 0.06, 0.12, 0.0))
 	gt.gradient = grad
 	gt.width = 128
@@ -840,7 +840,7 @@ func _ready() -> void:
 		add_child(fb)
 		foot_blobs.append(fb)
 	glide_board = box(self, Vector3(0.85, 0.08, 1.75), Vector3(0, 0.04, 2.4),
-		Color(0.3, 0.85, 0.95), 0.02)
+		RunnerData.PALETTE["neon"], 0.02)
 	glide_board.visible = false
 	call("_build_dust")
 	call("_build_ambient_particles")
@@ -903,7 +903,7 @@ func _cam_play_pitch() -> float:
 
 func _player_accent() -> Color:
 	# P1 柔和蓝 / P2 柔和橙，与奶油色场景协调
-	return Color(0.35, 0.62, 0.95) if player_id == 0 else Color(0.98, 0.58, 0.28)
+	return RunnerData.PALETTE["sky"] if player_id == 0 else RunnerData.PALETTE["jump_orange"]
 
 func _build_median() -> void:
 	# 双人分隔做进世界：内侧中央隔离带（奶油路缘 + 绿化带 + 彩旗杆），
@@ -916,36 +916,36 @@ func _build_median() -> void:
 		return
 	# 连续路缘 + 木栏（静态长条，运动感由绿化带色段和彩旗提供）
 	box(self, Vector3(0.3, 0.13, 140), Vector3(inner * 2.06, 0.02, -62),
-		Color(0.92, 0.88, 0.78))
+		RunnerData.PALETTE["cream"])
 	box(self, Vector3(0.09, 0.09, 140), Vector3(inner * 2.42, 0.72, -62),
-		Color(0.72, 0.55, 0.38))
+		RunnerData.PALETTE["dirt_dark"])
 	box(self, Vector3(0.09, 0.09, 140), Vector3(inner * 2.42, 0.46, -62),
-		Color(0.78, 0.62, 0.44))
+		RunnerData.PALETTE["dirt"])
 	for i in range(33):
 		var seg := Node3D.new()
 		seg.position.z = 4.0 - i * 4.0
 		seg.set_meta("wrap", 132.0)
 		add_child(seg)
 		_batch_box(seg, Vector3(0.62, 0.52, 3.92), Vector3(inner * 2.42, 0.27, 0),
-			mat(Color(0.32, 0.58, 0.34) if i % 2 == 0 else Color(0.38, 0.64, 0.36)))
+			mat(RunnerData.PALETTE["grass"] if i % 2 == 0 else RunnerData.PALETTE["grass"]))
 		_batch_box(seg, Vector3(0.5, 0.14, 3.92), Vector3(inner * 2.42, 0.58, 0),
-			mat(Color(0.45, 0.7, 0.4) if i % 2 == 0 else Color(0.5, 0.74, 0.42)))
+			mat(RunnerData.PALETTE["grass"] if i % 2 == 0 else RunnerData.PALETTE["dirt_dark"]))
 		if i % 4 == 0:
 			# 彩旗杆：玩家区分色与奶油色交替
 			_batch_box(seg, Vector3(0.07, 1.05, 0.07), Vector3(inner * 2.42, 0.85, 0),
-				mat(Color(0.94, 0.9, 0.8)))
+				mat(RunnerData.PALETTE["cream"]))
 			_batch_box(seg, Vector3(0.44, 0.27, 0.04),
 				Vector3(inner * 2.42 - inner * 0.25, 1.22, 0),
-				mat(accent if (i / 4) % 2 == 0 else Color(0.98, 0.94, 0.84)))
+				mat(accent if (i / 4) % 2 == 0 else RunnerData.PALETTE["cream"]))
 		movers.append(seg)
 	# 外侧路缘与木栏：双人时外缘此前是空草地，跑道只有内侧有边界（RULES §11 两侧护栏）
 	var outer := -inner
 	box(self, Vector3(0.3, 0.13, 140), Vector3(outer * 2.06, 0.02, -62),
-		Color(0.92, 0.88, 0.78))
+		RunnerData.PALETTE["cream"])
 	box(self, Vector3(0.09, 0.09, 140), Vector3(outer * 2.42, 0.72, -62),
-		Color(0.72, 0.55, 0.38))
+		RunnerData.PALETTE["dirt_dark"])
 	box(self, Vector3(0.09, 0.09, 140), Vector3(outer * 2.42, 0.46, -62),
-		Color(0.78, 0.62, 0.44))
+		RunnerData.PALETTE["dirt"])
 
 const ENERGY_WALL := preload("res://assets/shaders/energy_wall.gdshader")
 
@@ -969,8 +969,8 @@ func _build_energy_wall(x: float) -> void:
 	add_child(wall)
 	for yy in [0.18, 2.78]:
 		var rail := box(self, Vector3(0.1, 0.1, 128), Vector3(x, yy, -68),
-			Color(0.2, 0.65, 1.0))
-		rail.material_override = mat(Color(0.2, 0.65, 1.0), 0.0, Color(0.1, 0.55, 1.0))
+			RunnerData.PALETTE["knee_blue"])
+		rail.material_override = mat(RunnerData.PALETTE["knee_blue"], 0.0, RunnerData.PALETTE["knee_blue"])
 	# 能量墙立柱（分段感，概念图里的竖框）
 	for i in range(16):
 		var seg := Node3D.new()
@@ -978,23 +978,23 @@ func _build_energy_wall(x: float) -> void:
 		seg.set_meta("wrap", 128.0)
 		add_child(seg)
 		_batch_box(seg, Vector3(0.09, 2.7, 0.09), Vector3(x, 1.45, 0),
-			mat(Color(0.55, 0.85, 1.0), 0.0, Color(0.2, 0.6, 1.0)))
+			mat(RunnerData.PALETTE["horizon"], 0.0, RunnerData.PALETTE["knee_blue"]))
 		movers.append(seg)
 
 func _build_guardrail_side(side: float) -> void:
 	# 发光护栏：双层横杆（上蓝光下黄）+ 立柱，沿赛道滚动
 	for yy in [0.95, 0.55]:
 		var rail := box(self, Vector3(0.08, 0.08, 128), Vector3(side * 2.35, yy, -68),
-			Color(0.2, 0.65, 1.0) if yy > 0.7 else Color(0.98, 0.78, 0.12))
+			RunnerData.PALETTE["knee_blue"] if yy > 0.7 else RunnerData.PALETTE["star_gold"])
 		if yy > 0.7:
-			rail.material_override = mat(Color(0.2, 0.65, 1.0), 0.0, Color(0.1, 0.55, 1.0))
+			rail.material_override = mat(RunnerData.PALETTE["knee_blue"], 0.0, RunnerData.PALETTE["knee_blue"])
 	for i in range(24):
 		var seg := Node3D.new()
 		seg.position.z = 4.0 - i * 5.6
 		seg.set_meta("wrap", 134.4)
 		add_child(seg)
 		_batch_box(seg, Vector3(0.09, 1.0, 0.09), Vector3(side * 2.35, 0.5, 0),
-			mat(Color(0.75, 0.8, 0.88)))
+			mat(RunnerData.PALETTE["horizon"]))
 		movers.append(seg)
 
 func _build_guardrails() -> void:
@@ -1012,14 +1012,14 @@ func _build_future_props() -> void:
 			match (i + (0 if side < 0 else 1)) % 3:
 				0:  # 灯柱：灰柱 + 蓝光头
 					box(tr, Vector3(0.16, 3.4, 0.16), Vector3(0, 1.7, 0),
-						Color(0.55, 0.6, 0.68))
+						RunnerData.PALETTE["sky"])
 					var head := box(tr, Vector3(0.5, 0.14, 0.24),
-						Vector3(-side * 0.3, 3.45, 0), Color(0.3, 0.75, 1.0))
-					head.material_override = mat(Color(0.3, 0.75, 1.0), 0.0,
-						Color(0.15, 0.6, 1.0))
+						Vector3(-side * 0.3, 3.45, 0), RunnerData.PALETTE["neon"])
+					head.material_override = mat(RunnerData.PALETTE["neon"], 0.0,
+						RunnerData.PALETTE["knee_blue"])
 				1:  # 全息广告牌：能量墙材质小片
 					box(tr, Vector3(0.12, 1.1, 0.12), Vector3(0, 0.55, 0),
-						Color(0.5, 0.55, 0.62))
+						RunnerData.PALETTE["dirt_dark"])
 					var holo := _energy_wall_mesh(1.7, 1.15)
 					holo.position = Vector3(0, 1.85, 0)
 					holo.rotation_degrees.y = 24.0 * side
@@ -1032,8 +1032,8 @@ func _build_future_props() -> void:
 					tm.rings = 24
 					tm.ring_segments = 8
 					ring.mesh = tm
-					ring.material_override = mat(Color(0.2, 0.7, 1.0), 0.0,
-						Color(0.1, 0.55, 1.0))
+					ring.material_override = mat(RunnerData.PALETTE["neon"], 0.0,
+						RunnerData.PALETTE["knee_blue"])
 					ring.position = Vector3(0, 2.1, 0)
 					ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 					tr.add_child(ring)
@@ -1058,10 +1058,10 @@ func _build_city_skyline() -> void:
 			wins.append(Transform3D(Basis.IDENTITY,
 				Vector3(bx + rng.randf_range(-bw * 0.35, bw * 0.35), rng.randf_range(1.5, bh - 1.0),
 					bz + 2.05)))
-	_add_multimesh(_unit_box(), bodies, mat(Color(0.04, 0.09, 0.2)))
+	_add_multimesh(_unit_box(), bodies, mat(RunnerData.PALETTE["slate"]))
 	var win_mesh := BoxMesh.new()
 	win_mesh.size = Vector3(0.34, 0.34, 0.1)
-	_add_multimesh(win_mesh, wins, mat(Color(0.55, 0.85, 1.0), 0.0, Color(0.3, 0.65, 1.0)))
+	_add_multimesh(win_mesh, wins, mat(RunnerData.PALETTE["horizon"], 0.0, RunnerData.PALETTE["knee_blue"]))
 	var stars: Array = []
 	for i in range(90):  # 星空
 		var sr := rng.randf_range(0.06, 0.16)
@@ -1072,7 +1072,7 @@ func _build_city_skyline() -> void:
 	star_mesh.height = 2.0
 	star_mesh.radial_segments = 8
 	star_mesh.rings = 4
-	_add_multimesh(star_mesh, stars, mat(Color(0.9, 0.95, 1.0), 0.0, Color(0.8, 0.9, 1.0)))
+	_add_multimesh(star_mesh, stars, mat(RunnerData.PALETTE["horizon"], 0.0, RunnerData.PALETTE["horizon"]))
 
 func _unit_box() -> BoxMesh:
 	var b := BoxMesh.new()
@@ -1142,19 +1142,19 @@ func _house_detail(parent: Node3D, bname: String, brot: float) -> void:
 	var roof_y: float = {"building-type-a": 0.8, "building-type-b": 1.08,
 		"building-type-c": 0.98}[bname]
 	box(d, Vector3(0.17, 0.42, 0.17), Vector3(0.34, roof_y + 0.1, -0.12),
-		Color(0.72, 0.36, 0.28), 0.008)  # 烟囱
+		RunnerData.PALETTE["wood"], 0.008)  # 烟囱
 	box(d, Vector3(0.23, 0.07, 0.23), Vector3(0.34, roof_y + 0.33, -0.12),
-		Color(0.5, 0.28, 0.22), 0.008)  # 烟囱帽
+		RunnerData.PALETTE["wood"], 0.008)  # 烟囱帽
 	for wx in [-0.34, 0.34]:  # 窗框 + 暖光玻璃
 		box(d, Vector3(0.3, 0.36, 0.05), Vector3(wx, 0.46, 0.52),
-			Color(0.97, 0.94, 0.88), 0.006)
+			RunnerData.PALETTE["cream"], 0.006)
 		box(d, Vector3(0.23, 0.29, 0.06), Vector3(wx, 0.46, 0.52),
-			Color(0.62, 0.82, 0.95), 0.0)
+			RunnerData.PALETTE["horizon"], 0.0)
 		box(d, Vector3(0.34, 0.05, 0.1), Vector3(wx, 0.26, 0.54),
-			Color(0.55, 0.4, 0.28), 0.006)  # 窗台
+			RunnerData.PALETTE["wood"], 0.006)  # 窗台
 	box(d, Vector3(0.28, 0.62, 0.05), Vector3(0, 0.31, 0.52),
-		Color(0.45, 0.3, 0.2), 0.008)  # 门
-	ball(d, 0.035, Vector3(0.09, 0.31, 0.56), Color(0.95, 0.78, 0.3))  # 门把手
+		RunnerData.PALETTE["wood"], 0.008)  # 门
+	ball(d, 0.035, Vector3(0.09, 0.31, 0.56), RunnerData.PALETTE["star_gold"])  # 门把手
 	# 房子细节不单独投阴影（房体本身已投），省阴影通道 draw
 	for ch in d.get_children():
 		if ch is MeshInstance3D:
@@ -1163,9 +1163,9 @@ func _house_detail(parent: Node3D, bname: String, brot: float) -> void:
 func _build_hills_clouds() -> void:
 	# 三层剪影山：远浅近深三排扁锥（压扁 z 做剪影感），颜色取色板蓝绿梯度
 	var layers := [
-		{"z": -118.0, "h": 17.0, "r": 30.0, "c": Color(0.55, 0.72, 0.78), "n": 6, "x0": -78.0, "dx": 30.0},
-		{"z": -102.0, "h": 13.0, "r": 24.0, "c": Color(0.38, 0.62, 0.62), "n": 7, "x0": -72.0, "dx": 24.0},
-		{"z": -88.0, "h": 9.0, "r": 18.0, "c": Color(0.28, 0.55, 0.45), "n": 8, "x0": -66.0, "dx": 19.0}]
+		{"z": -118.0, "h": 17.0, "r": 30.0, "c": RunnerData.PALETTE["sky"], "n": 6, "x0": -78.0, "dx": 30.0},
+		{"z": -102.0, "h": 13.0, "r": 24.0, "c": RunnerData.PALETTE["sky"], "n": 7, "x0": -72.0, "dx": 24.0},
+		{"z": -88.0, "h": 9.0, "r": 18.0, "c": RunnerData.PALETTE["grass"], "n": 8, "x0": -66.0, "dx": 19.0}]
 	for li in range(layers.size()):
 		var L: Dictionary = layers[li]
 		for i in range(int(L["n"])):
@@ -1180,12 +1180,12 @@ func _build_hills_clouds() -> void:
 		cl.position = Vector3(-42.0 + i * 14.0 + rng.randf_range(-3, 3),
 			rng.randf_range(15, 21), rng.randf_range(-92, -60))
 		add_child(cl)
-		var cw := Color(0.98, 0.99, 1.0)
+		var cw := RunnerData.PALETTE["cream"]
 		var b1 := ball(cl, 2.6, Vector3.ZERO, cw)
 		b1.scale.y = 0.45
 		var b2 := ball(cl, 1.9, Vector3(2.4, -0.25, 0), cw)
 		b2.scale.y = 0.45
-		var b3 := ball(cl, 1.7, Vector3(-2.3, -0.3, 0), Color(0.92, 0.95, 0.98))
+		var b3 := ball(cl, 1.7, Vector3(-2.3, -0.3, 0), RunnerData.PALETTE["horizon"])
 		b3.scale.y = 0.45
 		box(cl, Vector3(6.4, 0.55, 2.6), Vector3(0, -0.75, 0), cw)  # 扁底
 		for ch in cl.get_children():
@@ -1198,7 +1198,7 @@ func _white_card(accent: Color, radius := 18) -> StyleBoxFlat:
 	sb.set_corner_radius_all(radius)
 	sb.border_width_bottom = 5
 	sb.border_color = accent
-	sb.shadow_color = Color(0.1, 0.2, 0.35, 0.22)
+	sb.shadow_color = Color(RunnerData.PALETTE["slate"], 0.22)
 	sb.shadow_size = 6
 	sb.shadow_offset = Vector2(0, 3)
 	sb.content_margin_left = 18
@@ -1219,18 +1219,18 @@ func _spawn_obstacle(kind: String, z: float) -> void:
 	var fut := _is_future()
 	match kind:
 		"mudpit":  # 污泥坑：宽深棕泥+气泡，跳过去（区别于高抬腿浅水洼）；未来=品红能量坑
-			var mud := cyl(ob, 1.55, 0.09, Vector3(0, -0.025, 0), Color(0.55, 0.12, 0.55) if fut else Color(0.40, 0.27, 0.15), 0.0, "mud")
+			var mud := cyl(ob, 1.55, 0.09, Vector3(0, -0.025, 0), RunnerData.PALETTE["slate"] if fut else RunnerData.PALETTE["wood"], 0.0, "mud")
 			mud.scale = Vector3(1.25, 1, 1.05)
-			var mud2 := cyl(ob, 1.15, 0.1, Vector3(0.15, -0.02, 0.1), Color(0.82, 0.32, 0.82) if fut else Color(0.50, 0.36, 0.20), 0.0, "mud")
+			var mud2 := cyl(ob, 1.15, 0.1, Vector3(0.15, -0.02, 0.1), RunnerData.PALETTE["punch_purple"] if fut else RunnerData.PALETTE["wood"], 0.0, "mud")
 			mud2.scale = Vector3(1.2, 1, 0.95)
 			for j in range(7):
 				ball(ob, rng.randf_range(0.09, 0.2),
 					Vector3(rng.randf_range(-1.4, 1.4), 0.03, rng.randf_range(-1.1, 1.1)),
-					Color(0.95, 0.62, 0.95) if fut else Color(0.55, 0.4, 0.24))
+					RunnerData.PALETTE["cream"] if fut else RunnerData.PALETTE["wood"])
 			for j in range(10):  # 泥边石块
 				var a := j * TAU / 10
 				ball(ob, 0.16, Vector3(cos(a) * 1.95, 0.02, sin(a) * 1.6),
-					Color(0.55, 0.45, 0.6) if fut else Color(0.5, 0.42, 0.34), 0.015)
+					RunnerData.PALETTE["dirt_dark"] if fut else RunnerData.PALETTE["wood"], 0.015)
 			# 水光圈：环状放在泥坑外沿（不再叠在泥面上，避免半透明排序闪烁）
 			var sheen := MeshInstance3D.new()
 			var tm := TorusMesh.new()
@@ -1239,22 +1239,22 @@ func _spawn_obstacle(kind: String, z: float) -> void:
 			tm.rings = 20
 			tm.ring_segments = 6
 			sheen.mesh = tm
-			sheen.material_override = mat(Color(0.95, 0.55, 0.95, 0.55) if fut else Color(0.4, 0.68, 0.98, 0.5))
+			sheen.material_override = mat(Color(RunnerData.PALETTE["punch_purple"], 0.55) if fut else Color(RunnerData.PALETTE["sky"], 0.5))
 			sheen.position = Vector3(0, 0.025, 0)
 			sheen.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			ob.add_child(sheen)
 		"bar":
 			var b := cyl(ob, 0.13, 3.0, Vector3(0, 1.86, 0),
-				Color(1.0, 0.3, 0.45) if fut else Color(0.9, 0.26, 0.22), 0.02)
+				RunnerData.PALETTE["squat_red"] if fut else RunnerData.PALETTE["squat_red"], 0.02)
 			if fut:  # 能量横杆：自发光
-				b.material_override = mat(Color(1.0, 0.3, 0.45), 0.0, Color(1.0, 0.2, 0.4))
+				b.material_override = mat(RunnerData.PALETTE["squat_red"], 0.0, RunnerData.PALETTE["squat_red"])
 			b.rotation_degrees.z = 90
 			for j in range(4):
 				var ring := cyl(ob, 0.145, 0.32, Vector3(-1.05 + j * 0.7, 1.86, 0),
-					Color(0.97, 0.95, 0.9), 0.015)
+					RunnerData.PALETTE["cream"], 0.015)
 				ring.rotation_degrees.z = 90
-			cyl(ob, 0.09, 1.95, Vector3(-1.42, 0.97, 0), Color(0.5, 0.36, 0.24), 0.015)
-			cyl(ob, 0.09, 1.95, Vector3(1.42, 0.97, 0), Color(0.5, 0.36, 0.24), 0.015)
+			cyl(ob, 0.09, 1.95, Vector3(-1.42, 0.97, 0), RunnerData.PALETTE["wood"], 0.015)
+			cyl(ob, 0.09, 1.95, Vector3(1.42, 0.97, 0), RunnerData.PALETTE["wood"], 0.015)
 		"brick":
 			# 紫砖主体（v28 拳=紫，与跳=橙区分；编码色两主题一致 RULES §11），
 			# 未来全息感靠自发光 + 蓝色网格线
@@ -1262,16 +1262,16 @@ func _spawn_obstacle(kind: String, z: float) -> void:
 				PALETTE["punch_purple"], 0.025, "brick")
 			if fut:
 				wall_box.material_override = mat(PALETTE["punch_purple"], 0.0,
-					Color(0.55, 0.28, 0.95), null, 0.0, "brick")
+					RunnerData.PALETTE["punch_purple"], null, 0.0, "brick")
 			for r in range(4):
 				box(ob, Vector3(2.52, 0.09, 0.44), Vector3(0, 0.28 + r * 0.48, 0),
-					Color(0.4, 0.8, 1.0) if fut else Color(0.44, 0.25, 0.74))
+					RunnerData.PALETTE["sky"] if fut else RunnerData.PALETTE["punch_purple"])
 			for r in range(4):
 				for c in range(3):
 					box(ob, Vector3(0.09, 0.4, 0.44),
 						Vector3(-0.82 + c * 0.82 + (0.41 if r % 2 else 0.0), 0.52 + r * 0.48, 0),
-						Color(0.4, 0.8, 1.0) if fut else Color(0.44, 0.25, 0.74))
-			var target := cyl(ob, 0.34, 0.06, Vector3(0, 1.05, 0.24), Color(0.97, 0.9, 0.75))
+						RunnerData.PALETTE["sky"] if fut else RunnerData.PALETTE["punch_purple"])
+			var target := cyl(ob, 0.34, 0.06, Vector3(0, 1.05, 0.24), RunnerData.PALETTE["cream"])
 			target.rotation_degrees.x = 90
 			var dot := cyl(ob, 0.16, 0.07, Vector3(0, 1.05, 0.24), PALETTE["star_gold"], 0.012)
 			dot.rotation_degrees.x = 90
@@ -1281,28 +1281,28 @@ func _spawn_obstacle(kind: String, z: float) -> void:
 			st.name = "StarSpin"
 			ob.add_child(st)
 			star_spins.append(st)  # 缓存引用，热路径不再 get_meta/get_node_or_null
-			var core := ball(st, 0.42, Vector3.ZERO, Color(0.99, 0.8, 0.18), 0.02, Color(1.0, 0.75, 0.15))
+			var core := ball(st, 0.42, Vector3.ZERO, RunnerData.PALETTE["star_gold"], 0.02, RunnerData.PALETTE["star_gold"])
 			core.scale = Vector3(1, 1, 0.4)
 			for j in range(5):
 				var a := -PI / 2 + j * TAU / 5
 				var spike := cone(st, 0.2, 0.62,
-					Vector3(cos(a) * 0.52, sin(a) * 0.52, 0), Color(0.99, 0.8, 0.18), 0.02, Color(1.0, 0.75, 0.15))
+					Vector3(cos(a) * 0.52, sin(a) * 0.52, 0), RunnerData.PALETTE["star_gold"], 0.02, RunnerData.PALETTE["star_gold"])
 				spike.rotation_degrees.z = rad_to_deg(a) - 90
 				spike.scale.z = 0.4
 		"beam":
 			var beam_top := box(ob, Vector3(0.55, 0.14, 4.6), Vector3(0, 0.62, 0),
-				Color(0.15, 0.9, 0.85) if fut else PALETTE["balance_teal"], 0.02, "dirt")
+				RunnerData.PALETTE["balance_teal"] if fut else PALETTE["balance_teal"], 0.02, "dirt")
 			if fut:
-				beam_top.material_override = mat(Color(0.15, 0.9, 0.85), 0.0,
-					Color(0.05, 0.7, 0.65))
-			box(ob, Vector3(0.7, 0.55, 0.5), Vector3(0, 0.28, -1.9), Color(0.16, 0.56, 0.54), 0.02)
-			box(ob, Vector3(0.7, 0.55, 0.5), Vector3(0, 0.28, 1.9), Color(0.16, 0.56, 0.54), 0.02)
+				beam_top.material_override = mat(RunnerData.PALETTE["balance_teal"], 0.0,
+					RunnerData.PALETTE["balance_teal"])
+			box(ob, Vector3(0.7, 0.55, 0.5), Vector3(0, 0.28, -1.9), RunnerData.PALETTE["grass"], 0.02)
+			box(ob, Vector3(0.7, 0.55, 0.5), Vector3(0, 0.28, 1.9), RunnerData.PALETTE["grass"], 0.02)
 			box(ob, Vector3(3.2, 0.06, 5.2), Vector3(0, -0.02, 0),
-				Color(0.3, 0.62, 0.88, 0.75))
+				Color(RunnerData.PALETTE["sky"], 0.75))
 		"puddle":
-			var p := cyl(ob, 1.35, 0.07, Vector3(0, -0.015, 0), Color(0.22, 0.62, 1.0, 0.82), 0.0, "water")
+			var p := cyl(ob, 1.35, 0.07, Vector3(0, -0.015, 0), Color(RunnerData.PALETTE["knee_blue"], 0.82), 0.0, "water")
 			p.scale = Vector3(1.15, 1, 0.72)
-			var p2 := cyl(ob, 0.7, 0.08, Vector3(-0.35, -0.01, 0.15), Color(0.62, 0.84, 0.96))
+			var p2 := cyl(ob, 0.7, 0.08, Vector3(-0.35, -0.01, 0.15), RunnerData.PALETTE["horizon"])
 			p2.scale = Vector3(1.2, 1, 0.6)
 	# 本体节点（色垫/徽章/标签之前）：结算后隐藏，避免砖墙/金星/平衡木穿过人物
 	ob.set_meta("body_nodes", ob.get_children())
@@ -1361,7 +1361,7 @@ func _spawn_obstacle(kind: String, z: float) -> void:
 	lab.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	lab.modulate = _kind_color(kind)
 	lab.outline_size = 18
-	lab.outline_modulate = Color(0.08, 0.14, 0.3)
+	lab.outline_modulate = RunnerData.PALETTE["slate"]
 	lab.visible = false  # v30：正式跑酷不显示文字标签，教学时打开
 	ob.add_child(lab)
 	ob.set_meta("label", lab)
@@ -1381,10 +1381,10 @@ func _load_avatar_model() -> void:
 	# Quaternius Casual 材质校正为运动配色（镜像文件材质色压暗）
 	avatar.material_palette = {}
 	if sel_idx in [2, 3]:
-		avatar.material_palette = {"Skin": Color(0.96, 0.76, 0.62),
-			"Hair": Color(0.32, 0.20, 0.14),
-			"Shirt": Color(0.98, 0.45, 0.42) if sel_idx == 2 else Color(0.20, 0.62, 0.72),
-			"Pants": Color(0.25, 0.32, 0.55), "Belt": Color(0.45, 0.30, 0.18)}
+		avatar.material_palette = {"Skin": RunnerData.PALETTE["cream"],
+			"Hair": RunnerData.PALETTE["slate"],
+			"Shirt": RunnerData.PALETTE["squat_red"] if sel_idx == 2 else RunnerData.PALETTE["sky"],
+			"Pants": RunnerData.PALETTE["slate"], "Belt": RunnerData.PALETTE["wood"]}
 	avatar.load_model(MODEL_PATHS[sel_idx])
 	avatar.scale = MODEL_SCALES[sel_idx]
 	ground_offset = 0.0  # 触地修正逐角色独立，切换不串

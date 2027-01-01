@@ -72,7 +72,7 @@ func _bar(x: float, y: float, w: float, label: String, value: float,
 	_txt(label, Vector2(x, y + 16), 16, host.MUTED)
 	var bx := x + 92.0
 	var bw := w - 190.0
-	_rect(Rect2(bx, y, bw, 16), Color(0.90, 0.92, 0.94), 8)
+	_rect(Rect2(bx, y, bw, 16), Palettes.UI["line"], 8)
 	var frac := clampf((value - vmin) / (vmax - vmin), 0.0, 1.0)
 	var hit := value >= thresh if thresh >= 0.0 else value <= thresh
 	_rect(Rect2(bx, y, maxf(bw * frac, 6.0), 16), host.GREEN if hit else host.ACCENT, 8)
@@ -90,23 +90,23 @@ func draw_all() -> void:
 	_txt("Esc 返回 · R 清空计数 · Tab 单/双人 · T 重启感知", Vector2(796, 54), 18, host.MUTED)
 	# 左：骨骼叠加
 	var panel := Rect2(40, 84, 600, 430)
-	_rect(panel, Color(0.10, 0.13, 0.18), 18)
-	_txt("骨骼叠加（绿左 · 橙右）", panel.position + Vector2(18, 34), 18, Color(0.85, 0.88, 0.92))
+	_rect(panel, Palettes.UI["ink"], 18)
+	_txt("骨骼叠加（绿左 · 橙右）", panel.position + Vector2(18, 34), 18, Palettes.UI["line"])
 	var view := Rect2(panel.position + Vector2(110, 40), Vector2(380, 320))
 	# 取景参考框：全身应完整落在框内
 	host.draw_rect(view, Color(1, 1, 1, 0.25), false, 2.0)
 	_draw_skeleton(view, 1, 0.45)
 	_draw_skeleton(view, 0, 1.0)
 	if host._debug(0).is_empty():
-		_txt_c("等待骨骼数据", panel.get_center().x, panel.get_center().y - 30, 26, Color(0.8, 0.84, 0.9))
-		_txt_c("站到镜头前约 1.5 米，全身入框", panel.get_center().x, panel.get_center().y + 8, 18, Color(0.65, 0.7, 0.78))
+		_txt_c("等待骨骼数据", panel.get_center().x, panel.get_center().y - 30, 26, Palettes.UI["line"])
+		_txt_c("站到镜头前约 1.5 米，全身入框", panel.get_center().x, panel.get_center().y + 8, 18, Palettes.UI["cover_taichi"])
 	# 站位 + 提示条（面板底部）：可执行提示 + 重试入口
 	var stance: Array = host._stance_hint()
 	_rect(Rect2(panel.position + Vector2(12, 368), Vector2(576, 52)), Color(1, 1, 1, 0.07), 12)
 	_txt(str(stance[0]), panel.position + Vector2(26, 390), 16,
-		Color(0.55, 0.95, 0.65) if stance[1] else Color(1.0, 0.78, 0.45))
+		Palettes.UI["green_soft"] if stance[1] else Palettes.UI["yellow"])
 	_txt(host._diagnosis_text(state, host._diagnostics(), bool(stance[1])),
-		panel.position + Vector2(26, 412), 16, Color(0.85, 0.88, 0.92))
+		panel.position + Vector2(26, 412), 16, Palettes.UI["line"])
 	host._retry_rect = Rect2(panel.position + Vector2(412, 376), Vector2(164, 36))
 	_rect(host._retry_rect, host.ACCENT, 18)
 	_txt_c("T 重启感知", host._retry_rect.get_center().x, host._retry_rect.get_center().y + 6, 16, Color.WHITE)

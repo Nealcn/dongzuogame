@@ -131,7 +131,7 @@ func _mat(c: Color, outline := 0.0, emission := Color(0, 0, 0)) -> ShaderMateria
 	var m := ShaderMaterial.new()
 	m.shader = TOON
 	m.set_shader_parameter("albedo_color", c)
-	m.set_shader_parameter("shadow_tint", Color(0.58, 0.64, 0.98))
+	m.set_shader_parameter("shadow_tint", Palettes.RHYTHM["periwinkle"])
 	if emission != Color(0, 0, 0):
 		m.set_shader_parameter("emission_color", emission)
 		m.set_shader_parameter("emission_energy", 1.4)
@@ -306,14 +306,14 @@ func _build_scene() -> void:
 	var sky := Sky.new()
 	var sm := ProceduralSkyMaterial.new()
 	sky_mat = sm
-	sm.sky_top_color = Color(0.30, 0.52, 0.88)
-	sm.sky_horizon_color = Color(0.98, 0.82, 0.72)
-	sm.ground_bottom_color = Color(0.35, 0.42, 0.55)
-	sm.ground_horizon_color = Color(0.98, 0.82, 0.72)
+	sm.sky_top_color = Palettes.RHYTHM["blue"]
+	sm.sky_horizon_color = Palettes.RHYTHM["peach"]
+	sm.ground_bottom_color = Palettes.RHYTHM["blue"]
+	sm.ground_horizon_color = Palettes.RHYTHM["peach"]
 	sky.sky_material = sm
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.70, 0.72, 1.0)
+	env.ambient_light_color = Palettes.RHYTHM["blue_pale"]
 	env.ambient_light_energy = 0.22
 	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
 	env.adjustment_enabled = true
@@ -328,7 +328,7 @@ func _build_scene() -> void:
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-50, -28, 0)
 	sun.light_energy = 0.95
-	sun.light_color = Color(1.0, 0.96, 0.89)
+	sun.light_color = Palettes.RHYTHM["cream"]
 	sun.shadow_enabled = true
 	sun.shadow_opacity = 0.7
 	sun_ref = sun
@@ -341,14 +341,14 @@ func _build_scene() -> void:
 	cam.far = 120.0
 	add_child(cam)
 	# 地面 + 舞台
-	_box(leader_root, Vector3(40, 0.1, 30), Vector3(0, -0.06, -4), Color(0.28, 0.54, 0.36))
-	_cyl(leader_root, 1.38, 1.52, 0.18, Vector3(LEADER_X, 0.09, 0), Color(0.98, 0.72, 0.55))
-	_cyl(leader_root, 1.12, 1.12, 0.05, Vector3(LEADER_X, 0.20, 0), Color(0.92, 0.62, 0.42))
+	_box(leader_root, Vector3(40, 0.1, 30), Vector3(0, -0.06, -4), Palettes.RHYTHM["panel"])
+	_cyl(leader_root, 1.38, 1.52, 0.18, Vector3(LEADER_X, 0.09, 0), Palettes.RHYTHM["peach"])
+	_cyl(leader_root, 1.12, 1.12, 0.05, Vector3(LEADER_X, 0.20, 0), Palettes.RHYTHM["coral"])
 	# 舞台边灯（每拍变色）
 	for i in range(12):
 		var a := TAU * float(i) / 12.0
 		var p := Vector3(LEADER_X + cos(a) * 1.45, 0.16, sin(a) * 1.45)
-		var b := _ball(leader_root, 0.07, p, Color(1, 0.8, 0.3), Color(1, 0.7, 0.2))
+		var b := _ball(leader_root, 0.07, p, Palettes.RHYTHM["amber"], Palettes.RHYTHM["amber"])
 		edge_light_mats.append(b.material_override)
 	# 背景律动背板（每拍轮换色相，材质独立不共享）
 	var hues := [0.0, 0.09, 0.36, 0.55, 0.75, 0.9]
@@ -367,7 +367,7 @@ func _build_scene() -> void:
 	arch.mesh = tor
 	arch_mat = StandardMaterial3D.new()
 	arch_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	arch_mat.albedo_color = Color(1.0, 0.75, 0.35, 0.9)
+	arch_mat.albedo_color = Color(Palettes.RHYTHM["amber"], 0.9)
 	arch_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	arch.material_override = arch_mat
 	arch.position = Vector3(LEADER_X, 1.45, -1.15)
@@ -376,12 +376,12 @@ func _build_scene() -> void:
 	leader_root.add_child(arch)
 	# 两侧音箱
 	for sx in [-3.15, 1.55]:
-		_box(leader_root, Vector3(0.62, 1.15, 0.5), Vector3(sx, 0.58, -1.4), Color(0.22, 0.24, 0.34), 0.015)
-		_cyl(leader_root, 0.20, 0.20, 0.06, Vector3(sx, 0.82, -1.13), Color(0.95, 0.55, 0.35)).rotation_degrees.x = 90
-		_cyl(leader_root, 0.12, 0.12, 0.06, Vector3(sx, 0.36, -1.13), Color(0.45, 0.75, 0.95)).rotation_degrees.x = 90
+		_box(leader_root, Vector3(0.62, 1.15, 0.5), Vector3(sx, 0.58, -1.4), Palettes.RHYTHM["panel"], 0.015)
+		_cyl(leader_root, 0.20, 0.20, 0.06, Vector3(sx, 0.82, -1.13), Palettes.RHYTHM["coral"]).rotation_degrees.x = 90
+		_cyl(leader_root, 0.12, 0.12, 0.06, Vector3(sx, 0.36, -1.13), Palettes.RHYTHM["cyan_soft"]).rotation_degrees.x = 90
 	# 漂浮星星/气球（律动上下浮）
-	var float_colors := [Color(1, 0.8, 0.25), Color(1, 0.5, 0.7), Color(0.4, 0.85, 0.95),
-		Color(0.6, 0.95, 0.55), Color(0.85, 0.65, 1.0)]
+	var float_colors := [Palettes.RHYTHM["amber"], Palettes.RHYTHM["pink"], Palettes.RHYTHM["cyan_soft"],
+		Palettes.RHYTHM["green"], Palettes.RHYTHM["lavender"]]
 	for i in range(10):
 		var p := Vector3(-3.6 + i * 0.78, 3.1 + (i % 3) * 0.35, -1.9 - (i % 2) * 0.5)
 		var b := _ball(leader_root, 0.13, p, float_colors[i % float_colors.size()],
@@ -400,7 +400,7 @@ func _build_scene() -> void:
 	burst.gravity = Vector3(0, -4.5, 0)
 	burst.scale_amount_min = 0.035
 	burst.scale_amount_max = 0.07
-	burst.color = Color(1.0, 0.85, 0.3)
+	burst.color = Palettes.RHYTHM["amber"]
 	burst.position = Vector3(LEADER_X, 1.5, 0.4)
 	burst.emitting = false
 	add_child(burst)  # 粒子两模式共用，位置随模式切换
@@ -408,7 +408,7 @@ func _build_scene() -> void:
 	var fill := OmniLight3D.new()
 	fill.position = Vector3(LEADER_X - 0.6, 2.2, 3.2)
 	fill.light_energy = 0.35
-	fill.light_color = Color(1.0, 0.94, 0.86)
+	fill.light_color = Palettes.RHYTHM["cream"]
 	fill.omni_range = 6.0
 	fill.shadow_enabled = false
 	add_child(fill)
@@ -444,7 +444,7 @@ func _label3d(parent: Node3D, text: String, pos: Vector3, size := 128,
 	l.pixel_size = 0.0042
 	l.modulate = color
 	l.outline_size = 14
-	l.outline_modulate = Color(0.04, 0.08, 0.22, 0.95)
+	l.outline_modulate = Color(Palettes.RHYTHM["panel"], 0.95)
 	l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	l.no_depth_test = false
 	l.position = pos
@@ -455,15 +455,15 @@ func _build_fp_scene() -> void:
 	# 第一视角大气霓虹隧道（v25）：纯黑底 + 大而疏的同心霓虹圆环（辉光晕）
 	# + 两侧像素城市光点 + 底部四个大方块判定区（脚印滑入对应方块时踏下）
 	# + 左青右粉四车道光带。左下真实动作预留区在 UI 层（见 _build_ui）。
-	var cyan := Color(0.10, 0.85, 1.0)
-	var pink := Color(1.0, 0.25, 0.72)
+	var cyan := Palettes.RHYTHM["cyan"]
+	var pink := Palettes.RHYTHM["pink"]
 	var ground := _box(fp_root, Vector3(120, 0.1, 190), Vector3(0, -0.12, -70), Color.BLACK)
-	ground.material_override = _unshaded(Color(0.0, 0.0, 0.02))
+	ground.material_override = _unshaded(Palettes.RHYTHM["void"])
 	var track := _box(fp_root, Vector3(7.6, 0.09, 190), Vector3(0, -0.02, -70), Color.BLACK)
-	track.material_override = _unshaded(Color(0.015, 0.015, 0.04))
+	track.material_override = _unshaded(Palettes.RHYTHM["void"])
 	# 四车道光带：左青右粉，越靠外越亮，透视汇聚到隧道中心
-	for spec in [[-3.24, cyan, 0.11], [-1.62, Color(0.20, 0.55, 0.95), 0.07],
-			[0.0, Color(0.45, 0.28, 0.85), 0.06], [1.62, Color(0.85, 0.35, 0.80), 0.07],
+	for spec in [[-3.24, cyan, 0.11], [-1.62, Palettes.RHYTHM["blue"], 0.07],
+			[0.0, Palettes.RHYTHM["purple"], 0.06], [1.62, Palettes.RHYTHM["pink"], 0.07],
 			[3.24, pink, 0.11]]:
 		var strip := _box(fp_root, Vector3(spec[2], 0.06, 190),
 			Vector3(spec[0], 0.03, -70), spec[1])
@@ -475,8 +475,8 @@ func _build_fp_scene() -> void:
 		var px: float = PAD_X[pad_actions[i]]
 		var edge_c: Color = _fp_color(pad_actions[i])
 		var pad := _box(fp_root, Vector3(1.50, 0.12, 1.50), Vector3(px, 0.04, 2.05),
-			Color(0.05, 0.05, 0.09))
-		pad.material_override = _glow(Color(0.05, 0.05, 0.09))
+			Palettes.RHYTHM["void"])
+		pad.material_override = _glow(Palettes.RHYTHM["void"])
 		pad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		fp_pad_mats[pad_actions[i]] = pad.material_override
 		fp_pad_flash[pad_actions[i]] = 0.0
@@ -501,9 +501,9 @@ func _build_fp_scene() -> void:
 	# 方位字与对角刻度不再显示。球音符仍沿原路线飞向 HAND_POS 目标点（伸手位置不变）。
 	# 大气圆环隧道：圆环更大（半径约 6.1m）、更疏（20 道，间距 6m）、管更粗，
 	# 每道外加一圈半透明辉光晕；青->蓝->紫->品红渐变，呼吸缩放见 _process
-	var ring_palette := [Color(0.10, 0.85, 1.0), Color(0.20, 0.45, 1.0),
-		Color(0.55, 0.25, 1.0), Color(0.90, 0.20, 0.95), Color(1.0, 0.25, 0.72),
-		Color(0.65, 0.30, 1.0)]
+	var ring_palette := [Palettes.RHYTHM["cyan"], Palettes.RHYTHM["blue"],
+		Palettes.RHYTHM["purple"], Palettes.RHYTHM["magenta"], Palettes.RHYTHM["pink"],
+		Palettes.RHYTHM["purple"]]
 	for i in range(24):
 		var rc: Color = ring_palette[i % ring_palette.size()]
 		var mi := MeshInstance3D.new()
@@ -537,14 +537,14 @@ func _build_fp_scene() -> void:
 		fp_root.add_child(halo)
 		fp_rings.append(halo)
 	# 隧道深处中心辉光（纵深汇聚点）
-	var core := _ball(fp_root, 1.15, Vector3(0, 2.55, -104), Color(0.65, 0.35, 1.0))
-	core.material_override = _glow(Color(0.65, 0.35, 1.0))
+	var core := _ball(fp_root, 1.15, Vector3(0, 2.55, -104), Palettes.RHYTHM["purple"])
+	core.material_override = _glow(Palettes.RHYTHM["purple"])
 	core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	# 两侧像素城市光点：更远更散（MultiMesh 合批 + 实例色）
 	var dot_xforms: Array = []
 	var dot_colors: Array = []
-	var dot_palette := [cyan, pink, Color(0.60, 0.35, 1.0), Color(0.85, 0.92, 1.0),
-		Color(0.25, 0.55, 1.0)]
+	var dot_palette := [cyan, pink, Palettes.RHYTHM["purple"], Palettes.RHYTHM["blue_pale"],
+		Palettes.RHYTHM["blue"]]
 	for side in [-1.0, 1.0]:
 		for col in range(26):
 			var cx: float = side * (8.6 + fmod(col * 2.13, 5.5))
@@ -595,13 +595,13 @@ func _fp_color(action: String) -> Color:
 	# 第一视角颜色语义：左青右粉、上亮下深（踏步/手部同侧同色，空间对应不用换算）
 	match action:
 		"step_1", "hand_lu":
-			return Color(0.12, 0.88, 1.0)
+			return Palettes.RHYTHM["cyan"]
 		"step_2", "hand_ld":
-			return Color(0.22, 0.62, 1.0)
+			return Palettes.RHYTHM["blue"]
 		"step_3", "hand_rd":
-			return Color(1.0, 0.38, 0.80)
+			return Palettes.RHYTHM["pink"]
 		"step_4", "hand_ru":
-			return Color(1.0, 0.30, 0.75)
+			return Palettes.RHYTHM["pink"]
 	return ACTIONS[action]["color"]
 
 func _fp_target(action: String) -> Vector3:
@@ -660,10 +660,10 @@ func _apply_view_mode() -> void:
 		cam.rotation_degrees = Vector3(-14, 0, 0)
 		cam.fov = 68
 		sky_mat.sky_top_color = Color.BLACK
-		sky_mat.sky_horizon_color = Color(0.01, 0.01, 0.04)
+		sky_mat.sky_horizon_color = Palettes.RHYTHM["void"]
 		sky_mat.ground_bottom_color = Color.BLACK
-		sky_mat.ground_horizon_color = Color(0.01, 0.01, 0.04)
-		env_ref.ambient_light_color = Color(0.35, 0.45, 0.90)
+		sky_mat.ground_horizon_color = Palettes.RHYTHM["void"]
+		env_ref.ambient_light_color = Palettes.RHYTHM["blue"]
 		env_ref.ambient_light_energy = 0.14
 		env_ref.adjustment_saturation = 1.28
 		env_ref.adjustment_contrast = 1.08
@@ -677,24 +677,24 @@ func _apply_view_mode() -> void:
 		env_ref.fog_depth_begin = 48.0
 		env_ref.fog_depth_end = 128.0
 		sun_ref.light_energy = 0.35
-		sun_ref.light_color = Color(0.75, 0.85, 1.0)
+		sun_ref.light_color = Palettes.RHYTHM["blue_pale"]
 		burst.position = Vector3(0, 1.55, 2.3)
 	else:
 		cam.position = Vector3(-0.25, 1.62, 4.7)
 		cam.rotation_degrees = Vector3(-7, 0, 0)
 		cam.fov = 55
-		sky_mat.sky_top_color = Color(0.30, 0.52, 0.88)
-		sky_mat.sky_horizon_color = Color(0.98, 0.82, 0.72)
-		sky_mat.ground_bottom_color = Color(0.35, 0.42, 0.55)
-		sky_mat.ground_horizon_color = Color(0.98, 0.82, 0.72)
-		env_ref.ambient_light_color = Color(0.70, 0.72, 1.0)
+		sky_mat.sky_top_color = Palettes.RHYTHM["blue"]
+		sky_mat.sky_horizon_color = Palettes.RHYTHM["peach"]
+		sky_mat.ground_bottom_color = Palettes.RHYTHM["blue"]
+		sky_mat.ground_horizon_color = Palettes.RHYTHM["peach"]
+		env_ref.ambient_light_color = Palettes.RHYTHM["blue_pale"]
 		env_ref.ambient_light_energy = 0.22
 		env_ref.adjustment_saturation = 1.05
 		env_ref.glow_intensity = 0.3
 		env_ref.glow_hdr_threshold = 0.95
 		env_ref.fog_enabled = false
 		sun_ref.light_energy = 0.95
-		sun_ref.light_color = Color(1.0, 0.96, 0.89)
+		sun_ref.light_color = Palettes.RHYTHM["cream"]
 		burst.position = Vector3(LEADER_X, 1.5, 0.4)
 	if avatar != null:
 		avatar.visible = not fp  # 第一视角不用参考剪影，左下改真实动作预留区
@@ -707,11 +707,11 @@ func _apply_view_mode() -> void:
 		ui.arrow_r_label.visible = false
 	if ui.prompt_panel != null:
 		ui.prompt_panel.add_theme_stylebox_override("panel",
-			ui._panel_style(Color(0.02, 0.02, 0.06, 0.88), 18, Color(0.55, 0.30, 1.0), 3)
-			if fp else ui._panel_style(Color(0.99, 0.96, 0.88, 0.97), 26,
-				Color(1.0, 0.62, 0.30), 5))
+			ui._panel_style(Color(Palettes.RHYTHM["void"], 0.88), 18, Palettes.RHYTHM["purple"], 3)
+			if fp else ui._panel_style(Color(Palettes.RHYTHM["cream"], 0.97), 26,
+				Palettes.RHYTHM["amber"], 5))
 		ui.prompt_key.add_theme_color_override("font_color",
-			Color(0.75, 0.85, 1.0) if fp else Color(0.45, 0.42, 0.38))
+			Palettes.RHYTHM["blue_pale"] if fp else Palettes.RHYTHM["panel"])
 	if ui.mode_label != null:
 		ui.mode_label.text = "V 领舞儿童模式" if fp else "V 第一视角"
 	ui.lane.visible = not fp and state in ["countin", "play"]
@@ -830,10 +830,10 @@ func _enter_state(st: String) -> void:
 		ui.refresh_ready()
 		ui.set_prompt("选歌开始！",
 			"←→ 选歌 · ↑↓ 选难度" if view_mode == "fp" else "跟着领舞一起动",
-			Color(0.20, 0.24, 0.30))
+			Palettes.RHYTHM["panel"])
 	elif st == "countin":
 		ui.set_prompt("准备！", "《%s》· %s难度" % [songs[song_idx]["title"],
-			RhythmData.difficulties()[diff_idx]["label"]], Color(0.20, 0.24, 0.30))
+			RhythmData.difficulties()[diff_idx]["label"]], Palettes.RHYTHM["panel"])
 		session.reset()
 		_profile_recorded = false
 		song_t = 0.0; last_beat = -1; last_section = -1; last_count = -1; _section_idx = 0; _beat_idx = -1; _hud_bpm_text = ""
@@ -888,7 +888,7 @@ func _enter_state(st: String) -> void:
 		burst.amount = int(24.0 * (0.4 + 0.6 * action_amp))
 	burst.restart()
 	if amp_from_camera:
-		ui.show_popup("完美动作！" if action_amp >= 0.8 else ("不错，继续！" if action_amp >= 0.5 else "再深一点！"), Color(1.0, 0.85, 0.4))
+		ui.show_popup("完美动作！" if action_amp >= 0.8 else ("不错，继续！" if action_amp >= 0.5 else "再深一点！"), Palettes.RHYTHM["amber"])
 
 func _section_at(time: float) -> Dictionary:
 	if sections.is_empty():
@@ -931,17 +931,17 @@ func _do_action(action: String, at_song_t := -1.0, amplitude := 1.0) -> void:
 		if view_mode == "leader":
 			var info: Dictionary = ACTIONS[best_note["action"]]
 			ui.set_prompt(info["label"], "按 %s · 摄像头直接做" % info["key"], info["color"])
-		ui.show_popup("看提示哦", Color(1.0, 0.62, 0.35))
+		ui.show_popup("看提示哦", Palettes.RHYTHM["coral"])
 	# status none：窗口外动作只当热身，不判定；hit 由信号处理
 
 func _on_note_hit(result: Dictionary) -> void:
 	var action: String = result["action"]
 	if result["perfect"]:
-		ui.show_popup("Perfect 太棒了！", Color(1.0, 0.78, 0.20))
+		ui.show_popup("Perfect 太棒了！", Palettes.RHYTHM["amber"])
 		play_sfx_layered([["coin", 1.0 + combo * 0.02, -10.0],
 			["star", 2.0 + combo * 0.02, -18.0]])  # Perfect 金币+高八度闪光
 	else:
-		ui.show_popup("Good 很好！", Color(0.45, 0.90, 0.55))
+		ui.show_popup("Good 很好！", Palettes.RHYTHM["green"])
 		play_sfx("success", 1.0, -10.0)
 	if action in RhythmData.hand_actions():
 		play_sfx("punch", 1.5, -12.0)
@@ -949,7 +949,7 @@ func _on_note_hit(result: Dictionary) -> void:
 		play_sfx("punch", 0.9, -14.0)
 	if result["combo_milestone"]:
 		play_sfx_layered([["combo", 1.0, -8.0], ["milestone", 1.25, -14.0]])
-		ui.show_popup("连击 x%d！" % combo, Color(1.0, 0.55, 0.80))
+		ui.show_popup("连击 x%d！" % combo, Palettes.RHYTHM["pink"])
 	burst.color = _fp_color(action) if view_mode == "fp" else ACTIONS[action]["color"]
 	if view_mode == "fp":
 		burst.position = _fp_target(action) + Vector3(0, 0.15, 0.35)
@@ -975,7 +975,7 @@ func _on_note_hit(result: Dictionary) -> void:
 	ui.update_hud(score, combo)
 
 func _on_note_missed(_note: Dictionary) -> void:
-	ui.show_popup("没关系，继续！", Color(0.75, 0.85, 1.0))
+	ui.show_popup("没关系，继续！", Palettes.RHYTHM["blue_pale"])
 	ui.update_hud(score, combo)
 
 # InputRouter 收口（OpenSpec 3.2/3.3）：动作事件只经路由消费，不再直连感知信号。
@@ -1227,7 +1227,7 @@ func _update_play(delta: float) -> void:
 		_beat_pulse(beat_idx)
 	var sec_idx := _section_idx
 	if sec_idx != last_section:
-		ui.show_popup("%s！" % sec_now["name"], Color(1.0, 0.55, 0.80))
+		ui.show_popup("%s！" % sec_now["name"], Palettes.RHYTHM["pink"])
 		ui.flash_rect.color = Color(1, 1, 1, 0.30)
 		var tw := create_tween()
 		tw.tween_property(ui.flash_rect, "color:a", 0.0, 0.5)

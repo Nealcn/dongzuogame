@@ -30,7 +30,7 @@ func start(host: Node) -> void:
 	layer.layer = 20
 	host.add_child(layer)
 	var bg := ColorRect.new()
-	bg.color = Color(0.03, 0.08, 0.2) if host._is_future() else Color(0.74, 0.83, 0.78)
+	bg.color = Palettes.UI["ink"] if host._is_future() else Palettes.UI["line"]
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
 	layer.add_child(bg)
 	var scene: PackedScene = load("res://runner3d.tscn")
@@ -64,7 +64,7 @@ func start(host: Node) -> void:
 	players[0].peer = players[1]
 	players[1].peer = players[0]
 	var divider := ColorRect.new()
-	divider.color = Color(0.99, 0.96, 0.88, 0.55)
+	divider.color = Color(Palettes.UI["bg"], 0.55)
 	divider.anchor_left = 0.5
 	divider.anchor_right = 0.5
 	divider.anchor_top = 0.0
@@ -78,8 +78,8 @@ func start(host: Node) -> void:
 		lab.text = "P%d" % (i + 1)
 		lab.add_theme_font_override("font", host._ui_font())
 		lab.add_theme_font_size_override("font_size", 34)
-		lab.add_theme_color_override("font_color", Color(0.35, 0.62, 0.95) if i == 0 else Color(0.98, 0.58, 0.28))
-		lab.add_theme_color_override("font_outline_color", Color(0.99, 0.96, 0.88))
+		lab.add_theme_color_override("font_color", Palettes.UI["blue"] if i == 0 else Palettes.UI["orange"])
+		lab.add_theme_color_override("font_outline_color", Palettes.UI["bg"])
 		lab.add_theme_constant_override("outline_size", 10)
 		lab.anchor_left = 0.25 + 0.5 * i
 		lab.anchor_right = 0.25 + 0.5 * i
@@ -96,7 +96,7 @@ func start(host: Node) -> void:
 	tsb.bg_color = Color(1.0, 1.0, 1.0, 0.96)
 	tsb.set_corner_radius_all(25)
 	tsb.border_width_bottom = 4
-	tsb.border_color = Color(0.45, 0.68, 0.48)
+	tsb.border_color = Palettes.UI["cover_runner"]
 	timer_panel.add_theme_stylebox_override("panel", tsb)
 	timer_panel.z_index = 10
 	layer.add_child(timer_panel)
@@ -105,7 +105,7 @@ func start(host: Node) -> void:
 	timer_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	timer_label.add_theme_font_override("font", host._ui_font())
 	timer_label.add_theme_font_size_override("font_size", 30)
-	timer_label.add_theme_color_override("font_color", Color(0.16, 0.32, 0.3))
+	timer_label.add_theme_color_override("font_color", Palettes.UI["ink"])
 	timer_panel.add_child(timer_label)
 	result_panel = PanelContainer.new()
 	result_panel.anchor_left = 0.5; result_panel.anchor_right = 0.5
@@ -127,20 +127,20 @@ func start(host: Node) -> void:
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title.add_theme_font_override("font", host._ui_font())
 	title.add_theme_font_size_override("font_size", 56)
-	title.add_theme_color_override("font_color", Color(0.16, 0.36, 0.42))
+	title.add_theme_color_override("font_color", Palettes.UI["accent"])
 	vb.add_child(title)
 	result_body = Label.new()
 	result_body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	result_body.add_theme_font_override("font", host._ui_font())
 	result_body.add_theme_font_size_override("font_size", 36)
-	result_body.add_theme_color_override("font_color", Color(0.3, 0.24, 0.16))
+	result_body.add_theme_color_override("font_color", Palettes.UI["ink"])
 	vb.add_child(result_body)
 	var hint := Label.new()
 	hint.text = "回车再来一局 · Esc 回大厅"
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hint.add_theme_font_override("font", host._ui_font())
 	hint.add_theme_font_size_override("font_size", 28)
-	hint.add_theme_color_override("font_color", Color(0.45, 0.55, 0.5))
+	hint.add_theme_color_override("font_color", Palettes.UI["muted"])
 	vb.add_child(hint)
 	done = false
 	t = 0.0

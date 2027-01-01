@@ -66,9 +66,9 @@ const EVENTS := {"mudpit": "JUMP", "bar": "SQUAT", "star_left": "RAISE_LEFT",
 # 障碍颜色编码（标签/HUD 同色）：跳=橙 蹲=红 拳=紫 星=金 单脚=青 高抬腿=蓝
 # v28 六技调色：拳由橙改紫，与跳的橙拉开（RULES §3/§11 同步）；
 # 泥坑必须与浅水洼拉开（RULES §3 硬规则）：田园=暖棕，未来=品红能量坑（见 _kind_color）
-# 全局色板（16 色内，v28）：场景/障碍/UI 取色以此为准，新增颜色先入板再用
+# 跑酷色板（16 色内，v28；全站分模式色板见 data/palettes.gd）：跑酷场景/障碍取色以此为准，新增颜色先入板再用
 # 架构阶段5：色板集中到 data/ 层（单一来源），表现层只读不改；
-# tools/arch_selftest.gd 有「色板外颜色为零」的自动检查。
+# tools/palette_selftest.gd 按文件归属检查「色板外颜色为零」（分模式色板，见 RULES §37）。
 const PALETTE := {
 	"sky": Color(0.30, 0.60, 0.92), "horizon": Color(0.78, 0.92, 0.98),
 	"grass": Color(0.25, 0.59, 0.32), "grass_dark": Color(0.20, 0.53, 0.30),

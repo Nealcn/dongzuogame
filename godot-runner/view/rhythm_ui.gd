@@ -90,7 +90,7 @@ func _fmt_dur(sec: float) -> String:
 
 func _label(parent: Node, size: int, color: Color, align := HORIZONTAL_ALIGNMENT_CENTER) -> Label:
 	var l := Label.new()
-	UIKit.style_label(l, size, color, align, _ui_font(), maxi(4, size / 8), Color(0.10, 0.16, 0.30))
+	UIKit.style_label(l, size, color, align, _ui_font(), maxi(4, size / 8), Palettes.RHYTHM["panel"])
 	parent.add_child(l)
 	return l
 
@@ -114,12 +114,12 @@ func build(owner, on_import: Callable) -> void:
 	var hp := PanelContainer.new()
 	hp.position = Vector2(18, 18)
 	hp.add_theme_stylebox_override("panel",
-		_panel_style(Color(0.02, 0.02, 0.08, 0.78), 16, Color(0.20, 0.80, 1.0), 3))
+		_panel_style(Color(Palettes.RHYTHM["void"], 0.78), 16, Palettes.RHYTHM["cyan"], 3))
 	ui_layer.add_child(hp)
 	var vb := VBoxContainer.new()
 	hp.add_child(vb)
-	hud_score = _label(vb, UIStyle.SIZE_DISPLAY, Color(1.0, 0.95, 0.78), HORIZONTAL_ALIGNMENT_LEFT)
-	hud_combo = _label(vb, UIStyle.SIZE_BODY, Color(0.85, 0.92, 1.0), HORIZONTAL_ALIGNMENT_LEFT)
+	hud_score = _label(vb, UIStyle.SIZE_DISPLAY, Palettes.RHYTHM["cream"], HORIZONTAL_ALIGNMENT_LEFT)
+	hud_combo = _label(vb, UIStyle.SIZE_BODY, Palettes.RHYTHM["blue_pale"], HORIZONTAL_ALIGNMENT_LEFT)
 	# 顶部 BPM
 	hud_bpm = _label(ui_layer, UIStyle.SIZE_TITLE, Color.WHITE)
 	hud_bpm.anchor_left = 0.5; hud_bpm.anchor_right = 0.5
@@ -128,7 +128,7 @@ func build(owner, on_import: Callable) -> void:
 	# 右侧节拍轨道
 	lane = PanelContainer.new()
 	lane.add_theme_stylebox_override("panel",
-		_panel_style(Color(0.08, 0.16, 0.30, 0.55), 28, Color(1, 1, 1, 0.35), 3))
+		_panel_style(Color(Palettes.RHYTHM["panel"], 0.55), 28, Color(1, 1, 1, 0.35), 3))
 	ui_layer.add_child(lane)
 	ring = PanelContainer.new()
 	var rsb := StyleBoxFlat.new()
@@ -147,14 +147,14 @@ func build(owner, on_import: Callable) -> void:
 	# 儿童大提示（底部中央偏左，不挡轨道）
 	prompt_panel = PanelContainer.new()
 	prompt_panel.add_theme_stylebox_override("panel",
-		_panel_style(Color(0.99, 0.96, 0.88, 0.97), 26, Color(1.0, 0.62, 0.30), 5))
+		_panel_style(Color(Palettes.RHYTHM["cream"], 0.97), 26, Palettes.RHYTHM["amber"], 5))
 	ui_layer.add_child(prompt_panel)
 	var pv := VBoxContainer.new()
 	prompt_panel.add_child(pv)
-	prompt_label = _label(pv, UIStyle.SIZE_DISPLAY, Color(0.20, 0.24, 0.30))
-	prompt_key = _label(pv, UIStyle.SIZE_SECONDARY, Color(0.45, 0.42, 0.38))
+	prompt_label = _label(pv, UIStyle.SIZE_DISPLAY, Palettes.RHYTHM["panel"])
+	prompt_key = _label(pv, UIStyle.SIZE_SECONDARY, Palettes.RHYTHM["panel"])
 	# 判定飘字
-	popup_label = _label(ui_layer, UIStyle.SIZE_DISPLAY, Color(1.0, 0.78, 0.20))
+	popup_label = _label(ui_layer, UIStyle.SIZE_DISPLAY, Palettes.RHYTHM["amber"])
 	popup_label.set_anchors_preset(Control.PRESET_CENTER)
 	popup_label.position = Vector2(-300, -230)
 	popup_label.size = Vector2(600, 90)
@@ -172,22 +172,22 @@ func build(owner, on_import: Callable) -> void:
 	panel.offset_left = -340; panel.offset_right = 340
 	panel.offset_top = -290; panel.offset_bottom = 290
 	panel.add_theme_stylebox_override("panel",
-		_panel_style(Color(0.03, 0.03, 0.10, 0.94), 28, Color(0.55, 0.30, 1.0), 4))
+		_panel_style(Color(Palettes.RHYTHM["void"], 0.94), 28, Palettes.RHYTHM["purple"], 4))
 	ui_layer.add_child(panel)
 	var pb := VBoxContainer.new()
 	pb.add_theme_constant_override("separation", 14)
 	panel.add_child(pb)
-	panel_title = _label(pb, UIStyle.SIZE_DISPLAY, Color(1.0, 0.86, 0.50))
+	panel_title = _label(pb, UIStyle.SIZE_DISPLAY, Palettes.RHYTHM["peach"])
 	panel_body = _label(pb, UIStyle.SIZE_BODY, Color.WHITE)
 	panel_body.add_theme_font_override("font", _ui_font_regular())
-	panel_hint = _label(pb, UIStyle.SIZE_SECONDARY, Color(0.72, 0.84, 0.90))
+	panel_hint = _label(pb, UIStyle.SIZE_SECONDARY, Palettes.RHYTHM["blue_pale"])
 	panel_hint.add_theme_font_override("font", _ui_font_regular())
 	pause_label = _label(ui_layer, UIStyle.SIZE_DISPLAY, Color.WHITE)
 	pause_label.set_anchors_preset(Control.PRESET_FULL_RECT)
 	pause_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	pause_label.text = "暂停\nEsc 继续 · B 回大厅"
 	pause_label.visible = false
-	mode_label = _label(ui_layer, UIStyle.SIZE_BODY, Color(0.80, 0.92, 1.0),
+	mode_label = _label(ui_layer, UIStyle.SIZE_BODY, Palettes.RHYTHM["blue_pale"],
 		HORIZONTAL_ALIGNMENT_RIGHT)
 	mode_label.anchor_left = 1.0; mode_label.anchor_right = 1.0
 	mode_label.offset_left = -300; mode_label.offset_right = -18
@@ -212,29 +212,29 @@ func _build_fp_hud() -> void:
 	arrow_l.polygon = PackedVector2Array([Vector2(-52, 0), Vector2(8, -58),
 		Vector2(8, -24), Vector2(52, -24), Vector2(52, 24), Vector2(8, 24),
 		Vector2(8, 58)])
-	arrow_l.color = Color(0.12, 0.85, 1.0, 0.30)
+	arrow_l.color = Color(Palettes.RHYTHM["cyan"], 0.30)
 	ui_layer.add_child(arrow_l)
 	arrow_r = Polygon2D.new()
 	arrow_r.polygon = PackedVector2Array([Vector2(52, 0), Vector2(-8, -58),
 		Vector2(-8, -24), Vector2(-52, -24), Vector2(-52, 24), Vector2(-8, 24),
 		Vector2(-8, 58)])
-	arrow_r.color = Color(1.0, 0.28, 0.75, 0.30)
+	arrow_r.color = Color(Palettes.RHYTHM["pink"], 0.30)
 	ui_layer.add_child(arrow_r)
-	arrow_l_label = _label(ui_layer, 44, Color(0.35, 0.92, 1.0))
+	arrow_l_label = _label(ui_layer, 44, Palettes.RHYTHM["cyan_soft"])
 	arrow_l_label.text = "左"
-	arrow_r_label = _label(ui_layer, 44, Color(1.0, 0.45, 0.82))
+	arrow_r_label = _label(ui_layer, 44, Palettes.RHYTHM["pink"])
 	arrow_r_label.text = "右"
 	# 左下真实动作预留区：未来接摄像头真人画面/骨骼镜像，现在骨骼模拟演示占位
 	preview_panel = PanelContainer.new()
 	preview_panel.add_theme_stylebox_override("panel",
-		_panel_style(Color(0.01, 0.02, 0.05, 0.88), 14, Color(0.20, 0.75, 0.95), 3))
+		_panel_style(Color(Palettes.RHYTHM["void"], 0.88), 14, Palettes.RHYTHM["cyan"], 3))
 	ui_layer.add_child(preview_panel)
 	var pvb := VBoxContainer.new()
 	pvb.add_theme_constant_override("separation", 2)
 	preview_panel.add_child(pvb)
 	var title_row := HBoxContainer.new()
 	pvb.add_child(title_row)
-	preview_title = _label(title_row, 24, Color(0.75, 0.95, 1.0),
+	preview_title = _label(title_row, 24, Palettes.RHYTHM["blue_pale"],
 		HORIZONTAL_ALIGNMENT_LEFT)
 	preview_title.text = "演示"
 	preview_area = Control.new()
@@ -243,12 +243,12 @@ func _build_fp_hud() -> void:
 	pvb.add_child(preview_area)
 	# 骨骼线：左青右粉躯干白（关节坐标在 update_preview 里算）
 	var bone_specs := [
-		["neck", "hip", Color.WHITE], ["neck", "sh_l", Color(0.35, 0.92, 1.0)],
-		["neck", "sh_r", Color(1.0, 0.45, 0.82)],
-		["sh_l", "el_l", Color(0.35, 0.92, 1.0)], ["el_l", "wr_l", Color(0.35, 0.92, 1.0)],
-		["sh_r", "el_r", Color(1.0, 0.45, 0.82)], ["el_r", "wr_r", Color(1.0, 0.45, 0.82)],
-		["hip", "kn_l", Color(0.35, 0.92, 1.0)], ["kn_l", "ft_l", Color(0.35, 0.92, 1.0)],
-		["hip", "kn_r", Color(1.0, 0.45, 0.82)], ["kn_r", "ft_r", Color(1.0, 0.45, 0.82)]]
+		["neck", "hip", Color.WHITE], ["neck", "sh_l", Palettes.RHYTHM["cyan_soft"]],
+		["neck", "sh_r", Palettes.RHYTHM["pink"]],
+		["sh_l", "el_l", Palettes.RHYTHM["cyan_soft"]], ["el_l", "wr_l", Palettes.RHYTHM["cyan_soft"]],
+		["sh_r", "el_r", Palettes.RHYTHM["pink"]], ["el_r", "wr_r", Palettes.RHYTHM["pink"]],
+		["hip", "kn_l", Palettes.RHYTHM["cyan_soft"]], ["kn_l", "ft_l", Palettes.RHYTHM["cyan_soft"]],
+		["hip", "kn_r", Palettes.RHYTHM["pink"]], ["kn_r", "ft_r", Palettes.RHYTHM["pink"]]]
 	for spec in bone_specs:
 		var ln := Line2D.new()
 		ln.width = 6.0
@@ -265,10 +265,10 @@ func _build_fp_hud() -> void:
 			pts.append(Vector2(cos(a), sin(a)) * (13.0 if jname == "head" else 6.0))
 		dot.polygon = pts
 		dot.color = Color.WHITE if jname == "head" else \
-			(Color(0.35, 0.92, 1.0) if jname.ends_with("_l") else Color(1.0, 0.45, 0.82))
+			(Palettes.RHYTHM["cyan_soft"] if jname.ends_with("_l") else Palettes.RHYTHM["pink"])
 		preview_area.add_child(dot)
 		skel_joints.append({"dot": dot, "name": jname})
-	preview_sub = _label(pvb, UIStyle.SIZE_SECONDARY, Color(0.62, 0.80, 0.95))
+	preview_sub = _label(pvb, UIStyle.SIZE_SECONDARY, Palettes.RHYTHM["blue_pale"])
 	preview_sub.text = ""
 	preview_sub.visible = false  # 演示占位不再显示说明文字，只保留标题「演示」
 
@@ -492,8 +492,8 @@ func update_fp_hud(delta: float) -> void:
 	var pulse := 0.5 + 0.5 * sin(host.t * 9.0)
 	var la := 0.30 + (0.55 * pulse if near_left else 0.0) + 0.45 * float(arrow_flash["left"])
 	var ra := 0.30 + (0.55 * pulse if near_right else 0.0) + 0.45 * float(arrow_flash["right"])
-	arrow_l.color = Color(0.12, 0.85, 1.0, clampf(la, 0.0, 1.0))
-	arrow_r.color = Color(1.0, 0.28, 0.75, clampf(ra, 0.0, 1.0))
+	arrow_l.color = Color(Palettes.RHYTHM["cyan"], clampf(la, 0.0, 1.0))
+	arrow_r.color = Color(Palettes.RHYTHM["pink"], clampf(ra, 0.0, 1.0))
 	var ls := (1.22 if near_left else 1.0) + 0.25 * float(arrow_flash["left"])
 	var rs := (1.22 if near_right else 1.0) + 0.25 * float(arrow_flash["right"])
 	arrow_l.scale = Vector2.ONE * ls * maxf(ui_scale, 0.6)

@@ -19,12 +19,12 @@ const TEXTS := {
 }
 const COLORS := {
 	"disconnected": Color(0.75, 0.75, 0.75),
-	"no_frame": Color(0.95, 0.45, 0.2),
-	"no_person": Color(0.95, 0.7, 0.15),
-	"calibrating": Color(0.95, 0.7, 0.15),
-	"waiting": Color(0.95, 0.7, 0.15),
-	"swapped": Color(0.95, 0.45, 0.2),
-	"tracking": Color(0.2, 0.8, 0.35),
+	"no_frame": Palettes.UI["orange"],
+	"no_person": Palettes.UI["yellow"],
+	"calibrating": Palettes.UI["yellow"],
+	"waiting": Palettes.UI["yellow"],
+	"swapped": Palettes.UI["orange"],
+	"tracking": Palettes.UI["green"],
 }
 
 func setup(p_perception: PerceptionClient, expected_players := 1) -> void:
@@ -35,7 +35,7 @@ func setup(p_perception: PerceptionClient, expected_players := 1) -> void:
 	var panel := PanelContainer.new()
 	panel.position = Vector2(16, 16)
 	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.05, 0.08, 0.12, 0.72)
+	sb.bg_color = Color(Palettes.UI["ink"], 0.72)
 	sb.set_corner_radius_all(14)
 	sb.set_content_margin_all(12)
 	panel.add_theme_stylebox_override("panel", sb)
