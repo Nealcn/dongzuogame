@@ -1,4 +1,4 @@
-# Tasks
+﻿# Tasks
 
 > 现状已核对（2026-12-31，见 design.md Context）。动作识别质量/InputRouter/回放已完成，不在本清单。
 
@@ -11,11 +11,11 @@
 
 ## 2. 设计令牌、组件与色板
 
-- [ ] 2.1 `core/ui_style.gd` 增加间距/圆角/阴影/按钮五态 token，颜色改为引用 `RunnerData.PALETTE`。验证：`palette_selftest` 不新增违规、`arch_selftest` 通过
-- [ ] 2.2 新增 `core/ui_kit.gd`（panel / card / button / label / popup / chip）统一消费令牌。验证：至少 2 个页面改用后视觉与此前一致
+- [x] 2.1 `core/ui_style.gd` 增加间距/圆角/阴影/按钮五态 token，颜色改为引用 `RunnerData.PALETTE`。验证：`palette_selftest` 不新增违规、`arch_selftest` 通过
+- [x] 2.2 新增 `core/ui_kit.gd`（panel / card / button / label / popup / chip）统一消费令牌。验证：至少 2 个页面改用后视觉与此前一致
 - [ ] 2.3 各页面接入 `UIKit` 与令牌：首页/设置/档案/成就/周报/选人/选歌/验证页。验证：截图对比无布局回归
 - [ ] 2.4 色板收敛：逐文件把裸 `Color()` 换成 `RunnerData.PALETTE` 引用并删除对应 ALLOWLIST 条目（目标仅剩演示页与 `main.gd`）。验证：每次减条目后 `palette_selftest` 通过
-- [ ] 2.5 建立页面/按钮/弹窗的视觉验收截图集（1280×720 + 窄/宽两种窗口）。验证：截图集可复现
+- [x] 2.5 建立页面/按钮/弹窗的视觉验收截图集（1280×720 + 窄/宽两种窗口）。验证：截图集可复现
 
 ## 3. 可读性、HUD 与状态反馈
 

@@ -131,36 +131,21 @@ func _build_overlay_panel(title: String, w: float, h: float) -> Array:
 	panel.anchor_top = 0.5; panel.anchor_bottom = 0.5
 	panel.offset_left = -w * 0.5; panel.offset_right = w * 0.5
 	panel.offset_top = -h * 0.5; panel.offset_bottom = h * 0.5
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(1.0, 1.0, 1.0, 0.98)
-	sb.set_corner_radius_all(28)
-	sb.set_content_margin_all(34)
-	sb.border_width_bottom = 6
-	sb.border_color = Color(0.35, 0.62, 0.95)
+	var sb := UIKit.stylebox(Color(1.0, 1.0, 1.0, 0.98), 28, Color(0.35, 0.62, 0.95), 0, 34, false, 6)
 	panel.add_theme_stylebox_override("panel", sb)
 	layer.add_child(panel)
 	var vb := VBoxContainer.new()
 	vb.add_theme_constant_override("separation", 16)
 	panel.add_child(vb)
-	var t := Label.new()
-	t.text = title
-	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	t.add_theme_font_override("font", call("_ui_font"))
-	t.add_theme_font_size_override("font_size", UIStyle.SIZE_DISPLAY)
-	t.add_theme_color_override("font_color", Color(0.16, 0.36, 0.42))
+	var t := UIKit.make_label(title, UIStyle.SIZE_DISPLAY, Color(0.16, 0.36, 0.42),
+		HORIZONTAL_ALIGNMENT_CENTER, call("_ui_font"))
 	vb.add_child(t)
-	var body := Label.new()
-	body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	body.add_theme_font_override("font", call("_ui_font_regular"))
-	body.add_theme_font_size_override("font_size", UIStyle.SIZE_BODY)
-	body.add_theme_color_override("font_color", Color(0.22, 0.2, 0.16))
+	var body := UIKit.make_label("", UIStyle.SIZE_BODY, Color(0.22, 0.2, 0.16),
+		HORIZONTAL_ALIGNMENT_CENTER, call("_ui_font_regular"))
 	vb.add_child(body)
-	var hint := Label.new()
-	hint.text = "↑↓选择 · ←→调整 · 回车确认 · Esc返回"
-	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	hint.add_theme_font_override("font", call("_ui_font_regular"))
-	hint.add_theme_font_size_override("font_size", UIStyle.SIZE_SECONDARY)
-	hint.add_theme_color_override("font_color", Color(0.45, 0.55, 0.5))
+	var hint := UIKit.make_label("↑↓选择 · ←→调整 · 回车确认 · Esc返回",
+		UIStyle.SIZE_SECONDARY, Color(0.45, 0.55, 0.5),
+		HORIZONTAL_ALIGNMENT_CENTER, call("_ui_font_regular"))
 	vb.add_child(hint)
 	layer.visible = false
 	return [layer, body]
@@ -244,33 +229,19 @@ func _build_flow_ui() -> void:
 	var vb := VBoxContainer.new()
 	vb.add_theme_constant_override("separation", 10)
 	ui_panel.add_child(vb)
-	ui_title = Label.new()
-	ui_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	ui_title.add_theme_font_override("font", call("_ui_font"))
-	ui_title.add_theme_font_size_override("font_size", UIStyle.SIZE_DISPLAY)
-	ui_title.add_theme_color_override("font_color", Color(0.13, 0.35, 0.62))
+	ui_title = UIKit.make_label("", UIStyle.SIZE_DISPLAY, Color(0.13, 0.35, 0.62),
+		HORIZONTAL_ALIGNMENT_CENTER, call("_ui_font"))
 	vb.add_child(ui_title)
-	ui_body = Label.new()
-	ui_body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	ui_body.add_theme_font_override("font", call("_ui_font_regular"))
-	ui_body.add_theme_font_size_override("font_size", UIStyle.SIZE_BODY)
-	ui_body.add_theme_color_override("font_color", Color(0.16, 0.22, 0.32))
+	ui_body = UIKit.make_label("", UIStyle.SIZE_BODY, Color(0.16, 0.22, 0.32),
+		HORIZONTAL_ALIGNMENT_CENTER, call("_ui_font_regular"))
 	vb.add_child(ui_body)
-	ui_hint = Label.new()
-	ui_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	ui_hint.add_theme_font_override("font", call("_ui_font_regular"))
-	ui_hint.add_theme_font_size_override("font_size", UIStyle.SIZE_SECONDARY)
-	ui_hint.add_theme_color_override("font_color", Color(0.42, 0.52, 0.62))
+	ui_hint = UIKit.make_label("", UIStyle.SIZE_SECONDARY, Color(0.42, 0.52, 0.62),
+		HORIZONTAL_ALIGNMENT_CENTER, call("_ui_font_regular"))
 	vb.add_child(ui_hint)
-	ui_count = Label.new()
+	ui_count = UIKit.make_label("", 180, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER,
+		call("_ui_font"), 24, Color(0.05, 0.2, 0.4))
 	ui_count.set_anchors_preset(Control.PRESET_FULL_RECT)
-	ui_count.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	ui_count.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	ui_count.add_theme_font_override("font", call("_ui_font"))
-	ui_count.add_theme_font_size_override("font_size", 180)
-	ui_count.add_theme_color_override("font_color", Color.WHITE)
-	ui_count.add_theme_color_override("font_outline_color", Color(0.05, 0.2, 0.4))
-	ui_count.add_theme_constant_override("outline_size", 24)
 	ui_layer.add_child(ui_count)
 	# 新手引导提示条：顶部居中，不挡人物与障碍
 	tutorial_panel = PanelContainer.new()

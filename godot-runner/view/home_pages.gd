@@ -7,31 +7,20 @@ var host = null
 
 
 func _sb(c: Color, r: int = 16, border: Color = Color.TRANSPARENT, bw: int = 0) -> StyleBoxFlat:
-	var s := StyleBoxFlat.new()
-	s.bg_color = c
-	s.set_corner_radius_all(r)
-	if bw > 0:
-		s.border_color = border
-		s.set_border_width_all(bw)
-	s.shadow_color = Color(0, 0, 0, 0.06)
-	s.shadow_size = 6
-	s.shadow_offset = Vector2(0, 2)
-	return s
+	return UIKit.stylebox(c, r, border, bw, 0, true)
 
 func _rect(r: Rect2, c: Color, rad: int = 16, border: Color = Color.TRANSPARENT, bw: int = 0) -> void:
-	host.draw_style_box(_sb(c, rad, border, bw), r)
+	UIKit.draw_panel(host, r, c, rad, border, bw, true)
 
 func _font_for(size: int) -> Font:
-	# 字号标尺（core/ui_style.gd）：只有 TITLE/DISPLAY 用 Bold，
-	# BODY/SECONDARY/CAPTION 一律 Regular，避免全站都是粗体。
-	return host.font if size >= UIStyle.SIZE_TITLE else host.font_regular
+	# 令牌字重规则：只有 TITLE/DISPLAY 用 Bold，其余 Regular。
+	return UIStyle.font_for(size)
 
 func _txt(t: String, p: Vector2, size: int, c: Color = host.INK) -> void:
-	host.draw_string(_font_for(size), p, t, HORIZONTAL_ALIGNMENT_LEFT, -1, size, c)
+	UIKit.draw_label(host, t, p, size, c)
 
 func _txt_c(t: String, cx: float, y: float, size: int, c: Color = host.INK) -> void:
-	var w := _font_for(size).get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
-	_txt(t, Vector2(cx - w / 2.0, y), size, c)
+	UIKit.draw_label_centered(host, t, cx, y, size, c)
 
 func _avatar(center: Vector2, r: float) -> void:
 	host.draw_circle(center, r, host.ACCENT)

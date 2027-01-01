@@ -385,3 +385,22 @@
   全部通过，`perception_selftest` 通过；律动 4 张截图（ready/fp/leader/leader_ready）与拆分前一致
   （fp 仅时间相位造成少量像素差）；首页 7 张截图 SHA256 完全一致；摄像头验证页截图一致；
   跑酷 demo/default 截图仅时间相位差（<0.4% 像素）。
+
+## §36 设计令牌 / UIKit / 视觉验收截图集（2026-12-31，improve-game-experience 组2）
+
+- `core/ui_style.gd`：间距 `SP_XS..SP_XXL`（4/8/12/16/24/32）、圆角 `RADIUS_S/M/L/XL/PILL`、
+  阴影 `SHADOW_SIZE/OFFSET/COLOR`、颜色令牌 `COLOR_BG/CARD/TEXT/MUTED/LINE/ACCENT/ACCENT_SOFT/ON_ACCENT/SUCCESS/DANGER/WARNING`
+  （有彩色引用 `RunnerData.PALETTE`，中性灰由色板自检豁免）、按钮五态 `BUTTON_STATES`
+  （default/hover/pressed/disabled/focus）；字体缓存 `font_bold/font_regular/font_for`
+  （>= TITLE Bold，其余 Regular，与旧首页 `_font_for` 同规则）。
+- `core/ui_kit.gd`（UIKit）：立即模式 `draw_panel/draw_card/draw_button/draw_label/draw_label_centered/draw_popup/draw_chip`；
+  节点模式 `stylebox/panel_style/make_label/style_label`。已接入：
+  `home_pages.gd`（_rect/_txt/_txt_c/_font_for）、`rhythm_ui.gd`（_panel_style/_label）、
+  `camera_check_view.gd`（_rect/_txt/_txt_c）、`runner_menus.gd`（选人/暂停/设置面板与 Label）。
+  等价性验证：首页 7 张与验证页截图逐像素一致；律动仅时间相位差（≤0.7% 像素）。
+- 视觉验收截图集：`godot-runner/tools/ui_acceptance.py`，输出 `style-ref/ui_acceptance/{base,narrow,wide}/`：
+  base=1280×720（12 页），narrow=1024×768、wide=1600×720（7 个关键页：首页/设置/档案/
+  律动 ready + fp play/跑酷 play/验证页）。`--list` 列名字、`--only ...` 单跑、`--sizes base` 只跑基准；
+  每张图由 Godot 真实场景的 `--shot` 机制截取。
+- 未做（待定）：2.3 颜色令牌化 / 2.4 色板收敛——16 色硬上限（RULES §11/§19）与美术方向
+  「每模式独立多色配色」冲突，需先定色板策略（扩板 / 分模式色板 / 全部映射到现 16 色）。

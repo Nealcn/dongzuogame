@@ -7,20 +7,13 @@ var host = null
 
 # ---------- 绘制 ----------
 func _rect(r: Rect2, c: Color, rad: int = 16, border: Color = Color.TRANSPARENT, bw: int = 0) -> void:
-	var s := StyleBoxFlat.new()
-	s.bg_color = c
-	s.set_corner_radius_all(rad)
-	if bw > 0:
-		s.border_color = border
-		s.set_border_width_all(bw)
-	host.draw_style_box(s, r)
+	UIKit.draw_panel(host, r, c, rad, border, bw, false)
 
 func _txt(t: String, p: Vector2, sz: int, c: Color = host.INK) -> void:
-	host.draw_string(host.font, p, t, HORIZONTAL_ALIGNMENT_LEFT, -1, sz, c)
+	UIKit.draw_label(host, t, p, sz, c, host.font)
 
 func _txt_c(t: String, cx: float, y: float, sz: int, c: Color = host.INK) -> void:
-	var w: float = host.font.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, sz).x
-	_txt(t, Vector2(cx - w / 2.0, y), sz, c)
+	UIKit.draw_label_centered(host, t, cx, y, sz, c, host.font)
 
 func _draw_skeleton(r: Rect2, pid: int, alpha: float) -> void:
 	var dbg: Dictionary = host._debug(pid)

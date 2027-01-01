@@ -90,25 +90,13 @@ func _fmt_dur(sec: float) -> String:
 
 func _label(parent: Node, size: int, color: Color, align := HORIZONTAL_ALIGNMENT_CENTER) -> Label:
 	var l := Label.new()
-	l.horizontal_alignment = align
-	l.add_theme_font_override("font", _ui_font())
-	l.add_theme_font_size_override("font_size", size)
-	l.add_theme_color_override("font_color", color)
-	l.add_theme_color_override("font_outline_color", Color(0.10, 0.16, 0.30))
-	l.add_theme_constant_override("outline_size", maxi(4, size / 8))
+	UIKit.style_label(l, size, color, align, _ui_font(), maxi(4, size / 8), Color(0.10, 0.16, 0.30))
 	parent.add_child(l)
 	return l
 
 
 func _panel_style(bg: Color, radius: int, border := Color(0, 0, 0, 0), bw := 0) -> StyleBoxFlat:
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = bg
-	sb.set_corner_radius_all(radius)
-	if bw > 0:
-		sb.set_border_width_all(bw)
-		sb.border_color = border
-	sb.set_content_margin_all(16)
-	return sb
+	return UIKit.stylebox(bg, radius, border, bw, 16, false)
 
 
 func build(owner, on_import: Callable) -> void:
