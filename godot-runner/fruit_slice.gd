@@ -256,13 +256,17 @@ func _spawn_object(beat_idx := -1) -> void:
 	var w := size.x
 	var h := size.y
 	var x := rng.randf_range(w * 0.16, w * 0.84)
+	var kind := rng.randi_range(0, 3)  # 0 苹果 / 1 橙子 / 2 柠檬 / 3 西瓜片（独立轮廓）
+	if bomb:
+		kind = 0
 	objects.append({
 		"pos": Vector2(x, h + 46.0),
 		"vel": Vector2((w * 0.5 - x) * 0.32 + rng.randf_range(-110.0, 110.0),
 			-rng.randf_range(1180.0, 1420.0)),
 		"r": rng.randf_range(40.0, 52.0),
 		"bomb": bomb,
-		"color": FRUIT_COLORS[rng.randi_range(0, FRUIT_COLORS.size() - 1)],
+		"kind": kind,
+		"color": FRUIT_COLORS[kind],
 	})
 
 func _update_objects(delta: float) -> void:
@@ -351,7 +355,7 @@ func _spawn_halves(o: Dictionary) -> void:
 		halves.append({
 			"pos": o["pos"] + Vector2(0, sgn * 8.0),
 			"vel": o["vel"] + Vector2(sgn * 130.0, -70.0),
-			"r": o["r"], "color": o["color"],
+			"r": o["r"], "color": o["color"], "kind": int(o.get("kind", 0)),
 			"ang": 0.0 if sgn < 0 else PI, "life": 0.9,
 		})
 
@@ -570,20 +574,65 @@ func _draw_object(o: Dictionary) -> void:
 	var p: Vector2 = o["pos"]
 	var r := float(o["r"])
 	if o["bomb"]:
-		draw_circle(p, r, Palettes.FRUIT["bg"])
-		draw_arc(p, r, 0, TAU, 40, Palettes.FRUIT["red"], 5.0)
-		draw_arc(p, r * 0.55, 0, TAU, 32, Color(Palettes.FRUIT["red"], 0.8), 3.0)
+		# 炸弹：黑铁球体 + 高光 + 红环 + 引线火花
+		draw_circle(p, r, Palettes.FRUIT["slate"])
+		draw_circle(p + Vector2(-r * 0.3, -r * 0.32), r * 0.3, Color(Palettes.FRUIT["pale"], 0.35))
+		draw_arc(p, r, 0, TAU, 40, Palettes.FRUIT["red"], 6.0)
+		draw_arc(p, r * 0.58, 0, TAU, 32, Color(Palettes.FRUIT["red"], 0.75), 3.0)
+		draw_line(p + Vector2(0, -r), p + Vector2(r * 0.35, -r * 1.35), Palettes.FRUIT["pale"], 4.0)
+		draw_circle(p + Vector2(r * 0.38, -r * 1.4), maxf(3.0, r * 0.12), Palettes.FRUIT["yellow"])
 		_txt_c("!", p.x, p.y + r * 0.34, int(r * 1.3), Palettes.FRUIT["red"])
 	else:
-		var col: Color = o["color"]
-		draw_circle(p, r, Color(col.r, col.g, col.b, 0.92))
-		draw_arc(p, r, 0, TAU, 40, Color(1, 1, 1, 0.55), 3.0)
-		draw_circle(p + Vector2(-r * 0.32, -r * 0.34), r * 0.16, Color(1, 1, 1, 0.6))
-		draw_line(p + Vector2(0, -r), p + Vector2(r * 0.18, -r * 1.35),
-			Palettes.FRUIT["green_soft"], 5.0)
-		draw_colored_polygon(PackedVector2Array([p + Vector2(r * 0.18, -r * 1.3),
-			p + Vector2(r * 0.62, -r * 1.42), p + Vector2(r * 0.4, -r * 0.98)]),
-			Color(Palettes.FRUIT["green_soft"], 0.9))
+		_draw_fruit(p, r, int(o.get("kind", 0)), o["color"])
+
+func _semi_pts(p: Vector2, r: float, ang := 0.0) -> PackedVector2Array:
+	var pts := PackedVector2Array()
+	for i in 15:
+		var a := ang + PI * float(i) / 14.0
+		pts.append(p + Vector2(cos(a), sin(a)) * r)
+	pts.append(p)
+	return pts
+
+func _draw_fruit(p: Vector2, r: float, kind: int, col: Color) -> void:
+	var flesh := Color(col.r, col.g, col.b, 0.95)
+	var leaf := Palettes.FRUIT["green_soft"]
+	match kind:
+		0:  # 苹果：双圆 + 顶部凹口 + 叶
+			draw_circle(p + Vector2(-r * 0.28, 0), r * 0.82, flesh)
+			draw_circle(p + Vector2(r * 0.28, 0), r * 0.82, flesh)
+			draw_circle(p, r * 0.86, flesh)
+			draw_circle(p + Vector2(-r * 0.34, -r * 0.38), r * 0.16, Color(1, 1, 1, 0.55))
+			draw_line(p + Vector2(0, -r * 0.75), p + Vector2(r * 0.10, -r * 1.22), leaf, 5.0)
+			draw_colored_polygon(PackedVector2Array([p + Vector2(r * 0.10, -r * 1.18),
+				p + Vector2(r * 0.52, -r * 1.34), p + Vector2(r * 0.32, -r * 0.94)]),
+				Color(leaf, 0.9))
+		1:  # 橙子：圆 + 瓣纹 + 叶
+			draw_circle(p, r, flesh)
+			draw_arc(p, r, 0, TAU, 40, Color(1, 1, 1, 0.5), 3.0)
+			for i in 5:
+				var a := -PI * 0.5 + (i - 2) * 0.42
+				draw_line(p + Vector2(cos(a), sin(a)) * r * 0.22,
+					p + Vector2(cos(a), sin(a)) * r * 0.86,
+					Color(Palettes.FRUIT["yellow"], 0.5), 2.5)
+			draw_circle(p + Vector2(-r * 0.32, -r * 0.34), r * 0.16, Color(1, 1, 1, 0.55))
+			draw_line(p + Vector2(0, -r), p + Vector2(r * 0.14, -r * 1.3), leaf, 5.0)
+			draw_colored_polygon(PackedVector2Array([p + Vector2(r * 0.14, -r * 1.27),
+				p + Vector2(r * 0.52, -r * 1.4), p + Vector2(r * 0.34, -r * 1.0)]),
+				Color(leaf, 0.9))
+		2:  # 柠檬：椭圆 + 两端小凸 + 叶
+			draw_set_transform(p, 0.0, Vector2(1.2, 0.78))
+			draw_circle(Vector2.ZERO, r * 0.82, flesh)
+			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+			draw_circle(p + Vector2(-r * 1.02, 0), r * 0.15, flesh)
+			draw_circle(p + Vector2(r * 1.02, 0), r * 0.15, flesh)
+			draw_circle(p + Vector2(-r * 0.35, -r * 0.26), r * 0.14, Color(1, 1, 1, 0.55))
+			draw_line(p + Vector2(0, -r * 0.62), p + Vector2(r * 0.14, -r * 1.04), leaf, 4.0)
+		_:  # 西瓜片：绿皮半圆 + 红瓤 + 籽
+			draw_colored_polygon(_semi_pts(p, r), Palettes.FRUIT["green"])
+			draw_colored_polygon(_semi_pts(p, r * 0.82), Palettes.FRUIT["red"])
+			for k in 4:
+				draw_circle(p + Vector2(-r * 0.42 + k * r * 0.28, -r * 0.34 - (k % 2) * r * 0.16),
+					maxf(2.0, r * 0.055), Palettes.FRUIT["bg"])
 
 func _draw_half(h: Dictionary) -> void:
 	var pts := PackedVector2Array()
@@ -596,7 +645,21 @@ func _draw_half(h: Dictionary) -> void:
 	pts.append(p)
 	var col: Color = h["color"]
 	var fade := clampf(float(h["life"]) / 0.9, 0.0, 1.0)
-	draw_colored_polygon(pts, Color(col.r, col.g, col.b, fade * 0.9))
+	var kind := int(h.get("kind", 0))
+	draw_colored_polygon(pts, Color(col.r, col.g, col.b, fade * 0.95))
+	# 切面：果肉 + 籽 + 高光边（西瓜切面红瓤）
+	if kind == 3:
+		var inner := PackedVector2Array()
+		for i in 13:
+			var a2 := ang + PI * float(i) / 12.0
+			inner.append(p + Vector2(cos(a2), sin(a2)) * r * 0.78)
+		inner.append(p)
+		draw_colored_polygon(inner, Color(Palettes.FRUIT["red"], fade))
+	for k in 3:
+		var a3 := ang + PI * (0.3 + 0.2 * k)
+		draw_circle(p + Vector2(cos(a3), sin(a3)) * r * 0.52, maxf(2.0, r * 0.06),
+			Color(Palettes.FRUIT["bg"], fade * 0.9))
+	draw_arc(p, r * 0.92, ang + 0.08, ang + PI - 0.08, 16, Color(1, 1, 1, fade * 0.35), 4.0)
 
 func _draw_cursors() -> void:
 	for side in ["left", "right"]:
@@ -606,9 +669,12 @@ func _draw_cursors() -> void:
 		var col := Palettes.FRUIT["cyan"] if side == "left" else Palettes.FRUIT["magenta"]
 		for i in range(1, tr.size()):
 			var a := float(i) / float(tr.size())
-			draw_line(tr[i - 1], tr[i], Color(col.r, col.g, col.b, 0.55 * a), 5.0 * a + 2.0)
+			# 刀光：冰青外辉光 + 冰白内刃
+			draw_line(tr[i - 1], tr[i], Color(col.r, col.g, col.b, 0.30 * a), 12.0 * a + 3.0)
+			draw_line(tr[i - 1], tr[i], Color(Palettes.FRUIT["ice"], 0.78 * a), 3.0 * a + 1.0)
 		var p: Vector2 = tr[tr.size() - 1]
-		draw_circle(p, 13.0, Color(col.r, col.g, col.b, 0.85))
+		draw_circle(p, 13.0, Color(col.r, col.g, col.b, 0.5))
+		draw_circle(p, 7.0, Color(Palettes.FRUIT["ice"], 0.9))
 		draw_arc(p, 22.0, 0, TAU, 32, Color(1, 1, 1, 0.5), 2.0)
 
 func _draw_hud() -> void:

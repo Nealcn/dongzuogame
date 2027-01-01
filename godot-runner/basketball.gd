@@ -39,6 +39,7 @@ var detectors := {}
 var ball_det  # BallBounceDetector：球落地 = 一次拍球（主计数判据）
 var _dbg_last_at := -1.0
 var _hand_flash := {"left": 0.0, "right": 0.0}
+var _ball_squash := 0.0  # 拍球瞬间弹性（压扁/拉伸）
 # 摄像头帧区（按 aspect fit 到屏幕，骨骼/球共用同一映射）
 var _frame_dst := Rect2(0, 0, 1280, 720)
 # 截图/调试参数
@@ -181,6 +182,7 @@ func _process(delta: float) -> void:
 		flash = maxf(0.0, flash - delta * 1.5)
 	for side in ["left", "right"]:
 		_hand_flash[side] = maxf(0.0, float(_hand_flash[side]) - delta * 2.5)
+	_ball_squash = maxf(0.0, _ball_squash - delta * 3.0)
 	match state:
 		"countin":
 			if state_t >= COUNTIN_TIME:
@@ -256,6 +258,7 @@ func _which_hand() -> String:
 	return "left" if dl < dr else "right"
 
 func _on_bounce(_side: String) -> void:
+	_ball_squash = 1.0  # 落地球体压扁回弹（squash & stretch）
 	count_total = count_left + count_right
 	_play_sfx("hit")
 	if count_total > 0 and count_total % GOAL_STEP == 0:
@@ -373,7 +376,8 @@ func _txt_c(t2: String, cx: float, y: float, sz: int, c: Color = Color.WHITE) ->
 	_txt(t2, Vector2(cx - w / 2.0, y), sz, c)
 
 func _side_color(side: String) -> Color:
-	return Palettes.BASKETBALL["cyan"] if side == "left" else Palettes.BASKETBALL["pink"]
+	# 美术方向：篮球模式左手青 / 右手橙
+	return Palettes.BASKETBALL["cyan"] if side == "left" else Palettes.BASKETBALL["orange"]
 
 func _to_screen(nx: float, ny: float) -> Vector2:
 	return _frame_dst.position + Vector2((1.0 - nx) * _frame_dst.size.x,
@@ -412,15 +416,41 @@ func _draw() -> void:
 		_draw_pause()
 
 func _draw_background() -> void:
+	# 街头卡通训练场（美术方向）：球场蓝看台 + 木地板橙球场 + 奶油白球场线 + 篮架
 	var w := size.x
 	var h := size.y
-	var c := Vector2(w * 0.5, h * 0.42)
-	for i in 10:
-		var rr := 120.0 + i * 62.0
-		var k := float(i) / 9.0
-		var col := Palettes.BASKETBALL["cyan"].lerp(Palettes.BASKETBALL["pink"], k)
-		draw_arc(c, rr, 0, TAU, 64, Color(col.r, col.g, col.b, 0.18 * (1.0 - k * 0.55)),
-			3.0 + 2.0 * (1.0 - k))
+	draw_rect(Rect2(0, 0, w, h), Palettes.BASKETBALL["navy"])
+	for i in 7:
+		var bx := w * 0.06 + i * w * 0.14
+		draw_rect(Rect2(bx, h * 0.04, w * 0.09, h * 0.16), Color(Palettes.BASKETBALL["blue"], 0.18))
+	var floor_y := h * 0.60
+	draw_rect(Rect2(0, floor_y, w, h - floor_y), Palettes.BASKETBALL["orange"])
+	for i in 16:
+		var xx := w * i / 16.0
+		draw_line(Vector2(xx, floor_y), Vector2(xx, h), Color(Palettes.BASKETBALL["gold"], 0.16), 2.0)
+	var cream := Palettes.BASKETBALL["ice"]
+	var court := Rect2(w * 0.06, floor_y + (h - floor_y) * 0.10, w * 0.88, (h - floor_y) * 0.86)
+	draw_rect(court, Color(cream, 0.85), false, 5.0)
+	draw_line(Vector2(w * 0.5, floor_y), Vector2(w * 0.5, h), Color(cream, 0.75), 4.0)
+	draw_arc(Vector2(w * 0.5, floor_y + (h - floor_y) * 0.52), minf(w, h) * 0.13,
+		0, TAU, 48, Color(cream, 0.8), 5.0)
+	# 篮架：篮板 + 橙色篮圈 + 网
+	var bb := Rect2(w * 0.5 - 86, h * 0.14, 172, 104)
+	draw_rect(bb, Color(cream, 0.92))
+	draw_rect(bb, Color(Palettes.BASKETBALL["blue"], 0.9), false, 6.0)
+	draw_rect(Rect2(bb.position.x + 52, bb.position.y + 44, 68, 40),
+		Color(Palettes.BASKETBALL["blue"], 0.9), false, 4.0)
+	draw_line(Vector2(w * 0.5, bb.end.y + 6), Vector2(w * 0.5, floor_y),
+		Color(Palettes.BASKETBALL["steel"], 0.8), 8.0)
+	draw_arc(Vector2(w * 0.5, bb.end.y + 4), 40, 0, TAU, 32, Palettes.BASKETBALL["orange"], 7.0)
+	for i in 5:
+		var nx := w * 0.5 - 30 + i * 15
+		draw_line(Vector2(nx, bb.end.y + 6), Vector2(w * 0.5 - 14 + i * 7, bb.end.y + 56),
+			Color(cream, 0.55), 2.5)
+	# 地面柔光（保留一点舞台感）
+	for i in 4:
+		draw_arc(Vector2(w * 0.5, h * 0.42), 120.0 + i * 62.0, 0, TAU, 64,
+			Color(Palettes.BASKETBALL["cyan"], 0.06 * (1.0 - i / 5.0)), 3.0 + 2.0 * (1.0 - i / 4.0))
 
 func _draw_body() -> void:
 	# 像摄像头验证页那样画 13 点骨骼，再蒙一层发光人影（躯干 + 粗四肢 + 头）
@@ -462,7 +492,7 @@ func _draw_body() -> void:
 		var b2: Vector2 = p[int(link[1])]
 		var side := int(link[2])
 		var col := Color(Palettes.BASKETBALL["pale_cyan"], 0.55) if side == 1 else \
-			(Color(Palettes.BASKETBALL["pink_soft"], 0.55) if side == 2 else Color(1, 1, 1, 0.35))
+			(Color(Palettes.BASKETBALL["orange"], 0.62) if side == 2 else Color(1, 1, 1, 0.35))
 		draw_line(a2, b2, col, 2.5, true)
 	# 关节
 	for i in 13:
@@ -477,11 +507,8 @@ func _draw_glow() -> void:
 		var b: Dictionary = perception.last_ball
 		var p := _to_screen(float(b["x"]), float(b["y"]))
 		var rr := maxf(18.0, float(b["r"]) * _frame_dst.size.x)
-		draw_circle(p, rr * 1.8, Color(Palettes.BASKETBALL["orange"], 0.07))
-		draw_circle(p, rr * 1.45, Color(Palettes.BASKETBALL["orange"], 0.12))
-		draw_circle(p, rr * 1.1, Color(Palettes.BASKETBALL["orange"], 0.16))
-		draw_arc(p, rr * 1.45, 0.0, TAU, 44, Color(Palettes.BASKETBALL["yellow"], 0.9), 4.0)
-		_txt_c("球 %.2f" % float(b["conf"]), p.x, p.y + rr * 1.45 + 30,
+		_draw_ball(p, rr)
+		_txt_c("球 %.2f" % float(b["conf"]), p.x, p.y + rr * 1.6 + 30,
 			UIStyle.SIZE_CAPTION, Palettes.BASKETBALL["yellow"])
 	# 手腕即时高亮（来自 pose 骨骼，不依赖画面流，反馈最快）
 	if state == "play" and perception != null:
@@ -498,6 +525,26 @@ func _draw_glow() -> void:
 					if fx > 0.0:
 						draw_arc(sp, 20.0 + 22.0 * (1.0 - fx), 0.0, TAU, 32,
 							Color(col.r, col.g, col.b, fx), 4.0)
+
+func _draw_ball(p: Vector2, r: float) -> void:
+	# 卡通篮球：橙皮 + 球缝（竖/横/左右弧）+ 高光；拍球瞬间 squash & stretch
+	var k := sin(clampf(_ball_squash, 0.0, 1.0) * PI)
+	var sx := 1.0 + 0.22 * k
+	var sy := 1.0 - 0.18 * k
+	draw_circle(p, r * sx * 1.62, Color(Palettes.BASKETBALL["orange"], 0.08))
+	draw_circle(p, r * sx * 1.3, Color(Palettes.BASKETBALL["orange"], 0.13))
+	draw_arc(p, r * sx * 1.45, 0.0, TAU, 44, Color(Palettes.BASKETBALL["yellow"], 0.9), 4.0)
+	draw_circle(p, r * sx, Palettes.BASKETBALL["orange"])
+	draw_arc(p, r * sx, 0, TAU, 40, Color(Palettes.BASKETBALL["gold"], 0.9), maxf(2.0, r * 0.08))
+	var seam := Color(Palettes.BASKETBALL["navy"], 0.85)
+	var sw := maxf(1.5, r * 0.065)
+	draw_line(p + Vector2(0, -r * sy), p + Vector2(0, r * sy), seam, sw)
+	draw_line(p + Vector2(-r * sx, 0), p + Vector2(r * sx, 0), seam, sw)
+	draw_arc(p + Vector2(-r * sx * 0.6, 0), r * 0.86 * sy, -1.05, 1.05, 20, seam, sw)
+	draw_arc(p + Vector2(r * sx * 0.6, 0), r * 0.86 * sy, PI - 1.05, PI + 1.05, 20, seam, sw)
+	draw_circle(p + Vector2(-r * sx * 0.38, -r * sy * 0.42), r * 0.2,
+		Color(Palettes.BASKETBALL["ice"], 0.55))
+
 
 func _hint_text() -> String:
 	var no_ball := perception == null or perception.last_ball.is_empty() \
@@ -525,8 +572,8 @@ func _draw_hud() -> void:
 	_txt("个", Vector2(safe.position.x + 34 + nw + 14, safe.position.y + 208), UIStyle.SIZE_TITLE, Palettes.BASKETBALL["pale"])
 	draw_circle(Vector2(safe.position.x + 50, safe.position.y + 268), 10, Palettes.BASKETBALL["cyan"])
 	_txt("左手  %d" % count_left, Vector2(safe.position.x + 72, safe.position.y + 278), UIStyle.SIZE_BODY, Palettes.BASKETBALL["cyan_soft"])
-	draw_circle(Vector2(safe.position.x + 228, safe.position.y + 268), 10, Palettes.BASKETBALL["pink"])
-	_txt("右手  %d" % count_right, Vector2(safe.position.x + 250, safe.position.y + 278), UIStyle.SIZE_BODY, Palettes.BASKETBALL["pink_soft"])
+	draw_circle(Vector2(safe.position.x + 228, safe.position.y + 268), 10, Palettes.BASKETBALL["orange"])
+	_txt("右手  %d" % count_right, Vector2(safe.position.x + 250, safe.position.y + 278), UIStyle.SIZE_BODY, Palettes.BASKETBALL["orange"])
 	# 10 段进度
 	var filled := count_total % GOAL_STEP
 	if filled == 0 and count_total > 0:

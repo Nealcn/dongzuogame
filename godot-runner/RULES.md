@@ -465,3 +465,19 @@
 - 站位提示改为「约 2 米」（适配 91.7° 无畸变的 C 摄像头；自动站位提示仍按骨架判断「后退一步」等）。
 - 验证：`perception_selftest` 新增 8 项状态组合/文案/颜色检查全过；rules 99 / arch 56 / palette 34 通过；
   截图（.tools/group4_after）确认首页/篮球准备页/律动准备页/跑酷大厅/验证页文案一致。
+
+## §40 各玩法视觉身份（2026-12-31，improve-game-experience 5.1–5.5）
+
+- 跑酷（5.1）：田园默认主题（三层剪影山 / 树群 / 土路层次 / 扁底云）+ 未来主题（深石板蓝 + 青蓝霓虹 + 品红能量坑，
+  避开过曝）；障碍走 toon 材质 + 反转外壳描边（`_outline_shell`）；P1 柔和蓝 / P2 柔和橙（`_player_accent`）+ 内侧隔离带。
+  验证：`--record --theme=pastoral|future` 截图（.tools/group5_before）。
+- 律动（5.2）：霓虹隧道圆环分层（ea96267 大气化）；`_fp_target` 四角目标圈固定不漂移；命中爆闪 + 环形扩散；
+  左青右粉（RHYTHM 色板）；领舞模式更亮。验证：fp / leader 截图。
+- 篮球（5.3）：街头卡通训练场（球场蓝看台 + 木地板橙 + 奶油白球场线 + 篮架篮网）；球体渲染（橙皮 + 球缝 + 高光，
+  拍球瞬间 squash & stretch：`_ball_squash`）；HUD 左手青 / 右手橙（`_side_color`）；阶段刻度（10 段进度 + 四阶段名）。
+  只改绘制，计数逻辑（BallBounceDetector / BounceDetector）不动。
+- 切水果（5.4）：4 种独立轮廓（苹果 / 橙子 / 柠檬 / 西瓜片）；切面内瓤 + 籽；果汁飞溅（bits）；
+  刀光冰青外辉 + 冰白内刃；炸弹黑铁 + 红环 + 火花；顶部 HUD 固定在安全区。
+- 太极（5.5）：新增概念演示页 `taichi_preview.tscn`（松石绿 / 米白 / 淡金、三层晨雾山峦、呼吸光环、大字短句、
+  起势—展开—收势三段），首页入口仍锁定；截图 .tools/group5_after/taichi_preview.png。
+- 验证：篮球/水果场景 headless 无脚本错；`perception_selftest` / `palette_selftest` 通过（截图见 .tools/group5_after）。
