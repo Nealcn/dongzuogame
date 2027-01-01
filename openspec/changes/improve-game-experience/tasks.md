@@ -40,6 +40,6 @@
 
 ## 6. 回归与验证
 
-- [ ] 6.1 全部 headless 自检（rules / arch / palette / perception / bounce / ball_bounce…）+ `godot-check` 通过。验证：记录结果
-- [ ] 6.2 五模式截图回归（1280×720 与窄/宽窗口），确认无溢出/截断/重叠。验证：截图对比
-- [ ] 6.3 判定不变回归：拆分与配色前后同一输入（模拟器/自检）结果一致。验证：selftest 与事件序列对比
+- [x] 6.1 全部 headless 自检（rules / arch / palette / perception / bounce / ball_bounce…）+ `godot-check` 通过。验证：记录结果
+- [x] 6.2 五模式截图回归（1280×720 与窄/宽窗口），确认无溢出/截断/重叠。验证：截图对比
+- [x] 6.3 判定不变回归：拆分与配色前后同一输入（模拟器/自检）结果一致。验证：selftest 与事件序列对比

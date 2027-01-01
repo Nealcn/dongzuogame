@@ -11,7 +11,7 @@ var t := 0.0
 var phase_t := 0.0
 
 const PHASES := [
-	["起势", "双脚并拢 · 意守丹田"],
+	["起势", "双脚站好 · 呼吸放缓"],
 	["展开", "双臂展开 · 气行周身"],
 	["收势", "缓缓收势 · 呼吸归元"],
 ]
@@ -93,7 +93,7 @@ func _draw() -> void:
 	draw_circle(center, 26.0 + 4.0 * pulse, Color(tc["sun"], 0.9))
 	# 大字短句：三段式
 	_txt_center("太极八段锦", w * 0.30, h * 0.30, 84, tc["ink"])
-	_txt_center("晨雾山峦 · 呼吸光环 · 新中式疗愈", w * 0.30, h * 0.38, UIStyle.SIZE_BODY, tc["teal_deep"])
+	_txt_center("晨雾山景 · 呼吸光环 · 新中式风格", w * 0.30, h * 0.38, UIStyle.SIZE_BODY, tc["teal_deep"])
 	var phase := int(fmod(phase_t / 4.0, 3.0))
 	for i in range(3):
 		var col: Color = tc["turquoise"] if i == phase else Color(tc["ink"], 0.45)

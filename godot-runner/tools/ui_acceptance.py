@@ -39,11 +39,19 @@ PAGES = [
     ("rhythm_leader_play", "rhythm.tscn", ["--demo-rhythm", "--leader", "--shot-frame=330"]),
     ("runner_entry", "runner3d.tscn", ["--shot-frame=60"]),
     ("runner_play", "runner3d.tscn", ["--demo", "--shot-frame=200"]),
+    ("runner_pastoral", "runner3d.tscn", ["--record", "--theme=pastoral", "--shot-frame=160"]),
+    ("runner_future", "runner3d.tscn", ["--record", "--theme=future", "--shot-frame=160"]),
+    ("basketball_ready", "basketball.tscn", ["--shot-frame=90"]),
+    ("basketball_play", "basketball.tscn", ["--autostart", "--shot-state=play", "--shot-frame=200"]),
+    ("fruit_ready", "fruit_slice.tscn", ["--shot-frame=90"]),
+    ("fruit_play", "fruit_slice.tscn", ["--autostart", "--shot-state=play", "--shot-frame=260"]),
+    ("taichi_preview", "taichi_preview.tscn", ["--shot-frame=95"]),
     ("camera_check", "camera_check.tscn", ["--demo-check"]),
 ]
 SIZES = {"base": None, "narrow": "1024x768", "wide": "1600x720"}
 KEY = {"home_home", "home_settings", "home_profiles", "rhythm_ready",
-       "rhythm_fp_play", "runner_play", "camera_check"}
+       "rhythm_fp_play", "runner_play", "runner_future", "basketball_ready",
+       "basketball_play", "fruit_play", "taichi_preview", "camera_check"}
 
 
 def find_godot(cli: str) -> str:

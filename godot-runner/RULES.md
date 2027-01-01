@@ -481,3 +481,17 @@
 - 太极（5.5）：新增概念演示页 `taichi_preview.tscn`（松石绿 / 米白 / 淡金、三层晨雾山峦、呼吸光环、大字短句、
   起势—展开—收势三段），首页入口仍锁定；截图 .tools/group5_after/taichi_preview.png。
 - 验证：篮球/水果场景 headless 无脚本错；`perception_selftest` / `palette_selftest` 通过（截图见 .tools/group5_after）。
+
+## §41 全部回归与验证（2026-12-31，improve-game-experience 6.1–6.3）
+
+- 6.1 自检全过：rules 99 / arch 56 / palette 34 / perception（15+8 组状态检查）ALL PASS；
+  bounce 12 / ball_bounce 9 ALL PASS；supervisor_crash_test PASS（测试改为自动探测 python3/python/py/.tools/python311）。
+  `godot-check` 校验：0 错误 / 2 警告（均为 addon 既有警告：`$XDG_DATA_HOME`、`$SHELL`）。
+- 6.2 截图回归：`tools/ui_acceptance.py` 已扩到 19 页（新增篮球准备/进行、切水果准备/进行、太极演示、
+  跑酷田园/未来主题），base 19 + narrow 12 + wide 12 = 43 张，全部 3 尺寸重生成于 `style-ref/ui_acceptance/`；
+  抽查 narrow 首页设置（16 行不溢出）、narrow 跑酷未来主题（摄像头小窗文案完整）、wide 篮球进行中（HUD/提示不重叠）。
+  首页胶囊在打开设置/更多页时被页面遮罩压住属既有层级设计。
+- 6.3 判定不变：`godot-runner/logic/` 与 `fitness-platform/` 自提案提交以来 0 改动（git diff 空）；
+  rules / bounce / ball_bounce / perception 自检在每次改动前后均 ALL PASS；本 change 全部改动为 UI/色板/绘制层。
+- 字体子集：重建后 1245 字形；本机 Godot 编辑器的 import 不刷新 (`--import` 被 addon 挂起)，
+  UI 文案统一改用现有字形覆盖（新文案无缺字）；`check_font.py` 通过、arch_selftest 字体项通过。
