@@ -108,3 +108,36 @@ static func font_for(size: int) -> Font:
 ## 按钮五态取色：{bg, fg, border}
 static func button_colors(state: String) -> Dictionary:
 	return BUTTON_STATES.get(state, BUTTON_STATES["default"])
+
+## ---- 安全区（HUD 距屏幕边缘 >= SAFE_MARGIN；基准 1280x720，随窗口高度缩放）----
+const SAFE_MARGIN := 24
+
+## ---- 状态反馈（Perfect / Good / Miss 飘字 + 暂停；四游戏统一）----
+const FEEDBACK_PERFECT := Palettes.UI["yellow"]
+const FEEDBACK_GOOD := Palettes.UI["green"]
+const FEEDBACK_MISS := Palettes.UI["blue"]
+const FEEDBACK_POPUP_DURATION := 0.95
+const FEEDBACK_POPUP_SCALE_FROM := 1.35
+const FEEDBACK_POPUP_SCALE_TIME := 0.30
+const FEEDBACK_SMALL_POPUP_DURATION := 0.8
+const FEEDBACK_POP_SCALE := 1.14
+const FEEDBACK_POP_TIME := 0.28
+const PAUSE_TITLE := "暂停"
+
+
+static func safe_margin(viewport_h: float) -> float:
+	return SAFE_MARGIN * clampf(viewport_h / 720.0, 0.6, 1.6)
+
+
+static func safe_rect(viewport: Vector2) -> Rect2:
+	var m := safe_margin(viewport.y)
+	return Rect2(m, m, viewport.x - m * 2.0, viewport.y - m * 2.0)
+
+
+static func feedback_color(result: String) -> Color:
+	match result:
+		"perfect":
+			return FEEDBACK_PERFECT
+		"good":
+			return FEEDBACK_GOOD
+	return FEEDBACK_MISS

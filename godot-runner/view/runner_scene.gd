@@ -33,6 +33,7 @@ var _router_session := -1
 var gesture: GestureNav
 var cam: Camera3D
 var sun: DirectionalLight3D
+var env_ref: Environment = null
 # 以下状态委托给 session（双人每实例一份），保持既有读写点不变
 var score: int:
 	get: return session.score
@@ -298,6 +299,10 @@ func _apply_shadow_quality() -> void:
 	sun.shadow_blur = [0.8, 1.3, 1.8][adaptive.effective]
 	sun.shadow_bias = 0.18
 	sun.shadow_normal_bias = 0.9
+	# 低画质档：关阴影贴图（保留 toon 轮廓/颜色与自发光语义），并关辉光
+	sun.shadow_enabled = (not record2p) and adaptive.effective > 0
+	if env_ref != null:
+		env_ref.glow_enabled = (not split_view) and adaptive.effective > 0
 
 func _is_future() -> bool:
 	return theme == "future"
@@ -625,13 +630,14 @@ func _ready() -> void:
 	env.fog_depth_curve = 1.0
 	env.fog_aerial_perspective = 0.35
 	env.fog_sky_affect = 0.35
-	# 受限版辉光：阈值压高，只有金星等自发光物体发光
-	env.glow_enabled = not split_view  # 分屏关辉光多遍模糊，性能档
+	# 受限版辉光：阈值压高，只有金星等自发光物体发光；低画质档关闭（保留轮廓与颜色）
+	env.glow_enabled = (not split_view) and adaptive.effective > 0
 	env.glow_intensity = 0.28
 	env.glow_strength = 1.1
 	env.glow_bloom = 0.0
 	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SCREEN
 	env.glow_hdr_threshold = 0.85 if future else 1.05  # 未来赛道辉光更强：能量墙/霓虹线发光
+	env_ref = env
 	we.environment = env
 	add_child(we)
 	sun = DirectionalLight3D.new()

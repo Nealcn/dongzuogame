@@ -112,7 +112,7 @@ func build(owner, on_import: Callable) -> void:
 	ui_layer.add_child(flash_rect)
 	# 左上分数面板
 	var hp := PanelContainer.new()
-	hp.position = Vector2(18, 18)
+	hp.position = Vector2(UIStyle.SAFE_MARGIN, UIStyle.SAFE_MARGIN)
 	hp.add_theme_stylebox_override("panel",
 		_panel_style(Color(Palettes.RHYTHM["void"], 0.78), 16, Palettes.RHYTHM["cyan"], 3))
 	ui_layer.add_child(hp)
@@ -124,7 +124,7 @@ func build(owner, on_import: Callable) -> void:
 	hud_bpm = _label(ui_layer, UIStyle.SIZE_TITLE, Color.WHITE)
 	hud_bpm.anchor_left = 0.5; hud_bpm.anchor_right = 0.5
 	hud_bpm.offset_left = -280; hud_bpm.offset_right = 280
-	hud_bpm.offset_top = 14; hud_bpm.offset_bottom = 58
+	hud_bpm.offset_top = UIStyle.SAFE_MARGIN; hud_bpm.offset_bottom = UIStyle.SAFE_MARGIN + 44
 	# 右侧节拍轨道
 	lane = PanelContainer.new()
 	lane.add_theme_stylebox_override("panel",
@@ -185,13 +185,13 @@ func build(owner, on_import: Callable) -> void:
 	pause_label = _label(ui_layer, UIStyle.SIZE_DISPLAY, Color.WHITE)
 	pause_label.set_anchors_preset(Control.PRESET_FULL_RECT)
 	pause_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	pause_label.text = "暂停\nEsc 继续 · B 回大厅"
+	pause_label.text = UIStyle.PAUSE_TITLE + "\nEsc 继续 · B 回大厅"
 	pause_label.visible = false
 	mode_label = _label(ui_layer, UIStyle.SIZE_BODY, Palettes.RHYTHM["blue_pale"],
 		HORIZONTAL_ALIGNMENT_RIGHT)
 	mode_label.anchor_left = 1.0; mode_label.anchor_right = 1.0
-	mode_label.offset_left = -300; mode_label.offset_right = -18
-	mode_label.offset_top = 14; mode_label.offset_bottom = 50
+	mode_label.offset_left = -300; mode_label.offset_right = -float(UIStyle.SAFE_MARGIN)
+	mode_label.offset_top = UIStyle.SAFE_MARGIN; mode_label.offset_bottom = UIStyle.SAFE_MARGIN + 36
 	mode_label.text = "V 领舞儿童模式"
 	# 自选歌曲导入对话框（选歌页按 I）：选本地音频，导入后直接开玩
 	file_dialog = FileDialog.new()
@@ -316,7 +316,7 @@ func _layout_ui() -> void:
 		arrow_r_label.size = Vector2(60 * s, 52 * s)
 	if preview_panel != null:
 		# 说明文字已去掉（只留「演示」），面板高度相应收紧
-		preview_panel.position = Vector2(18 * s, vp.y - 292 * s)
+		preview_panel.position = Vector2(UIStyle.SAFE_MARGIN * s, vp.y - (UIStyle.SAFE_MARGIN + 274) * s)
 		preview_panel.size = Vector2(232 * s, 274 * s)
 	if host.view_mode == "fp":
 		# 第一视角提示放顶部中央，不挡底部方块与迎面音符；判定词右上角
@@ -417,17 +417,17 @@ func show_popup(text: String, color: Color) -> void:
 	popup_label.add_theme_color_override("font_color", color)
 	popup_label.modulate.a = 1.0
 	popup_label.pivot_offset = popup_label.size * 0.5
-	popup_label.scale = Vector2.ONE * 1.35
+	popup_label.scale = Vector2.ONE * UIStyle.FEEDBACK_POPUP_SCALE_FROM
 	var tw: Tween = host.create_tween().set_parallel(true)
-	tw.tween_property(popup_label, "scale", Vector2.ONE, 0.30) \
+	tw.tween_property(popup_label, "scale", Vector2.ONE, UIStyle.FEEDBACK_POPUP_SCALE_TIME) \
 		.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-	popup_t = 0.95
+	popup_t = UIStyle.FEEDBACK_POPUP_DURATION
 
 
 func tick(delta: float) -> void:
 	if popup_t > 0:
 		popup_t -= delta
-		popup_label.modulate.a = clampf(popup_t / 0.95, 0, 1)
+		popup_label.modulate.a = clampf(popup_t / UIStyle.FEEDBACK_POPUP_DURATION, 0, 1)
 
 
 func flash_ring(c: Color) -> void:
@@ -510,7 +510,8 @@ func update_preview() -> void:
 	var fp: bool = host.view_mode == "fp"
 	var perception = host.perception
 	var tracking: bool = perception != null and perception.conn_state() == "tracking"
-	preview_panel.visible = fp and tracking
+	# 骨骼反馈开关：正式视图默认不画骨骼线（调试页 camera_check / 演示页不受影响）
+	preview_panel.visible = fp and tracking and GameSettings.skeleton_feedback
 	if not preview_panel.visible:
 		return
 	var dbg: Dictionary = perception.last_debug.get(0, {}) if perception != null else {}

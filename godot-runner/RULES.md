@@ -427,3 +427,22 @@
   `bounce_selftest` / `ball_bounce_selftest` 全过。
 - 视觉：首页/验证页与收敛前一致；律动、篮球、切水果、跑酷（田园/未来）关键色保持（截图 `.tools/palette_after`）。
   验收截图集 `style-ref/ui_acceptance/` 已在收敛后重新生成。
+
+## §38 HUD 安全区 / 统一状态反馈 / 骨骼反馈开关 / 低端画质（2026-12-31，improve-game-experience 组3）
+
+- 安全区：`UIStyle.SAFE_MARGIN := 24`（1280×720 基准，随窗口高度缩放；`safe_margin()` / `safe_rect()`）。
+  HUD 按安全区锚定：跑酷（runner_hud_fx 面板/摄像头小窗 ±24、camera_status 胶囊 (24,24)）、律动
+  （rhythm_ui 分数面板/顶部 BPM/模式标签/左下预览）、篮球（basketball `_draw_hud` 左右/底部）、
+  切水果（fruit `_draw_hud` 左上）。基准分辨率下与旧位置一致（仅换成安全区表达式）。
+- 状态反馈（UIStyle 令牌）：`FEEDBACK_PERFECT/GOOD/MISS`（金/绿/蓝，强/中/弱）、判定飘字时长 0.95s、
+  起始缩放 1.35、回落 0.30s、面板弹跳 1.14/0.28s、小飘字 0.8s、暂停标题「暂停」。
+  四游戏统一：律动 Perfect/Good/Miss 与摄像头动作评价、跑酷 quality_text/撞上与 hud_popup 颜色、
+  切水果 +分/漏掉/炸弹飘字、篮球 banner/金边闪光；暂停标题四处统一为「暂停」。
+- 骨骼反馈开关：`GameSettings.skeleton_feedback`（默认关；首页/跑酷设置页「骨骼反馈」行；
+  `--skeleton-feedback` / `--no-skeleton-feedback` 可覆盖）。开启后律动第一视角左下显示实时骨骼预览；
+  关闭时正式玩家视图不出现骨骼线；验证页 camera_check、演示页不受影响。只改绘制/可见性，不改判定。
+- 低端画质（quality 0 / 自适应降档）：跑酷与律动关 MSAA、降 scaling；跑酷 Sun 阴影只在 effective>0 且非录制时开启；
+  Env 辉光在 effective==0 关闭；保留 toon 轮廓与颜色。验证：`runner3d --demo --quality=0` 截图可读。
+- 验证：四游戏 headless 无脚本错；rules 99 / arch 56 / palette 34 / perception 通过；
+  用 UDP 驱动（.tools/drive_preview.py）同数据对比 `--skeleton-feedback` / `--no-skeleton-feedback`
+  截图（.tools/group3_after）：开→左下骨骼预览，关→无；判定路径未改。

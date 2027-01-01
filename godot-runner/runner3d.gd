@@ -72,7 +72,7 @@ func _on_obstacle_resolved(result: Dictionary) -> void:
 		else:
 			shake = 1.0
 			flash = 1.0
-			_show_popup("撞上了！")
+			_show_popup("撞上了！", UIStyle.FEEDBACK_MISS)
 			_fx_fail()
 			play_sfx("hit", 0.9, -2.0)
 			play_sfx("fail", 1.0, -8.0)
@@ -82,7 +82,7 @@ func _on_obstacle_resolved(result: Dictionary) -> void:
 	_show_popup("+%d" % int(result["gain"]))
 	_fx_success(result["kind"], action_amp)
 	if amp_from_camera:
-		_show_popup(quality_text(action_amp))
+		_show_popup(quality_text(action_amp), UIStyle.feedback_color("perfect" if action_amp >= 0.8 else ("good" if action_amp >= 0.5 else "miss")))
 	_pop(hud_panel, 1.1)
 	play_sfx_layered([["success", 1.0 + combo * 0.04, -8.0],
 		["coin", 1.0 + combo * 0.03, -12.0],
@@ -207,7 +207,7 @@ func _process(delta: float) -> void:
 			if popup_t > 0:
 				popup_t -= delta
 				hud_popup.position.y -= delta * 55
-				hud_popup.modulate.a = clamp(popup_t / 0.9, 0, 1)
+				hud_popup.modulate.a = clamp(popup_t / UIStyle.FEEDBACK_POPUP_DURATION, 0, 1)
 			for st2 in star_spins:
 				(st2 as Node3D).rotation.z += delta * 2.2
 			if action_name != "":
@@ -379,7 +379,7 @@ func _process(delta: float) -> void:
 	if popup_t > 0:
 		popup_t -= delta
 		hud_popup.position.y -= delta * 55
-		hud_popup.modulate.a = clamp(popup_t / 0.9, 0, 1)
+		hud_popup.modulate.a = clamp(popup_t / UIStyle.FEEDBACK_POPUP_DURATION, 0, 1)
 	# 震屏与红闪
 	shake = max(0.0, shake - delta * 2.4)
 	flash = max(0.0, flash - delta * 2.8)
@@ -600,10 +600,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_ESCAPE:
 				_close_settings()
 			KEY_UP, KEY_W:
-				settings_idx = (settings_idx + 13) % 14
+				settings_idx = (settings_idx + 14) % 15
 				_refresh_settings()
 			KEY_DOWN, KEY_S:
-				settings_idx = (settings_idx + 1) % 14
+				settings_idx = (settings_idx + 1) % 15
 				_refresh_settings()
 			KEY_LEFT, KEY_A:
 				_settings_adjust(-1)

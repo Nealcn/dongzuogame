@@ -61,7 +61,7 @@ const GAMES := [
 const WHEEL := [0, 1, 4, -1, 2, 3]
 const WHEEL_SIZE := 6
 const ENTRIES := ["档案", "成就", "周报", "设置"]
-const SETTINGS_ROWS := 15  # 设置页行数（含末尾「关闭」）
+const SETTINGS_ROWS := 16  # 设置页行数（含末尾「关闭」）
 const PROFILE_DEFAULT := {"name": "Neal", "level": 1, "history": {}, "unlocked": []}
 
 func _ready() -> void:
@@ -298,11 +298,11 @@ func _handle_key(kc: int) -> void:
 			KEY_ENTER, KEY_KP_ENTER, KEY_SPACE:
 				if settings_idx == SETTINGS_ROWS - 1:
 					page = "more"
-				elif settings_idx == 10:
-					get_tree().change_scene_to_file("res://latency_calib.tscn")
 				elif settings_idx == 11:
-					get_tree().change_scene_to_file("res://camera_check.tscn")
+					get_tree().change_scene_to_file("res://latency_calib.tscn")
 				elif settings_idx == 12:
+					get_tree().change_scene_to_file("res://camera_check.tscn")
+				elif settings_idx == 13:
 					_export_logs()
 				else:
 					_settings_adjust(1)
@@ -437,6 +437,8 @@ func _settings_adjust(dir: int) -> void:
 		9:
 			GameSettings.gesture_nav = not GameSettings.gesture_nav
 			gesture.queue_redraw()
+		10:
+			GameSettings.skeleton_feedback = not GameSettings.skeleton_feedback
 	_save_settings()
 
 # ---------- 绘制（沿用 home_demo C 版语言） ----------

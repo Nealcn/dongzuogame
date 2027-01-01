@@ -33,7 +33,7 @@ func setup(p_perception: PerceptionClient, expected_players := 1) -> void:
 		perception.expected_players = expected_players
 	layer = 40
 	var panel := PanelContainer.new()
-	panel.position = Vector2(16, 16)
+	panel.position = Vector2(UIStyle.SAFE_MARGIN, UIStyle.SAFE_MARGIN)
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(Palettes.UI["ink"], 0.72)
 	sb.set_corner_radius_all(14)

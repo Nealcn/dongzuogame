@@ -181,6 +181,7 @@ func _cyl(parent: Node3D, r_top: float, r_bot: float, h: float, pos: Vector3, c:
 func _ready() -> void:
 	session.note_hit.connect(_on_note_hit)
 	session.note_missed.connect(_on_note_missed)
+	var cli_skel := ""
 	for arg in OS.get_cmdline_user_args():
 		if arg in ["--record-v22", "--record-v23", "--record-v24", "--record-v25",
 				"--record-v26", "--record-v27", "--demo-rhythm"]:
@@ -196,6 +197,10 @@ func _ready() -> void:
 			song_idx = int(arg.trim_prefix("--song="))
 		elif arg.begins_with("--diff="):
 			diff_idx = clampi(int(arg.trim_prefix("--diff=")), 0, RhythmData.difficulties().size() - 1)
+		elif arg == "--skeleton-feedback":
+			cli_skel = "on"
+		elif arg == "--no-skeleton-feedback":
+			cli_skel = "off"
 		elif arg.begins_with("--shot="):
 			shot_path = arg.trim_prefix("--shot=")
 		elif arg.begins_with("--shot-frame="):
@@ -205,6 +210,10 @@ func _ready() -> void:
 		RenderingServer.viewport_set_scaling_3d_scale(
 			get_viewport().get_viewport_rid(), 0.8)
 	_load_settings_volumes()
+	if cli_skel == "on":
+		GameSettings.skeleton_feedback = true
+	elif cli_skel == "off":
+		GameSettings.skeleton_feedback = false
 	adaptive.reset(GameSettings.quality)
 	if not demo:
 		_apply_adaptive_quality()
@@ -259,6 +268,10 @@ func _apply_adaptive_quality() -> void:
 			vp.msaa_3d = Viewport.MSAA_DISABLED
 			vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
 			vp.scaling_3d_scale = 0.85
+	if env_ref != null:
+		env_ref.glow_enabled = adaptive.effective > 0
+	if sun_ref != null:
+		sun_ref.shadow_enabled = adaptive.effective > 0
 
 func _adaptive_tick() -> void:
 	if demo:
@@ -319,7 +332,7 @@ func _build_scene() -> void:
 	env.adjustment_enabled = true
 	env.adjustment_brightness = 0.95
 	env.adjustment_saturation = 1.05
-	env.glow_enabled = true
+	env.glow_enabled = adaptive.effective > 0
 	env.glow_intensity = 0.3
 	env.glow_hdr_threshold = 0.95
 	we.environment = env
@@ -329,7 +342,7 @@ func _build_scene() -> void:
 	sun.rotation_degrees = Vector3(-50, -28, 0)
 	sun.light_energy = 0.95
 	sun.light_color = Palettes.RHYTHM["cream"]
-	sun.shadow_enabled = true
+	sun.shadow_enabled = adaptive.effective > 0
 	sun.shadow_opacity = 0.7
 	sun_ref = sun
 	add_child(sun)
@@ -888,7 +901,7 @@ func _enter_state(st: String) -> void:
 		burst.amount = int(24.0 * (0.4 + 0.6 * action_amp))
 	burst.restart()
 	if amp_from_camera:
-		ui.show_popup("完美动作！" if action_amp >= 0.8 else ("不错，继续！" if action_amp >= 0.5 else "再深一点！"), Palettes.RHYTHM["amber"])
+		ui.show_popup("完美动作！" if action_amp >= 0.8 else ("不错，继续！" if action_amp >= 0.5 else "再深一点！"), UIStyle.feedback_color("perfect" if action_amp >= 0.8 else ("good" if action_amp >= 0.5 else "miss")))
 
 func _section_at(time: float) -> Dictionary:
 	if sections.is_empty():
@@ -937,11 +950,11 @@ func _do_action(action: String, at_song_t := -1.0, amplitude := 1.0) -> void:
 func _on_note_hit(result: Dictionary) -> void:
 	var action: String = result["action"]
 	if result["perfect"]:
-		ui.show_popup("Perfect 太棒了！", Palettes.RHYTHM["amber"])
+		ui.show_popup("Perfect 太棒了！", UIStyle.FEEDBACK_PERFECT)
 		play_sfx_layered([["coin", 1.0 + combo * 0.02, -10.0],
 			["star", 2.0 + combo * 0.02, -18.0]])  # Perfect 金币+高八度闪光
 	else:
-		ui.show_popup("Good 很好！", Palettes.RHYTHM["green"])
+		ui.show_popup("Good 很好！", UIStyle.FEEDBACK_GOOD)
 		play_sfx("success", 1.0, -10.0)
 	if action in RhythmData.hand_actions():
 		play_sfx("punch", 1.5, -12.0)
@@ -975,7 +988,7 @@ func _on_note_hit(result: Dictionary) -> void:
 	ui.update_hud(score, combo)
 
 func _on_note_missed(_note: Dictionary) -> void:
-	ui.show_popup("没关系，继续！", Palettes.RHYTHM["blue_pale"])
+	ui.show_popup("没关系，继续！", UIStyle.FEEDBACK_MISS)
 	ui.update_hud(score, combo)
 
 # InputRouter 收口（OpenSpec 3.2/3.3）：动作事件只经路由消费，不再直连感知信号。
@@ -1248,9 +1261,9 @@ func _update_play(delta: float) -> void:
 			if ui.prompt_label.text != info["label"]:
 				ui.set_prompt(info["label"], "按 %s · 摄像头直接做" % info["key"], info["color"])
 				ui.prompt_panel.pivot_offset = ui.prompt_panel.size * 0.5
-				ui.prompt_panel.scale = Vector2.ONE * 1.07
+				ui.prompt_panel.scale = Vector2.ONE * UIStyle.FEEDBACK_POP_SCALE
 				var tw2 := create_tween()
-				tw2.tween_property(ui.prompt_panel, "scale", Vector2.ONE, 0.28) \
+				tw2.tween_property(ui.prompt_panel, "scale", Vector2.ONE, UIStyle.FEEDBACK_POP_TIME) \
 					.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 	# Miss 结算（规则层逐个结算，表现经 note_missed 信号）
 	session.sweep_misses(song_t)

@@ -243,6 +243,7 @@ func _draw_page() -> void:
 			"镜像下身　◀ %d%% ▶" % GameSettings.mirror_lower,
 			"摄像头自动启动　◀ %s ▶" % ("开" if GameSettings.perception_autostart else "关"),
 			"手势导航　◀ %s ▶" % ("开" if GameSettings.gesture_nav else "关"),
+			"骨骼反馈　◀ %s ▶" % ("开" if GameSettings.skeleton_feedback else "关"),
 			"延迟校准　回车进入（当前 %d ms）" % GameSettings.latency_offset_ms,
 			"摄像头验证　回车进入",
 			"导出日志包　回车导出",
@@ -250,11 +251,11 @@ func _draw_page() -> void:
 			"关闭",
 		]
 		for i in rows.size():
-			var y := 186.0 + i * 29.0
+			var y := 176.0 + i * 29.0
 			host._hits.append({"rect": Rect2(370, y - 34, 540, 46), "kind": "set", "id": i})
 			if i == host.settings_idx:
 				_rect(Rect2(370, y - 34, 540, 46), Palettes.UI["bg"], 12)
-			_txt_c(rows[i], 640, y, UIStyle.SIZE_CAPTION if i == 13 else UIStyle.SIZE_BODY,
+			_txt_c(rows[i], 640, y, UIStyle.SIZE_CAPTION if i == 14 else UIStyle.SIZE_BODY,
 				host.ACCENT if i == host.settings_idx else host.INK)
 		_txt_c(host.log_msg if host.log_msg != "" else "↑↓选择 · ←→调整 · Esc返回",
 			640, 628, UIStyle.SIZE_SECONDARY, host.MUTED)

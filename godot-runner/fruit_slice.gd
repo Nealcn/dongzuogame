@@ -283,7 +283,7 @@ func _miss_fruit() -> void:
 	hearts = maxi(0, hearts - 1)
 	combo = 0
 	_flash = 0.35
-	_push_popup("漏掉了", Vector2(size.x * 0.5, size.y * 0.38), Palettes.FRUIT["coral"])
+	_push_popup("漏掉了", Vector2(size.x * 0.5, size.y * 0.38), UIStyle.FEEDBACK_MISS)
 
 func _process_slicing() -> void:
 	if perception == null:
@@ -334,7 +334,7 @@ func _hit_object(o: Dictionary) -> void:
 		combo = 0
 		_flash = 0.6
 		_play_sfx("fail")
-		_push_popup("炸弹！", p, Palettes.FRUIT["coral"])
+		_push_popup("炸弹！", p, UIStyle.FEEDBACK_MISS)
 	else:
 		combo += 1
 		max_combo = maxi(max_combo, combo)
@@ -342,7 +342,7 @@ func _hit_object(o: Dictionary) -> void:
 		score += gain
 		cut_count += 1
 		_play_sfx("star" if combo % 4 == 0 else "hit")
-		_push_popup("+%d" % gain, p, Palettes.FRUIT["gold"])
+		_push_popup("+%d" % gain, p, UIStyle.FEEDBACK_PERFECT)
 		_spawn_halves(o)
 		_spawn_bits(o)
 
@@ -365,7 +365,7 @@ func _spawn_bits(o: Dictionary) -> void:
 			"life": 0.5, "life0": 0.5})
 
 func _push_popup(text: String, pos: Vector2, color: Color) -> void:
-	popups.append({"text": text, "pos": pos + Vector2(0, -40), "color": color, "life": 0.8})
+	popups.append({"text": text, "pos": pos + Vector2(0, -40), "color": color, "life": UIStyle.FEEDBACK_SMALL_POPUP_DURATION})
 
 func _update_effects(delta: float) -> void:
 	for i in range(halves.size() - 1, -1, -1):
@@ -532,7 +532,7 @@ func _draw() -> void:
 	_draw_cursors()
 	for pp in popups:
 		var pcol: Color = pp["color"]
-		var fade := clampf(float(pp["life"]) / 0.8, 0.0, 1.0)
+		var fade := clampf(float(pp["life"]) / UIStyle.FEEDBACK_SMALL_POPUP_DURATION, 0.0, 1.0)
 		_txt_c(pp["text"], float(pp["pos"].x), float(pp["pos"].y), UIStyle.SIZE_BODY,
 			Color(pcol.r, pcol.g, pcol.b, fade))
 	if _flash > 0.0:
@@ -613,11 +613,12 @@ func _draw_cursors() -> void:
 
 func _draw_hud() -> void:
 	var w := size.x
-	_txt("★ %d" % score, Vector2(40, 126), UIStyle.SIZE_DISPLAY, Palettes.FRUIT["gold"])
-	_txt("连击 x%d" % combo, Vector2(40, 164), UIStyle.SIZE_BODY, Palettes.FRUIT["ice"])
-	_txt("生命", Vector2(40, 208), UIStyle.SIZE_CAPTION, Palettes.FRUIT["pale"])
+	var safe := UIStyle.safe_rect(size)
+	_txt("★ %d" % score, Vector2(safe.position.x + 16, 126), UIStyle.SIZE_DISPLAY, Palettes.FRUIT["gold"])
+	_txt("连击 x%d" % combo, Vector2(safe.position.x + 16, 164), UIStyle.SIZE_BODY, Palettes.FRUIT["ice"])
+	_txt("生命", Vector2(safe.position.x + 16, 208), UIStyle.SIZE_CAPTION, Palettes.FRUIT["pale"])
 	for i in HEARTS_MAX:
-		_txt("♥", Vector2(96 + i * 30, 204), UIStyle.SIZE_BODY,
+		_txt("♥", Vector2(safe.position.x + 72 + i * 30, 204), UIStyle.SIZE_BODY,
 			Palettes.FRUIT["red"] if i < hearts else Palettes.FRUIT["slate"])
 	var sec := int(ceil(timer_left))
 	_txt_c("%d:%02d" % [sec / 60, sec % 60], w * 0.5, 82, UIStyle.SIZE_DISPLAY,
@@ -676,6 +677,6 @@ func _draw_result() -> void:
 
 func _draw_pause() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color(Palettes.FRUIT["bg"], 0.6))
-	_txt_c("暂停", size.x * 0.5, size.y * 0.5 - 10, UIStyle.SIZE_DISPLAY, Color.WHITE)
+	_txt_c(UIStyle.PAUSE_TITLE, size.x * 0.5, size.y * 0.5 - 10, UIStyle.SIZE_DISPLAY, Color.WHITE)
 	_txt_c("Esc 继续 · B 回准备页", size.x * 0.5, size.y * 0.5 + 40,
 		UIStyle.SIZE_BODY, Palettes.FRUIT["ice"])

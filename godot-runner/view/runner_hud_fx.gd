@@ -150,7 +150,7 @@ func _fx_land() -> void:
 		0.6, Vector3(0, -0.4, 0), 180.0, Vector3(0, 0.12, 0), 0.22)
 
 # ---------- UI 动效（Tween） ----------
-func _pop(ctrl: Control, peak := 1.14, dur := 0.28) -> void:
+func _pop(ctrl: Control, peak := UIStyle.FEEDBACK_POP_SCALE, dur := UIStyle.FEEDBACK_POP_TIME) -> void:
 	if ctrl == null:
 		return
 	ctrl.pivot_offset = ctrl.size * 0.5
@@ -212,7 +212,7 @@ func _build_hud() -> void:
 	panel.anchor_right = 0.0
 	panel.anchor_top = 0.0
 	panel.anchor_bottom = 0.0
-	panel.offset_left = 18.0
+	panel.offset_left = float(UIStyle.SAFE_MARGIN)
 	panel.offset_top = hud_y
 	# v29 UI 一套化：白色圆角卡 + 玩家色底边（P1 蓝 / P2 橙）
 	panel.add_theme_stylebox_override("panel", call("_white_card", accent, 18))
@@ -246,8 +246,8 @@ func _build_hud() -> void:
 	panel2.anchor_top = 0.0
 	panel2.anchor_bottom = 0.0
 	panel2.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	panel2.offset_left = -18.0
-	panel2.offset_right = -18.0
+	panel2.offset_left = -float(UIStyle.SAFE_MARGIN)
+	panel2.offset_right = -float(UIStyle.SAFE_MARGIN)
 	panel2.offset_top = hud_y
 	panel2.add_theme_stylebox_override("panel", call("_white_card", accent, 16))
 	layer.add_child(panel2)
@@ -286,8 +286,8 @@ func _build_cam_window(layer: CanvasLayer) -> void:
 	cam_panel.anchor_left = 1.0
 	cam_panel.anchor_right = 1.0
 	cam_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	cam_panel.offset_left = -18.0
-	cam_panel.offset_right = -18.0
+	cam_panel.offset_left = -float(UIStyle.SAFE_MARGIN)
+	cam_panel.offset_right = -float(UIStyle.SAFE_MARGIN)
 	cam_panel.offset_top = 118.0
 	cam_panel.add_theme_stylebox_override("panel", call("_white_card", call("_player_accent"), 14))
 	layer.add_child(cam_panel)
@@ -362,12 +362,14 @@ func _update_cam_window() -> void:
 	# 面板宽度随文案（不同状态文案长度不同）：右锚定 + 左偏移按最小宽度，
 	# 否则长文案（未检测到人…）会越过窗口右缘被裁掉
 	var cw := cam_panel.get_minimum_size().x
-	cam_panel.offset_left = -18.0 - cw
-	cam_panel.offset_right = -18.0
+	cam_panel.offset_left = -float(UIStyle.SAFE_MARGIN) - cw
+	cam_panel.offset_right = -float(UIStyle.SAFE_MARGIN)
 	GameLog.info("perception", "摄像头状态：%s（%s）cw=%.1f rect=%s win=%s" % [text, state, cw,
 		str(cam_panel.get_rect()), str(DisplayServer.window_get_size())])
 
-func _show_popup(text: String) -> void:
+func _show_popup(text: String, color: Color = Color(0, 0, 0, 0)) -> void:
+	if color.a > 0.0:  # 判定类飘字按 UIStyle.feedback_color 分档；其余沿用默认金色
+		hud_popup.add_theme_color_override("font_color", color)
 	hud_popup.text = text
 	hud_popup.reset_size()
 	var w := hud_popup.size.x
@@ -377,8 +379,8 @@ func _show_popup(text: String) -> void:
 	hud_popup.offset_top = 316.0
 	hud_popup.offset_bottom = 316.0
 	hud_popup.modulate.a = 1.0
-	popup_t = 0.9
-	_pop(hud_popup, 1.3, 0.34)
+	popup_t = UIStyle.FEEDBACK_POPUP_DURATION
+	_pop(hud_popup, UIStyle.FEEDBACK_POPUP_SCALE_FROM, UIStyle.FEEDBACK_POPUP_SCALE_TIME)
 
 
 ## ---- 角色表现（从 runner3d.gd 拆入，OpenSpec improve-game-experience 1.3）----

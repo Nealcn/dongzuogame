@@ -513,40 +513,42 @@ func _hint_text() -> String:
 func _draw_hud() -> void:
 	var w := size.x
 	var h := size.y
-	# 左上：计数主面板
-	_rect(Rect2(30, 84, 440, 330), Color(Palettes.BASKETBALL["bg"], 0.78), 22,
+	var safe := UIStyle.safe_rect(size)
+	# 左上：计数主面板（按安全区锚定：基准 1280x720 时 safe 左上=(24,24)）
+	_rect(Rect2(safe.position.x + 6, safe.position.y + 60, 440, 330),
+		Color(Palettes.BASKETBALL["bg"], 0.78), 22,
 		Color(Palettes.BASKETBALL["steel"], 0.5), 2)
-	_txt("拍到", Vector2(58, 128), UIStyle.SIZE_BODY, Palettes.BASKETBALL["pale"])
+	_txt("拍到", Vector2(safe.position.x + 34, safe.position.y + 104), UIStyle.SIZE_BODY, Palettes.BASKETBALL["pale"])
 	var num_s := str(count_total)
-	_txt(num_s, Vector2(58, 240), 112, Palettes.BASKETBALL["gold"])
+	_txt(num_s, Vector2(safe.position.x + 34, safe.position.y + 216), 112, Palettes.BASKETBALL["gold"])
 	var nw := font.get_string_size(num_s, HORIZONTAL_ALIGNMENT_LEFT, -1, 112).x
-	_txt("个", Vector2(58 + nw + 14, 232), UIStyle.SIZE_TITLE, Palettes.BASKETBALL["pale"])
-	draw_circle(Vector2(74, 292), 10, Palettes.BASKETBALL["cyan"])
-	_txt("左手  %d" % count_left, Vector2(96, 302), UIStyle.SIZE_BODY, Palettes.BASKETBALL["cyan_soft"])
-	draw_circle(Vector2(252, 292), 10, Palettes.BASKETBALL["pink"])
-	_txt("右手  %d" % count_right, Vector2(274, 302), UIStyle.SIZE_BODY, Palettes.BASKETBALL["pink_soft"])
+	_txt("个", Vector2(safe.position.x + 34 + nw + 14, safe.position.y + 208), UIStyle.SIZE_TITLE, Palettes.BASKETBALL["pale"])
+	draw_circle(Vector2(safe.position.x + 50, safe.position.y + 268), 10, Palettes.BASKETBALL["cyan"])
+	_txt("左手  %d" % count_left, Vector2(safe.position.x + 72, safe.position.y + 278), UIStyle.SIZE_BODY, Palettes.BASKETBALL["cyan_soft"])
+	draw_circle(Vector2(safe.position.x + 228, safe.position.y + 268), 10, Palettes.BASKETBALL["pink"])
+	_txt("右手  %d" % count_right, Vector2(safe.position.x + 250, safe.position.y + 278), UIStyle.SIZE_BODY, Palettes.BASKETBALL["pink_soft"])
 	# 10 段进度
 	var filled := count_total % GOAL_STEP
 	if filled == 0 and count_total > 0:
 		filled = GOAL_STEP
 	for i in GOAL_STEP:
-		var x := 58.0 + i * 40.0
-		draw_rect(Rect2(x, 330, 30, 16),
+		var x := safe.position.x + 34.0 + i * 40.0
+		draw_rect(Rect2(x, safe.position.y + 306, 30, 16),
 			Palettes.BASKETBALL["yellow"] if i < filled else Palettes.BASKETBALL["navy"])
 	_txt("第 %d 轮 · 每 %d 个达标" % [count_total / GOAL_STEP + 1, GOAL_STEP],
-		Vector2(58, 386), UIStyle.SIZE_CAPTION, Palettes.BASKETBALL["slate_blue"])
+		Vector2(safe.position.x + 34, safe.position.y + 362), UIStyle.SIZE_CAPTION, Palettes.BASKETBALL["slate_blue"])
 	# 右上：状态徽章
 	var st_col := _status_color(status_idx)
-	_rect(Rect2(w - 300, 100, 270, 84), Color(Palettes.BASKETBALL["bg"], 0.82), 18, st_col, 3)
-	_txt("状态", Vector2(w - 280, 132), UIStyle.SIZE_CAPTION, Palettes.BASKETBALL["pale"])
-	_txt(STAT_NAMES[status_idx], Vector2(w - 280, 168), UIStyle.SIZE_TITLE, st_col)
+	_rect(Rect2(safe.end.x - 276, safe.position.y + 76, 270, 84), Color(Palettes.BASKETBALL["bg"], 0.82), 18, st_col, 3)
+	_txt("状态", Vector2(safe.end.x - 256, safe.position.y + 108), UIStyle.SIZE_CAPTION, Palettes.BASKETBALL["pale"])
+	_txt(STAT_NAMES[status_idx], Vector2(safe.end.x - 256, safe.position.y + 144), UIStyle.SIZE_TITLE, st_col)
 	# 底部提示
 	var hint := _hint_text()
 	var fs := UIStyle.SIZE_BODY
 	var tw := font.get_string_size(hint, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
-	_rect(Rect2(w * 0.5 - tw * 0.5 - 28, h - 92, tw + 56, 46), Color(Palettes.BASKETBALL["bg"], 0.78), 23,
+	_rect(Rect2(w * 0.5 - tw * 0.5 - 28, safe.end.y - 68, tw + 56, 46), Color(Palettes.BASKETBALL["bg"], 0.78), 23,
 		Color(Palettes.BASKETBALL["steel"], 0.45), 2)
-	_txt(hint, Vector2(w * 0.5 - tw * 0.5, h - 60), fs, Palettes.BASKETBALL["ice"])
+	_txt(hint, Vector2(w * 0.5 - tw * 0.5, safe.end.y - 36), fs, Palettes.BASKETBALL["ice"])
 	# 骨骼状态（小字，右下）
 	var small := ""
 	if perception == null:
@@ -556,17 +558,17 @@ func _draw_hud() -> void:
 		if dbg2.is_empty() or perception.now_game() - float(dbg2.get("at", -99.0)) > 0.6:
 			small = "等待骨骼数据…"
 	if small != "":
-		_txt(small, Vector2(w - 300, h - 22), UIStyle.SIZE_CAPTION, Palettes.BASKETBALL["slate_blue"])
+		_txt(small, Vector2(safe.end.x - 276, safe.end.y + 2), UIStyle.SIZE_CAPTION, Palettes.BASKETBALL["slate_blue"])
 	# 达标横幅
 	if banner_t > 0.0 and banner != "":
 		var a := clampf(banner_t / 0.4, 0.0, 1.0)
 		var bw := font.get_string_size(banner, HORIZONTAL_ALIGNMENT_LEFT, -1, 64).x
-		_rect(Rect2(w * 0.5 - bw * 0.5 - 40, 150, bw + 80, 104),
-			Color(Palettes.BASKETBALL["navy"], 0.95 * a), 24, Color(Palettes.BASKETBALL["yellow"], a), 3)
-		_txt_c(banner, w * 0.5, 216, 64, Color(Palettes.BASKETBALL["gold"], a))
+		_rect(Rect2(w * 0.5 - bw * 0.5 - 40, safe.position.y + 126, bw + 80, 104),
+			Color(Palettes.BASKETBALL["navy"], 0.95 * a), 24, Color(UIStyle.FEEDBACK_PERFECT, a), 3)
+		_txt_c(banner, w * 0.5, safe.position.y + 192, 64, Color(UIStyle.FEEDBACK_PERFECT, a))
 	# 金边闪光
 	if flash > 0.0:
-		draw_rect(Rect2(0, 0, w, h), Color(Palettes.BASKETBALL["yellow"], 0.5 * clampf(flash, 0.0, 1.0)),
+		draw_rect(Rect2(0, 0, w, h), Color(UIStyle.FEEDBACK_PERFECT, 0.5 * clampf(flash, 0.0, 1.0)),
 			false, 10.0)
 
 func _draw_ready() -> void:
@@ -612,6 +614,6 @@ func _draw_result() -> void:
 
 func _draw_pause() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color(Palettes.BASKETBALL["bg"], 0.6))
-	_txt_c("暂停", size.x * 0.5, size.y * 0.5 - 20, UIStyle.SIZE_DISPLAY, Color.WHITE)
+	_txt_c(UIStyle.PAUSE_TITLE, size.x * 0.5, size.y * 0.5 - 20, UIStyle.SIZE_DISPLAY, Color.WHITE)
 	_txt_c("Esc 继续 · B 结束并结算", size.x * 0.5, size.y * 0.5 + 34,
 		UIStyle.SIZE_BODY, Palettes.BASKETBALL["ice"])
