@@ -520,4 +520,6 @@
 - `neon_fruit_demo`：Esc 返回切水果准备页（原回 home）；HUD 左下文案加「Esc 返回切水果」；`--neon-fruit` CLI 与 home 隐藏入口保留。
 - 准备页规则文案同步为「2 分钟 · 挥动手臂切水果 · 别切到炸弹（只断连击）」（去掉遗留的「10 颗心」）。
 - `tools/ui_acceptance.py` 新增 `neon_fruit_play`；`style-ref/ui_acceptance/base/fruit_ready.png`、`neon_fruit_play.png` 已更新。
-- 备注（本地环境）：`ink_fruit_demo` 贴图未在本机导入（.godot/imported 不含新贴图）会报空引用；`neon_fruit_demo` 在无导入状态下可正常显示。
+- Demo 贴图/字体兜底：`neon_fruit_demo.gd` / `ink_fruit_demo.gd` 新增 `_load_tex()`——`load()` 拿不到（项目未导入、
+  `.godot/imported` 无 ctex）时直接从源 PNG/JPG 用 `Image.load` + `ImageTexture.create_from_image` 兜底；ink 的
+  `serif.ttf` 用 `FontFile.load_dynamic_font` 兜底；绘制前判空。两个 Demo 不再依赖编辑器导入即可显示水果。

@@ -54,6 +54,19 @@ var speckles: Array = []
 var tex := {}
 var slashes: Array = []  # {pos, angle, alpha, scale}
 
+func _load_tex(path: String) -> Texture2D:
+	# 贴图兜底：项目未导入（.godot/imported 无 .ctex）时直接从源 PNG/JPG 造 ImageTexture，Demo 不依赖编辑器导入
+	var r: Variant = load(path)
+	if r is Texture2D:
+		return r
+	var abs_path := ProjectSettings.globalize_path(path)
+	if FileAccess.file_exists(abs_path):
+		var img := Image.new()
+		if img.load(abs_path) == OK:
+			return ImageTexture.create_from_image(img)
+	return null
+
+
 func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a == "--demo" or a == "--ink-fruit-demo":
@@ -62,10 +75,19 @@ func _ready() -> void:
 			shot_path = a.trim_prefix("--shot=")
 		elif a.begins_with("--shot-frame="):
 			shot_frame = int(a.trim_prefix("--shot-frame="))
-	font = load("res://assets/ink_fruit/serif.ttf")  # Demo 自带衬线子集（含墨斩笔魂划），不动主字体
+	# Demo 自带衬线子集（含墨斩笔魂划），不动主字体；未导入时用动态字体兜底
+	var fv: Variant = load("res://assets/ink_fruit/serif.ttf")
+	if fv is Font:
+		font = fv
+	else:
+		var ff := FontFile.new()
+		if ff.load_dynamic_font(ProjectSettings.globalize_path("res://assets/ink_fruit/serif.ttf")) == OK:
+			font = ff
+		else:
+			font = ThemeDB.fallback_font
 	for n in ["bg", "brush", "title", "melon", "orange", "apple", "melon_half", "orange_half", "apple_half"]:
 		var ext := "jpg" if n == "bg" else "png"
-		tex[n] = load("res://assets/ink_fruit/%s.%s" % [n, ext])
+		tex[n] = _load_tex("res://assets/ink_fruit/%s.%s" % [n, ext])
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	rng.seed = 20270102
 	for i in 260:
@@ -262,7 +284,7 @@ func _update_fx(delta: float) -> void:
 # ---------- 绘制 ----------
 func _draw() -> void:
 	var size := get_viewport_rect().size
-	if tex.has("bg"):
+	if tex.get("bg") != null:
 		draw_texture_rect(tex.bg, Rect2(Vector2.ZERO, size), false)
 	else:
 		draw_rect(Rect2(Vector2.ZERO, size), PAPER)
@@ -290,7 +312,7 @@ func _draw() -> void:
 	_draw_ui(size)
 
 func _draw_brush(center: Vector2, angle: float, width: float, alpha: float, squash := 1.0) -> void:
-	if not tex.has("brush"):
+	if tex.get("brush") == null:
 		return
 	var h := width * 0.695
 	draw_set_transform(center, angle, Vector2(1, squash))
@@ -298,6 +320,8 @@ func _draw_brush(center: Vector2, angle: float, width: float, alpha: float, squa
 	draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
 
 func _draw_tex_centered(texture: Texture2D, center: Vector2, height: float, rot: float, alpha := 1.0, flip := false) -> void:
+	if texture == null:
+		return
 	var ts := texture.get_size()
 	var w := height * ts.x / ts.y
 	draw_set_transform(center, rot, Vector2(-1 if flip else 1, 1))
@@ -433,7 +457,7 @@ func _draw_slash_arc(sl: Dictionary) -> void:
 		draw_circle(pt, (1.5 + 4.5 * (1.0 - absf(f))) * a, Color(INK, a * 0.75))
 
 func _draw_brush_bar(center: Vector2, width: float, alpha: float) -> void:
-	if not tex.has("brush"):
+	if tex.get("brush") == null:
 		return
 	draw_set_transform(center, 0, Vector2(1, 0.16))
 	draw_texture_rect(tex.brush, Rect2(-width / 2, -width * 0.35, width, width * 0.7), false, Color(1, 1, 1, alpha))
@@ -449,7 +473,7 @@ func _seal(rect: Rect2, text: String, text_size: int) -> void:
 
 func _draw_ui(size: Vector2) -> void:
 	# 左上书法标题 + 分数（参考图式）
-	if tex.has("title"):
+	if tex.get("title") != null:
 		draw_texture_rect(tex.title, Rect2(28, 14, 300, 140), false)
 	draw_string(font, Vector2(52, 196), "分数", HORIZONTAL_ALIGNMENT_LEFT, 120, 30, INK)
 	draw_string(font, Vector2(48, 252), "%s" % _fmt(score), HORIZONTAL_ALIGNMENT_LEFT, 320, 58, INK)

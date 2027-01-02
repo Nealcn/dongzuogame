@@ -50,6 +50,19 @@ const FTYPES := [
 	[Color(0.95, 0.15, 0.25), Color(1.0, 0.45, 0.5)],  # 草莓
 ]
 
+func _load_tex(path: String) -> Texture2D:
+	# 贴图兜底：项目未导入（.godot/imported 无 .ctex）时直接从源 PNG/JPG 造 ImageTexture，Demo 不依赖编辑器导入
+	var r: Variant = load(path)
+	if r is Texture2D:
+		return r
+	var abs_path := ProjectSettings.globalize_path(path)
+	if FileAccess.file_exists(abs_path):
+		var img := Image.new()
+		if img.load(abs_path) == OK:
+			return ImageTexture.create_from_image(img)
+	return null
+
+
 func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a == "--demo" or a == "--neon-fruit-demo":
@@ -59,8 +72,8 @@ func _ready() -> void:
 		elif a.begins_with("--shot-frame="):
 			shot_frame = int(a.trim_prefix("--shot-frame="))
 	for n in FNAMES + ["gold"]:
-		tex[n] = load("res://assets/neon_fruit/%s.png" % n)
-		tex[n + "_half"] = load("res://assets/neon_fruit/%s_half.png" % n)
+		tex[n] = _load_tex("res://assets/neon_fruit/%s.png" % n)
+		tex[n + "_half"] = _load_tex("res://assets/neon_fruit/%s_half.png" % n)
 	font = load("res://assets/fonts/NotoSansSC-Bold-subset.ttf")
 	if font == null:
 		font = ThemeDB.fallback_font
@@ -309,7 +322,8 @@ func _draw_fruit(it: Dictionary) -> void:
 	var texture: Texture2D = tex[name]
 	var sz := r * 2.25
 	draw_set_transform(p, sin(t * 2.0 + it.spin * 3.0) * 0.16, Vector2.ONE)
-	draw_texture_rect(texture, Rect2(-sz / 2, -sz / 2, sz, sz), false)
+	if texture != null:
+		draw_texture_rect(texture, Rect2(-sz / 2, -sz / 2, sz, sz), false)
 	draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
 	if it.gold:
 		for k in 6:
@@ -323,7 +337,8 @@ func _draw_half(h: Dictionary) -> void:
 	var sz: float = h.r * 2.3
 	var a: float = clampf(1.25 - h.t / 0.9, 0, 1)
 	draw_set_transform(h.pos, h.rot, Vector2(h.side, 1))
-	draw_texture_rect(texture, Rect2(-sz / 2, -sz / 2, sz, sz), false, Color(1, 1, 1, a))
+	if texture != null:
+		draw_texture_rect(texture, Rect2(-sz / 2, -sz / 2, sz, sz), false, Color(1, 1, 1, a))
 	draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
 
 func _draw_wall(it: Dictionary) -> void:
