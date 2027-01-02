@@ -7,8 +7,6 @@ extends Control
 ## 缺口错序、人像丢失、设备/帧尺寸/读取超时、站位提示（OpenSpec 3.1/3.4/4.2/4.3/4.5）。
 ## --demo-check 合成数据演示（截图用）；--shot=/path 出图。
 
-const CamViewScript := preload("res://view/camera_check_view.gd")
-var view = CamViewScript.new()  # 绘制层（view/camera_check_view.gd）
 const ACTIONS := [
 	["SQUAT", "蹲"], ["JUMP", "跳"],
 	["STEP_1", "踏1"], ["STEP_2", "踏2"], ["STEP_3", "踏3"], ["STEP_4", "踏4"],
@@ -25,14 +23,14 @@ const STATE_TEXT := {
 	"no_person": "未检测到人", "calibrating": "校准中 · 站直不动",
 	"waiting": "双人未就位", "swapped": "双人换位", "tracking": "已连接",
 }
-const BG := Palettes.UI["bg"]
+const BG := Color(0.949, 0.953, 0.961)
 const CARD := Color.WHITE
-const INK := Palettes.UI["ink"]
-const MUTED := Palettes.UI["muted"]
-const LINE := Palettes.UI["line"]
-const ACCENT := Palettes.UI["accent"]
-const GREEN := Palettes.UI["green"]
-const ORANGE := Palettes.UI["orange"]
+const INK := Color(0.133, 0.149, 0.169)
+const MUTED := Color(0.478, 0.51, 0.557)
+const LINE := Color(0.878, 0.89, 0.902)
+const ACCENT := Color(0.357, 0.486, 0.6)
+const GREEN := Color(0.16, 0.72, 0.38)
+const ORANGE := Color(0.95, 0.55, 0.18)
 
 var font: Font
 var perception: PerceptionClient
@@ -56,7 +54,6 @@ var _skel_cx := 0.5  # 镜像坐标系下的骨架包围盒中心
 var _skel_cy := 0.5
 
 func _ready() -> void:
-	view.host = self
 	for a in OS.get_cmdline_user_args():
 		if a == "--demo-check":
 			demo = true
@@ -94,9 +91,9 @@ func _build_viewport() -> void:
 	var we := WorldEnvironment.new()
 	var env := Environment.new()
 	env.background_mode = Environment.BG_COLOR
-	env.background_color = Palettes.UI["line"]
+	env.background_color = Color(0.86, 0.91, 0.97)
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Palettes.UI["bg"]
+	env.ambient_light_color = Color(0.9, 0.93, 1.0)
 	env.ambient_light_energy = 0.55
 	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
 	we.environment = env
@@ -115,7 +112,7 @@ func _build_viewport() -> void:
 	pm.size = Vector2(10, 10)
 	ground.mesh = pm
 	var gm := StandardMaterial3D.new()
-	gm.albedo_color = Palettes.UI["green_soft"]
+	gm.albedo_color = Color(0.62, 0.82, 0.58)
 	ground.material_override = gm
 	vp.add_child(ground)
 	avatar = Avatar.new()
@@ -277,7 +274,7 @@ func _read_timeout_text(diag: Dictionary) -> String:
 func _stance_hint() -> Array:
 	var pts: PackedVector2Array = _debug(0).get("points", PackedVector2Array())
 	if pts.size() < 13:
-		return ["站位：等待骨骼 · 站到镜头前约 2 米，全身入镜", false]
+		return ["站位：等待骨骼 · 站到镜头前约 1.5 米", false]
 	var head := pts[0]
 	var ankle_y := maxf(pts[11].y, pts[12].y)
 	var height := ankle_y - head.y
@@ -309,17 +306,17 @@ func _diagnosis_text(state: String, diag: Dictionary, stance_ok: bool) -> String
 		return _retry_msg
 	match state:
 		"disconnected":
-			return "提示：" + str(CameraStatus.CAMERA_TEXTS["disconnected"]) + " · 按 T 重启"
+			return "提示：未收到感知帧 · 查连接后按 T 重启"
 		"no_frame":
-			return "提示：" + str(CameraStatus.CAMERA_TEXTS["no_frame"]) + " · 按 T 重启"
+			return "提示：画面中断 · 查遮挡连接或按 T 重启"
 		"no_person":
-			return "提示：" + str(CameraStatus.TRACKING_TEXTS["no_person"])
+			return "提示：未检测到人 · 站到镜头前全身入框"
 		"calibrating":
-			return "提示：" + str(CameraStatus.TRACKING_TEXTS["calibrating"]) + "约 2 秒"
+			return "提示：校准中 · 站直不动约 2 秒"
 		"waiting":
-			return "提示：" + str(CameraStatus.TRACKING_TEXTS["waiting"])
+			return "提示：双人未就位 · 两人左右站好"
 		"swapped":
-			return "提示：" + str(CameraStatus.TRACKING_TEXTS["swapped"])
+			return "提示：双人换位 · 回到各自左右位置"
 	var proto := int(_as_float(diag.get("protocol_errors"), 0.0))
 	var gaps := int(_as_float(diag.get("seq_gaps"), 0.0))
 	var ooo := int(_as_float(diag.get("seq_out_of_order"), 0.0))
@@ -415,6 +412,181 @@ func _debug(pid: int) -> Dictionary:
 		return {}
 	return d
 
+# ---------- 绘制 ----------
+func _rect(r: Rect2, c: Color, rad: int = 16, border: Color = Color.TRANSPARENT, bw: int = 0) -> void:
+	var s := StyleBoxFlat.new()
+	s.bg_color = c
+	s.set_corner_radius_all(rad)
+	if bw > 0:
+		s.border_color = border
+		s.set_border_width_all(bw)
+	draw_style_box(s, r)
+
+func _txt(t: String, p: Vector2, sz: int, c: Color = INK) -> void:
+	draw_string(font, p, t, HORIZONTAL_ALIGNMENT_LEFT, -1, sz, c)
+
+func _txt_c(t: String, cx: float, y: float, sz: int, c: Color = INK) -> void:
+	var w := font.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, sz).x
+	_txt(t, Vector2(cx - w / 2.0, y), sz, c)
+
+func _draw_skeleton(r: Rect2, pid: int, alpha: float) -> void:
+	var dbg := _debug(pid)
+	var pts: PackedVector2Array = dbg.get("points", PackedVector2Array())
+	if pts.size() < 13:
+		return
+	# 自适应取景：按 13 点包围盒居中 + 等比缩放（适配人的高矮/体型/离镜头远近）。
+	# 归一化坐标来自的是宽幅画面：x 先乘 aspect 还原比例，再镜像（与面对镜子一致），
+	# 否则人站在画面下半部时骨架会画到框的下半部、且被压扁。
+	var aspect: float = clampf(float(dbg.get("aspect", 1.333)), 0.5, 2.5)
+	var minx := 1e9
+	var maxx := -1e9
+	var miny := 1e9
+	var maxy := -1e9
+	for pt in pts:
+		var mx0 := (1.0 - pt.x) * aspect
+		minx = minf(minx, mx0)
+		maxx = maxf(maxx, mx0)
+		miny = minf(miny, pt.y)
+		maxy = maxf(maxy, pt.y)
+	var target := minf(r.size.x / maxf(maxx - minx, 0.02),
+		r.size.y / maxf(maxy - miny, 0.02)) * 0.88
+	var tcx := (minx + maxx) * 0.5
+	var tcy := (miny + maxy) * 0.5
+	if _skel_scale <= 0.0:
+		_skel_scale = target
+		_skel_cx = tcx
+		_skel_cy = tcy
+	else:
+		# 平滑过渡，避免每帧重算导致骨架整体跳动
+		_skel_scale = lerpf(_skel_scale, target, 0.15)
+		_skel_cx = lerpf(_skel_cx, tcx, 0.15)
+		_skel_cy = lerpf(_skel_cy, tcy, 0.15)
+	var mapped := PackedVector2Array()
+	for pt in pts:
+		mapped.append(r.get_center() + Vector2(
+			((1.0 - pt.x) * aspect - _skel_cx) * _skel_scale,
+			(pt.y - _skel_cy) * _skel_scale))
+	for link in LINKS:
+		var a: int = link[0]
+		var b: int = link[1]
+		var col := Color(0.92, 0.92, 0.92, alpha)
+		if a in LEFT_PTS and b in LEFT_PTS:
+			col = Color(GREEN, alpha)
+		elif a not in LEFT_PTS and b not in LEFT_PTS and a != 0:
+			col = Color(ORANGE, alpha)
+		draw_line(mapped[a], mapped[b], col, 4.0, true)
+	for i in mapped.size():
+		var col := Color(GREEN, alpha) if i in LEFT_PTS else Color(ORANGE, alpha)
+		if i == 0:
+			col = Color(1, 1, 1, alpha)
+		draw_circle(mapped[i], 6.0, col)
+
+func _bar(x: float, y: float, w: float, label: String, value: float,
+		vmin: float, vmax: float, thresh: float, unit: String) -> void:
+	_txt(label, Vector2(x, y + 16), 16, MUTED)
+	var bx := x + 92.0
+	var bw := w - 190.0
+	_rect(Rect2(bx, y, bw, 16), Color(0.90, 0.92, 0.94), 8)
+	var frac := clampf((value - vmin) / (vmax - vmin), 0.0, 1.0)
+	var hit := value >= thresh if thresh >= 0.0 else value <= thresh
+	_rect(Rect2(bx, y, maxf(bw * frac, 6.0), 16), GREEN if hit else ACCENT, 8)
+	var tx := bx + bw * clampf((thresh - vmin) / (vmax - vmin), 0.0, 1.0)
+	draw_line(Vector2(tx, y - 3), Vector2(tx, y + 19), ORANGE, 3.0)
+	_txt("%.2f%s" % [value, unit], Vector2(bx + bw + 10, y + 16), 16, INK)
 
 func _draw() -> void:
-	view.draw_all()
+	draw_rect(Rect2(Vector2.ZERO, size), BG)
+	_txt("摄像头验证", Vector2(40, 54), 36)
+	var state := "tracking" if demo else ("disconnected" if perception == null else perception.conn_state())
+	var state_col := GREEN if state == "tracking" else ORANGE
+	draw_circle(Vector2(252, 42), 9, state_col)
+	_txt(STATE_TEXT.get(state, state), Vector2(272, 54), 22, MUTED)
+	_txt("Esc 返回 · R 清空计数 · Tab 单/双人 · T 重启感知", Vector2(796, 54), 18, MUTED)
+	# 左：骨骼叠加
+	var panel := Rect2(40, 84, 600, 430)
+	_rect(panel, Color(0.10, 0.13, 0.18), 18)
+	_txt("骨骼叠加（绿左 · 橙右）", panel.position + Vector2(18, 34), 18, Color(0.85, 0.88, 0.92))
+	var view := Rect2(panel.position + Vector2(110, 40), Vector2(380, 320))
+	# 取景参考框：全身应完整落在框内
+	draw_rect(view, Color(1, 1, 1, 0.25), false, 2.0)
+	_draw_skeleton(view, 1, 0.45)
+	_draw_skeleton(view, 0, 1.0)
+	if _debug(0).is_empty():
+		_txt_c("等待骨骼数据", panel.get_center().x, panel.get_center().y - 30, 26, Color(0.8, 0.84, 0.9))
+		_txt_c("站到镜头前约 1.5 米，全身入框", panel.get_center().x, panel.get_center().y + 8, 18, Color(0.65, 0.7, 0.78))
+	# 站位 + 提示条（面板底部）：可执行提示 + 重试入口
+	var stance := _stance_hint()
+	_rect(Rect2(panel.position + Vector2(12, 368), Vector2(576, 52)), Color(1, 1, 1, 0.07), 12)
+	_txt(str(stance[0]), panel.position + Vector2(26, 390), 16,
+		Color(0.55, 0.95, 0.65) if stance[1] else Color(1.0, 0.78, 0.45))
+	_txt(_diagnosis_text(state, _diagnostics(), bool(stance[1])),
+		panel.position + Vector2(26, 412), 16, Color(0.85, 0.88, 0.92))
+	_retry_rect = Rect2(panel.position + Vector2(412, 376), Vector2(164, 36))
+	_rect(_retry_rect, ACCENT, 18)
+	_txt_c("T 重启感知", _retry_rect.get_center().x, _retry_rect.get_center().y + 6, 16, Color.WHITE)
+	# 右：镜像标题（3D 视口在上方）
+	_txt("角色镜像", Vector2(678, 116), 18, Color.WHITE)
+	# 底部：计数 + 指标 + 阈值
+	var stats := {}
+	var latency := -1.0
+	var frames := 0
+	var dropped := 0
+	var calib := 1.0
+	if demo:
+		stats = {"fps": 29.8, "infer_ms": 18.4, "drop": 0}
+		latency = 86.0
+		frames = 1842
+	elif perception != null:
+		stats = perception.stats
+		latency = perception.last_latency_ms
+		frames = perception.frames_received
+		dropped = perception.frames_dropped
+		calib = perception.calib_progress(0)
+	var m: Dictionary = _debug(0).get("metrics", {})
+	var diag := _diagnostics()
+	var sub := _subsystem()
+	var fps := _as_float(diag.get("fps"), _as_float(stats.get("fps"), 0.0))
+	var infer := _as_float(diag.get("infer_ms"), _as_float(stats.get("infer_ms"), 0.0))
+	_txt("%.1f FPS · 推理 %.1f ms · 延迟 %s · 帧 %d · 丢 %d · 校准 %d%%" % [
+		fps, infer,
+		("%.0f ms" % latency) if latency >= 0.0 else "--",
+		frames, dropped, int(calib * 100)],
+		Vector2(40, 686), 18, INK)
+	var rate := _as_float(diag.get("event_rate"), NAN)
+	_txt("事件 %s/秒 · 序号缺口 %s · 错序 %s · 人像丢失 %s · 协议错误 %s · 躯干 %.2fm" % [
+		("--" if not is_finite(rate) else "%.1f" % rate),
+		_fmt_count(diag.get("seq_gaps")), _fmt_count(diag.get("seq_out_of_order")),
+		_fmt_count(diag.get("tracking_lost_count")),
+		_fmt_count(diag.get("protocol_errors")), float(m.get("torso", 0.0))],
+		Vector2(40, 712), 17, MUTED)
+	# 最近事件质量（3.1）+ 设备状态（4.2），缺失显示未知/--
+	var phase_text: String = {"started": "开始", "peak": "峰值",
+		"completed": "完成"}.get(last_phase, last_phase if last_phase != "" else "未知")
+	var source_text: String = {"camera": "摄像头", "simulator": "模拟器"}.get(last_source, "")
+	_txt("最近 %s · 置信 %s · 阶段 %s · 可见 %s%s" % [
+		last_action if last_action != "" else "--",
+		("--" if last_confidence < 0.0 else "%.2f" % last_confidence), phase_text,
+		("--" if last_visibility < 0.0 else "%.2f" % last_visibility),
+		(" · " + source_text) if source_text != "" else ""],
+		Vector2(678, 686), 18, ORANGE if last_flash > 0.0 else INK)
+	_txt("设备 %s · 帧 %s · 读取超时 %s" % [_device_text(state, diag, sub),
+		_frame_size_text(diag), _read_timeout_text(diag)],
+		Vector2(678, 712), 17, MUTED)
+	# 动作计数（右下两列）
+	var cx := 678.0
+	for i in ACTIONS.size():
+		var col := i % 4
+		var rowi := i / 4
+		var x := cx + col * 142.0
+		var y := 540.0 + rowi * 40.0
+		var action: String = ACTIONS[i][0]
+		var flash := action == last_action and last_flash > 0.0
+		if flash:
+			_rect(Rect2(x - 8, y - 24, 132, 34), Color(ORANGE, 0.25 + 0.5 * last_flash), 10)
+		_txt("%s %d" % [ACTIONS[i][1], int(counts.get(action, 0))],
+			Vector2(x, y), 20, ORANGE if flash else INK)
+	# 阈值条（左下，橙线=触发阈值）
+	_bar(40, 536, 600, "髋高", float(m.get("hips_y", 0.0)), -0.5, 0.5, -0.18, "m")
+	_bar(40, 572, 600, "左腕过肩", float(m.get("wrist_l", 0.0)), -0.6, 0.8, 0.25, "m")
+	_bar(40, 608, 600, "右腕过肩", float(m.get("wrist_r", 0.0)), -0.6, 0.8, 0.25, "m")
+	_bar(40, 644, 600, "踝离地", maxf(float(m.get("ankle_l", 0.0)), float(m.get("ankle_r", 0.0))), 0.0, 0.3, 0.06, "m")

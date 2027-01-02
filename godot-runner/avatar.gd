@@ -454,8 +454,8 @@ func sharpen_materials() -> void:
 							sm.set_shader_parameter("_ShadeShift", 0.12 if is_face_skin else 0.08)
 							sm.set_shader_parameter("_ShadeToony", 0.85 if is_face_skin else 0.80)
 							sm.set_shader_parameter("_ShadeColor",
-								Palettes.CHARACTER["skin"] if is_face_skin else Palettes.CHARACTER["rose"])
-							sm.set_shader_parameter("_RimColor", Palettes.CHARACTER["hair_dark"])
+								Color(0.87, 0.68, 0.66, 1.0) if is_face_skin else Color(0.80, 0.60, 0.58, 1.0))
+							sm.set_shader_parameter("_RimColor", Color(0.30, 0.24, 0.22, 1.0))
 							sm.set_shader_parameter("_RimFresnelPower", 3.6)
 							sm.set_shader_parameter("_RimLift", 0.02)
 							sm.set_shader_parameter("_RimLightingMix", 0.15)
@@ -467,12 +467,12 @@ func sharpen_materials() -> void:
 							# 头发 / 衣物：原有三档色阶
 							sm.set_shader_parameter("_ShadeShift", 0.02)
 							sm.set_shader_parameter("_ShadeToony", 0.74)
-							var shade_c := Palettes.CHARACTER["violet"]
+							var shade_c := Color(0.42, 0.4, 0.66, 1.0)
 							if is_hair:
-								shade_c = Palettes.CHARACTER["lavender"]
+								shade_c = Color(0.45, 0.42, 0.62, 1.0)
 							sm.set_shader_parameter("_ShadeColor", shade_c)
 							sm.set_shader_parameter("_RimColor",
-								Palettes.CHARACTER["navy"] if is_hair else Palettes.CHARACTER["brown"])
+								Color(0.3, 0.34, 0.48, 1.0) if is_hair else Color(0.34, 0.29, 0.24, 1.0))
 							sm.set_shader_parameter("_RimFresnelPower", 2.8 if is_hair else 3.4)
 							sm.set_shader_parameter("_RimLift", 0.02)
 							sm.set_shader_parameter("_RimLightingMix", 0.25)
@@ -480,14 +480,14 @@ func sharpen_materials() -> void:
 							if is_hair:
 								# 头发 matcap 高光带（二次元发丝高光）：径向高光贴图 + 中性暖灰染色
 								sm.set_shader_parameter("_SphereAdd", _hair_matcap_tex())
-								sm.set_shader_parameter("_MatcapColor", Palettes.CHARACTER["gray"])
+								sm.set_shader_parameter("_MatcapColor", Color(0.42, 0.38, 0.35, 1.0))
 							if ("Tops" in mname or "Bottoms" in mname) and not mname.begins_with("F00"):
 								# 深色服装提亮显褶皱：纯黑背心/长裤是塑料感主因
-								sm.set_shader_parameter("_Color", Palettes.CHARACTER["shine"])
+								sm.set_shader_parameter("_Color", Color(1.35, 1.38, 1.5, 1.0))
 							elif "Tops" in mname and mname.begins_with("F00"):
-								sm.set_shader_parameter("_Color", Palettes.CHARACTER["red"])
+								sm.set_shader_parameter("_Color", Color(0.98, 0.4, 0.36, 1.0))
 							elif "Shoes" in mname:
-								sm.set_shader_parameter("_Color", Palettes.CHARACTER["blue"])
+								sm.set_shader_parameter("_Color", Color(0.25, 0.45, 0.95, 1.0))
 							sm.set_shader_parameter("_LightColorAttenuation", 0.55)
 							# 接收阴影拉满：自阴影/AO 感，衣褶暗部成立
 							sm.set_shader_parameter("_ReceiveShadowRate", 1.0)
@@ -503,7 +503,7 @@ func sharpen_materials() -> void:
 						sm.set_shader_parameter("_OutlineWidthMode", 2.0)
 						sm.set_shader_parameter("_OutlineScaledMaxDistance", 1.0)
 						sm.set_shader_parameter("_OutlineColor",
-							Palettes.CHARACTER["purple"])
+							Color(0.34, 0.27, 0.36, 1.0))
 						sm.set_shader_parameter("_OutlineLightingMix", 0.55)  # 描边随光影变，不再纯黑贴纸边
 						# 描边实际渲染在 next_pass 独立材质上，参数必须同步过去
 						# （此前只设主材质，描边宽度/模式从未生效，是虚线点点主因）
@@ -517,6 +517,6 @@ func sharpen_materials() -> void:
 							om.set_shader_parameter("_OutlineWidthMode", 2.0)
 							om.set_shader_parameter("_OutlineScaledMaxDistance", 1.0)
 							om.set_shader_parameter("_OutlineColor",
-								Palettes.CHARACTER["purple"])
+								Color(0.34, 0.27, 0.36, 1.0))
 							om.set_shader_parameter("_OutlineLightingMix", 0.55)
 	print("Avatar materials sharpened: ", seen.size())

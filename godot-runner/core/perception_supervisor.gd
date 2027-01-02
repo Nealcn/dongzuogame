@@ -44,12 +44,6 @@ static func status_override() -> String:
 			return "未找到摄像头程序"
 	return ""
 
-static func state_name() -> String:
-	## 当前守护状态（idle/disabled/not_found/external/starting/running/restarting/failed/stopped）
-	if _instance == null or not is_instance_valid(_instance):
-		return "idle"
-	return _instance.state
-
 static func backoff_delay(restarts: int) -> float:
 	return minf(0.5 * pow(2.0, float(maxi(restarts - 1, 0))), 4.0)
 
@@ -58,9 +52,7 @@ func _ready() -> void:
 	if should_autostart():
 		_deferred_start()
 	else:
-		# 只有用户在设置里关掉「摄像头自动启动」才显示「感知已关闭」；
-		# 截图/录制/无头等临时不拉起感知的模式保持 idle（HUD 仍按连接状态提示）
-		state = "idle" if GameSettings.perception_autostart else "disabled"
+		state = "disabled"
 
 func _deferred_start() -> void:
 	# 给 UDP 接收端几帧时间：外部手动启动的感知端可能已在发帧，

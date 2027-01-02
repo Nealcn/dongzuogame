@@ -219,29 +219,5 @@ func _init() -> void:
 				"confidence": 0.9}]}]})
 	_check("restart clears dedup", pc.perception_restarts >= 1
 		and _events.size() == 1)
-	# 16. camera 与 tracking 状态分开呈现（OpenSpec 4.1），文案/颜色由 CameraStatus 统一（4.2）
-	var p1 := CameraStatus.state_parts("disconnected", {}, "running")
-	_check("camera disconnected separate", p1["camera"] == "disconnected"
-		and p1["tracking"] == "idle" and str(p1["text"]).contains("摄像头未连接")
-		and str(p1["text"]).contains("USB") and not str(p1["text"]).contains("未检测到人"))
-	var p2 := CameraStatus.state_parts("no_frame", {"camera": "ok"}, "running")
-	_check("camera no_frame reconnect", p2["camera"] == "no_frame"
-		and p2["tracking"] == "idle" and str(p2["text"]).contains("重连中"))
-	var p3 := CameraStatus.state_parts("no_person", {"camera": "ok"}, "running")
-	_check("tracking no_person hint", p3["camera"] == "ok" and p3["tracking"] == "no_person"
-		and str(p3["text"]).contains("后退一步") and str(p3["text"]).contains("全身入镜"))
-	var p4 := CameraStatus.state_parts("calibrating", {"camera": "ok"}, "running", 0.5)
-	_check("calibrating progress", p4["camera"] == "ok" and p4["tracking"] == "calibrating"
-		and str(p4["text"]).contains("校准中") and str(p4["text"]).contains("50%"))
-	var p5 := CameraStatus.state_parts("tracking", {"camera": "ok"}, "running")
-	_check("tracking ok green", p5["camera"] == "ok" and p5["tracking"] == "tracking"
-		and p5["color"] == Palettes.UI["green"])
-	var p6 := CameraStatus.state_parts("disconnected", {}, "failed")
-	_check("supervisor failure surfaced", p6["camera"] == "failed"
-		and str(p6["text"]).contains("进程异常") and p6["tracking"] == "idle")
-	var p7 := CameraStatus.state_parts("tracking", {"camera": "unavailable"}, "running")
-	_check("camera unavailable hides tracking", p7["camera"] == "unavailable"
-		and p7["tracking"] == "idle" and str(p7["text"]).contains("检查摄像头/USB"))
-	_check("CameraStatus.line null safe", str(CameraStatus.line(null)).contains("摄像头"))
 	print("SELFTEST ", "ALL PASS" if _fails == 0 else "%d FAIL" % _fails)
 	quit(1 if _fails > 0 else 0)

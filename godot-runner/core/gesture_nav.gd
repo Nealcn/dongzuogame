@@ -147,7 +147,7 @@ func _draw() -> void:
 		var small_w := 92.0
 		var small := Rect2((vp.x - small_w) / 2.0, vp.y - 40.0, small_w, 28.0)
 		var sbs := StyleBoxFlat.new()
-		sbs.bg_color = Color(Palettes.UI["ink"], 0.55)
+		sbs.bg_color = Color(0.08, 0.10, 0.14, 0.55)
 		sbs.set_corner_radius_all(14)
 		draw_style_box(sbs, small)
 		var txt := "手势"
@@ -163,7 +163,7 @@ func _draw() -> void:
 	var pill_w := tw + 150.0
 	var pill := Rect2((vp.x - pill_w) / 2.0, vp.y - 58.0, pill_w, 44.0)
 	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(Palettes.UI["ink"], 0.82)
+	sb.bg_color = Color(0.08, 0.10, 0.14, 0.82)
 	sb.set_corner_radius_all(22)
 	draw_style_box(sb, pill)
 	draw_string(_font, Vector2(pill.position.x + 24.0, pill.position.y + 30.0),
@@ -173,8 +173,8 @@ func _draw() -> void:
 	draw_arc(center, 15.0, 0.0, TAU, 40, Color(1, 1, 1, 0.25), 4.0)
 	if candidate != "":
 		draw_arc(center, 15.0, -PI / 2.0, -PI / 2.0 + TAU * progress, 40,
-			Palettes.UI["green_soft"], 4.0)
+			Color(0.45, 0.9, 0.6), 4.0)
 		var label: String = LABELS.get(candidate, "")
 		var lw := _font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 		draw_string(_font, Vector2(center.x - 24.0 - lw, pill.position.y + 30.0),
-			label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Palettes.UI["green_soft"])
+			label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(0.45, 0.9, 0.6))

@@ -128,21 +128,21 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _draw() -> void:
 	var rect := get_rect()
-	draw_rect(rect, Palettes.UI["ink"])
+	draw_rect(rect, Color(0.07, 0.1, 0.16))
 	var font := get_theme_default_font()
 	var cx := rect.size.x / 2.0
 	draw_string(font, Vector2(cx - 160, 110), "延迟校准 · 跟拍 8 拍",
 		HORIZONTAL_ALIGNMENT_LEFT, -1, 44, Color.WHITE)
 	draw_string(font, Vector2(cx - 330, 165),
 		"听到拍子就踏步（或伸手/跳跃），前 4 拍预备；无摄像头可按空格验证流程",
-		HORIZONTAL_ALIGNMENT_LEFT, -1, 24, Palettes.UI["line"])
+		HORIZONTAL_ALIGNMENT_LEFT, -1, 24, Color(0.8, 0.87, 0.95))
 	var now := Time.get_ticks_msec() / 1000.0
 	# 拍点圆：预备拍灰、正式拍青，当前拍放大，命中变绿
 	for i in range(COUNT_IN + BEATS):
 		var x := cx - (COUNT_IN + BEATS - 1) * 42.0 + i * 84.0
-		var col := Palettes.UI["muted"] if i < COUNT_IN else Palettes.UI["cyan"]
+		var col := Color(0.45, 0.5, 0.58) if i < COUNT_IN else Color(0.25, 0.8, 0.9)
 		if _hit_beats.has(i):
-			col = Palettes.UI["green_soft"]
+			col = Color(0.3, 0.9, 0.45)
 		var r := 26.0
 		if _started and absf(now - _beat_time(i)) < 0.12:
 			r = 38.0
@@ -155,4 +155,4 @@ func _draw() -> void:
 	else:
 		info = "已记录 %d/%d 拍…" % [_diffs.size(), BEATS]
 	draw_string(font, Vector2(cx - 300, 470), info,
-		HORIZONTAL_ALIGNMENT_LEFT, 600, 28, Palettes.UI["line"])
+		HORIZONTAL_ALIGNMENT_LEFT, 600, 28, Color(1, 0.9, 0.6))

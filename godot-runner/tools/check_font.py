@@ -83,6 +83,8 @@ def scan_ui_chars() -> dict:
         for fn in sorted(filenames):
             if not fn.endswith(SCAN_EXTS):
                 continue
+            if fn == "ink_fruit_demo.gd":
+                continue  # 水墨 Demo 自带衬线子集字体，不用主字体
             path = os.path.join(dirpath, fn)
             rel = os.path.relpath(path, ROOT)
             with open(path, encoding="utf-8", errors="ignore") as f:

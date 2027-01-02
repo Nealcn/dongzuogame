@@ -11,14 +11,15 @@ const RhythmDataScript := preload("res://data/rhythm_data.gd")
 const ChartGeneratorScript := preload("res://logic/chart_generator.gd")
 
 const ROUND_TIME := 120.0
+const HEARTS_MAX := 10
 const GRAVITY := 1500.0
 const SLICE_SPEED := 300.0  # 手腕挥动最小速度 px/s
 const SLICE_GRACE := 12.0   # 判定半径余量 px
 const BOMB_CHANCE := 0.12
 const COUNTIN_TIME := 3.2
-const FRUIT_COLORS := [Palettes.FRUIT["red"], Palettes.FRUIT["orange"],
-	Palettes.FRUIT["yellow"], Palettes.FRUIT["green"], Palettes.FRUIT["periwinkle"],
-	Palettes.FRUIT["purple"]]
+const FRUIT_COLORS := [Color(0.95, 0.3, 0.35), Color(1.0, 0.62, 0.25),
+	Color(1.0, 0.88, 0.3), Color(0.55, 0.9, 0.45), Color(0.5, 0.7, 1.0),
+	Color(0.85, 0.45, 1.0)]
 
 var font: Font
 var font_regular: Font
@@ -34,6 +35,7 @@ var chart: Dictionary = {}
 var beat_times: Array = []
 var beat_next := 0
 var song_t := 0.0
+var hearts := HEARTS_MAX
 var score := 0
 var combo := 0
 var max_combo := 0
@@ -117,6 +119,7 @@ func _build_chart() -> void:
 
 func _begin_round() -> void:
 	_build_chart()
+	hearts = HEARTS_MAX
 	score = 0
 	combo = 0
 	max_combo = 0
@@ -153,7 +156,7 @@ func _end_round() -> void:
 	state = "result"
 	state_t = 0.0
 	bgm.stop()
-	_play_sfx("success" if score > 0 else "fail")
+	_play_sfx("success" if hearts > 0 else "fail")
 	if score > best_score:
 		best_score = score
 		ProfileStore.save_best_fruit(score)
@@ -190,6 +193,7 @@ func _force_shot_state(st: String) -> void:
 			score = 1280
 			max_combo = 15
 			cut_count = 42
+			hearts = 7
 			timer_left = 34.0
 			state = "result"
 
@@ -229,7 +233,7 @@ func _update_play(delta: float) -> void:
 	_spawn_by_beat()
 	_update_objects(delta)
 	_process_slicing()
-	if timer_left <= 0.0:
+	if timer_left <= 0.0 or hearts <= 0:
 		_end_round()
 
 func _spawn_by_beat() -> void:
@@ -252,17 +256,13 @@ func _spawn_object(beat_idx := -1) -> void:
 	var w := size.x
 	var h := size.y
 	var x := rng.randf_range(w * 0.16, w * 0.84)
-	var kind := rng.randi_range(0, 3)  # 0 苹果 / 1 橙子 / 2 柠檬 / 3 西瓜片（独立轮廓）
-	if bomb:
-		kind = 0
 	objects.append({
 		"pos": Vector2(x, h + 46.0),
 		"vel": Vector2((w * 0.5 - x) * 0.32 + rng.randf_range(-110.0, 110.0),
 			-rng.randf_range(1180.0, 1420.0)),
 		"r": rng.randf_range(40.0, 52.0),
 		"bomb": bomb,
-		"kind": kind,
-		"color": FRUIT_COLORS[kind],
+		"color": FRUIT_COLORS[rng.randi_range(0, FRUIT_COLORS.size() - 1)],
 	})
 
 func _update_objects(delta: float) -> void:
@@ -280,10 +280,10 @@ func _update_objects(delta: float) -> void:
 				_miss_fruit()
 
 func _miss_fruit() -> void:
-	# 无生命机制：漏切只清零连击（分数/时间不变、不结束；OpenSpec fruit-slice）
+	hearts = maxi(0, hearts - 1)
 	combo = 0
 	_flash = 0.35
-	_push_popup("漏掉了", Vector2(size.x * 0.5, size.y * 0.38), UIStyle.FEEDBACK_MISS)
+	_push_popup("漏掉了", Vector2(size.x * 0.5, size.y * 0.38), Color(0.9, 0.5, 0.4))
 
 func _process_slicing() -> void:
 	if perception == null:
@@ -330,11 +330,11 @@ func _slice_segment(a: Vector2, b: Vector2) -> void:
 func _hit_object(o: Dictionary) -> void:
 	var p: Vector2 = o["pos"]
 	if o["bomb"]:
-		# 无生命机制：炸弹只清零连击（分数/时间不变、不结束）
+		hearts = maxi(0, hearts - 1)
 		combo = 0
 		_flash = 0.6
 		_play_sfx("fail")
-		_push_popup("炸弹！", p, UIStyle.FEEDBACK_MISS)
+		_push_popup("炸弹！", p, Color(1.0, 0.45, 0.4))
 	else:
 		combo += 1
 		max_combo = maxi(max_combo, combo)
@@ -342,7 +342,7 @@ func _hit_object(o: Dictionary) -> void:
 		score += gain
 		cut_count += 1
 		_play_sfx("star" if combo % 4 == 0 else "hit")
-		_push_popup("+%d" % gain, p, UIStyle.FEEDBACK_PERFECT)
+		_push_popup("+%d" % gain, p, Color(1.0, 0.9, 0.5))
 		_spawn_halves(o)
 		_spawn_bits(o)
 
@@ -351,7 +351,7 @@ func _spawn_halves(o: Dictionary) -> void:
 		halves.append({
 			"pos": o["pos"] + Vector2(0, sgn * 8.0),
 			"vel": o["vel"] + Vector2(sgn * 130.0, -70.0),
-			"r": o["r"], "color": o["color"], "kind": int(o.get("kind", 0)),
+			"r": o["r"], "color": o["color"],
 			"ang": 0.0 if sgn < 0 else PI, "life": 0.9,
 		})
 
@@ -365,7 +365,7 @@ func _spawn_bits(o: Dictionary) -> void:
 			"life": 0.5, "life0": 0.5})
 
 func _push_popup(text: String, pos: Vector2, color: Color) -> void:
-	popups.append({"text": text, "pos": pos + Vector2(0, -40), "color": color, "life": UIStyle.FEEDBACK_SMALL_POPUP_DURATION})
+	popups.append({"text": text, "pos": pos + Vector2(0, -40), "color": color, "life": 0.8})
 
 func _update_effects(delta: float) -> void:
 	for i in range(halves.size() - 1, -1, -1):
@@ -532,12 +532,12 @@ func _draw() -> void:
 	_draw_cursors()
 	for pp in popups:
 		var pcol: Color = pp["color"]
-		var fade := clampf(float(pp["life"]) / UIStyle.FEEDBACK_SMALL_POPUP_DURATION, 0.0, 1.0)
+		var fade := clampf(float(pp["life"]) / 0.8, 0.0, 1.0)
 		_txt_c(pp["text"], float(pp["pos"].x), float(pp["pos"].y), UIStyle.SIZE_BODY,
 			Color(pcol.r, pcol.g, pcol.b, fade))
 	if _flash > 0.0:
 		draw_rect(Rect2(Vector2.ZERO, size),
-			Color(Palettes.FRUIT["red"], 0.22 * clampf(_flash, 0.0, 1.0)))
+			Color(1.0, 0.2, 0.25, 0.22 * clampf(_flash, 0.0, 1.0)))
 	if state == "play" or state == "countin":
 		_draw_hud()
 	match state:
@@ -553,82 +553,37 @@ func _draw() -> void:
 func _draw_background() -> void:
 	var w := size.x
 	var h := size.y
-	draw_rect(Rect2(0, 0, w, h), Palettes.FRUIT["bg"])
+	draw_rect(Rect2(0, 0, w, h), Color(0.0, 0.0, 0.02))
 	var c := Vector2(w * 0.5, h * 0.42)
 	for i in 10:
 		var rr := 120.0 + i * 62.0
 		var k := float(i) / 9.0
-		var col := Palettes.FRUIT["cyan"].lerp(Palettes.FRUIT["magenta"], k)
+		var col := Color(0.10, 0.85, 1.0).lerp(Color(1.0, 0.25, 0.72), k)
 		draw_arc(c, rr, 0, TAU, 64, Color(col.r, col.g, col.b, 0.20 * (1.0 - k * 0.55)),
 			3.0 + 2.0 * (1.0 - k))
 	draw_line(Vector2(0, h * 0.92), Vector2(w * 0.5 - 30, h * 0.42),
-		Color(Palettes.FRUIT["cyan"], 0.35), 3.0)
+		Color(0.10, 0.85, 1.0, 0.35), 3.0)
 	draw_line(Vector2(w, h * 0.92), Vector2(w * 0.5 + 30, h * 0.42),
-		Color(Palettes.FRUIT["magenta"], 0.35), 3.0)
+		Color(1.0, 0.25, 0.72, 0.35), 3.0)
 
 func _draw_object(o: Dictionary) -> void:
 	var p: Vector2 = o["pos"]
 	var r := float(o["r"])
 	if o["bomb"]:
-		# 炸弹：黑铁球体 + 高光 + 红环 + 引线火花
-		draw_circle(p, r, Palettes.FRUIT["slate"])
-		draw_circle(p + Vector2(-r * 0.3, -r * 0.32), r * 0.3, Color(Palettes.FRUIT["pale"], 0.35))
-		draw_arc(p, r, 0, TAU, 40, Palettes.FRUIT["red"], 6.0)
-		draw_arc(p, r * 0.58, 0, TAU, 32, Color(Palettes.FRUIT["red"], 0.75), 3.0)
-		draw_line(p + Vector2(0, -r), p + Vector2(r * 0.35, -r * 1.35), Palettes.FRUIT["pale"], 4.0)
-		draw_circle(p + Vector2(r * 0.38, -r * 1.4), maxf(3.0, r * 0.12), Palettes.FRUIT["yellow"])
-		_txt_c("!", p.x, p.y + r * 0.34, int(r * 1.3), Palettes.FRUIT["red"])
+		draw_circle(p, r, Color(0.12, 0.05, 0.06))
+		draw_arc(p, r, 0, TAU, 40, Color(1.0, 0.25, 0.3), 5.0)
+		draw_arc(p, r * 0.55, 0, TAU, 32, Color(1.0, 0.35, 0.35, 0.8), 3.0)
+		_txt_c("!", p.x, p.y + r * 0.34, int(r * 1.3), Color(1.0, 0.35, 0.35))
 	else:
-		_draw_fruit(p, r, int(o.get("kind", 0)), o["color"])
-
-func _semi_pts(p: Vector2, r: float, ang := 0.0) -> PackedVector2Array:
-	var pts := PackedVector2Array()
-	for i in 15:
-		var a := ang + PI * float(i) / 14.0
-		pts.append(p + Vector2(cos(a), sin(a)) * r)
-	pts.append(p)
-	return pts
-
-func _draw_fruit(p: Vector2, r: float, kind: int, col: Color) -> void:
-	var flesh := Color(col.r, col.g, col.b, 0.95)
-	var leaf := Palettes.FRUIT["green_soft"]
-	match kind:
-		0:  # 苹果：双圆 + 顶部凹口 + 叶
-			draw_circle(p + Vector2(-r * 0.28, 0), r * 0.82, flesh)
-			draw_circle(p + Vector2(r * 0.28, 0), r * 0.82, flesh)
-			draw_circle(p, r * 0.86, flesh)
-			draw_circle(p + Vector2(-r * 0.34, -r * 0.38), r * 0.16, Color(1, 1, 1, 0.55))
-			draw_line(p + Vector2(0, -r * 0.75), p + Vector2(r * 0.10, -r * 1.22), leaf, 5.0)
-			draw_colored_polygon(PackedVector2Array([p + Vector2(r * 0.10, -r * 1.18),
-				p + Vector2(r * 0.52, -r * 1.34), p + Vector2(r * 0.32, -r * 0.94)]),
-				Color(leaf, 0.9))
-		1:  # 橙子：圆 + 瓣纹 + 叶
-			draw_circle(p, r, flesh)
-			draw_arc(p, r, 0, TAU, 40, Color(1, 1, 1, 0.5), 3.0)
-			for i in 5:
-				var a := -PI * 0.5 + (i - 2) * 0.42
-				draw_line(p + Vector2(cos(a), sin(a)) * r * 0.22,
-					p + Vector2(cos(a), sin(a)) * r * 0.86,
-					Color(Palettes.FRUIT["yellow"], 0.5), 2.5)
-			draw_circle(p + Vector2(-r * 0.32, -r * 0.34), r * 0.16, Color(1, 1, 1, 0.55))
-			draw_line(p + Vector2(0, -r), p + Vector2(r * 0.14, -r * 1.3), leaf, 5.0)
-			draw_colored_polygon(PackedVector2Array([p + Vector2(r * 0.14, -r * 1.27),
-				p + Vector2(r * 0.52, -r * 1.4), p + Vector2(r * 0.34, -r * 1.0)]),
-				Color(leaf, 0.9))
-		2:  # 柠檬：椭圆 + 两端小凸 + 叶
-			draw_set_transform(p, 0.0, Vector2(1.2, 0.78))
-			draw_circle(Vector2.ZERO, r * 0.82, flesh)
-			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-			draw_circle(p + Vector2(-r * 1.02, 0), r * 0.15, flesh)
-			draw_circle(p + Vector2(r * 1.02, 0), r * 0.15, flesh)
-			draw_circle(p + Vector2(-r * 0.35, -r * 0.26), r * 0.14, Color(1, 1, 1, 0.55))
-			draw_line(p + Vector2(0, -r * 0.62), p + Vector2(r * 0.14, -r * 1.04), leaf, 4.0)
-		_:  # 西瓜片：绿皮半圆 + 红瓤 + 籽
-			draw_colored_polygon(_semi_pts(p, r), Palettes.FRUIT["green"])
-			draw_colored_polygon(_semi_pts(p, r * 0.82), Palettes.FRUIT["red"])
-			for k in 4:
-				draw_circle(p + Vector2(-r * 0.42 + k * r * 0.28, -r * 0.34 - (k % 2) * r * 0.16),
-					maxf(2.0, r * 0.055), Palettes.FRUIT["bg"])
+		var col: Color = o["color"]
+		draw_circle(p, r, Color(col.r, col.g, col.b, 0.92))
+		draw_arc(p, r, 0, TAU, 40, Color(1, 1, 1, 0.55), 3.0)
+		draw_circle(p + Vector2(-r * 0.32, -r * 0.34), r * 0.16, Color(1, 1, 1, 0.6))
+		draw_line(p + Vector2(0, -r), p + Vector2(r * 0.18, -r * 1.35),
+			Color(0.55, 0.95, 0.6), 5.0)
+		draw_colored_polygon(PackedVector2Array([p + Vector2(r * 0.18, -r * 1.3),
+			p + Vector2(r * 0.62, -r * 1.42), p + Vector2(r * 0.4, -r * 0.98)]),
+			Color(0.55, 0.95, 0.6, 0.9))
 
 func _draw_half(h: Dictionary) -> void:
 	var pts := PackedVector2Array()
@@ -641,59 +596,45 @@ func _draw_half(h: Dictionary) -> void:
 	pts.append(p)
 	var col: Color = h["color"]
 	var fade := clampf(float(h["life"]) / 0.9, 0.0, 1.0)
-	var kind := int(h.get("kind", 0))
-	draw_colored_polygon(pts, Color(col.r, col.g, col.b, fade * 0.95))
-	# 切面：果肉 + 籽 + 高光边（西瓜切面红瓤）
-	if kind == 3:
-		var inner := PackedVector2Array()
-		for i in 13:
-			var a2 := ang + PI * float(i) / 12.0
-			inner.append(p + Vector2(cos(a2), sin(a2)) * r * 0.78)
-		inner.append(p)
-		draw_colored_polygon(inner, Color(Palettes.FRUIT["red"], fade))
-	for k in 3:
-		var a3 := ang + PI * (0.3 + 0.2 * k)
-		draw_circle(p + Vector2(cos(a3), sin(a3)) * r * 0.52, maxf(2.0, r * 0.06),
-			Color(Palettes.FRUIT["bg"], fade * 0.9))
-	draw_arc(p, r * 0.92, ang + 0.08, ang + PI - 0.08, 16, Color(1, 1, 1, fade * 0.35), 4.0)
+	draw_colored_polygon(pts, Color(col.r, col.g, col.b, fade * 0.9))
 
 func _draw_cursors() -> void:
 	for side in ["left", "right"]:
 		var tr: Array = trails[side]
 		if tr.is_empty():
 			continue
-		var col := Palettes.FRUIT["cyan"] if side == "left" else Palettes.FRUIT["magenta"]
+		var col := Color(0.10, 0.85, 1.0) if side == "left" else Color(1.0, 0.25, 0.72)
 		for i in range(1, tr.size()):
 			var a := float(i) / float(tr.size())
-			# 刀光：冰青外辉光 + 冰白内刃
-			draw_line(tr[i - 1], tr[i], Color(col.r, col.g, col.b, 0.30 * a), 12.0 * a + 3.0)
-			draw_line(tr[i - 1], tr[i], Color(Palettes.FRUIT["ice"], 0.78 * a), 3.0 * a + 1.0)
+			draw_line(tr[i - 1], tr[i], Color(col.r, col.g, col.b, 0.55 * a), 5.0 * a + 2.0)
 		var p: Vector2 = tr[tr.size() - 1]
-		draw_circle(p, 13.0, Color(col.r, col.g, col.b, 0.5))
-		draw_circle(p, 7.0, Color(Palettes.FRUIT["ice"], 0.9))
+		draw_circle(p, 13.0, Color(col.r, col.g, col.b, 0.85))
 		draw_arc(p, 22.0, 0, TAU, 32, Color(1, 1, 1, 0.5), 2.0)
 
 func _draw_hud() -> void:
 	var w := size.x
-	var safe := UIStyle.safe_rect(size)
-	_txt("★ %d" % score, Vector2(safe.position.x + 16, 126), UIStyle.SIZE_DISPLAY, Palettes.FRUIT["gold"])
-	_txt("连击 x%d" % combo, Vector2(safe.position.x + 16, 164), UIStyle.SIZE_BODY, Palettes.FRUIT["ice"])
+	_txt("★ %d" % score, Vector2(40, 126), UIStyle.SIZE_DISPLAY, Color(1.0, 0.86, 0.5))
+	_txt("连击 x%d" % combo, Vector2(40, 164), UIStyle.SIZE_BODY, Color(0.80, 0.95, 1.0))
+	_txt("生命", Vector2(40, 208), UIStyle.SIZE_CAPTION, Color(0.65, 0.75, 0.85))
+	for i in HEARTS_MAX:
+		_txt("♥", Vector2(96 + i * 30, 204), UIStyle.SIZE_BODY,
+			Color(1.0, 0.35, 0.45) if i < hearts else Color(0.25, 0.25, 0.3))
 	var sec := int(ceil(timer_left))
 	_txt_c("%d:%02d" % [sec / 60, sec % 60], w * 0.5, 82, UIStyle.SIZE_DISPLAY,
-		Palettes.FRUIT["red"] if sec <= 10 else Color.WHITE)
-	_txt_c("剩余时间", w * 0.5, 108, UIStyle.SIZE_CAPTION, Palettes.FRUIT["pale"])
+		Color(1.0, 0.3, 0.3) if sec <= 10 else Color.WHITE)
+	_txt_c("剩余时间", w * 0.5, 108, UIStyle.SIZE_CAPTION, Color(0.65, 0.75, 0.85))
 
 func _draw_ready() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), Color(Palettes.FRUIT["bg"], 0.55))
+	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0.02, 0.55))
 	var cx := size.x * 0.5
 	var panel := Rect2(cx - 330, 96, 660, 520)
-	_rect(panel, Color(Palettes.FRUIT["bg"], 0.92), 26, Color(Palettes.FRUIT["blue"], 0.5), 2)
-	_txt_c("切水果", cx, panel.position.y + 76, UIStyle.SIZE_DISPLAY, Palettes.FRUIT["gold"])
+	_rect(panel, Color(0.02, 0.03, 0.08, 0.92), 26, Color(0.35, 0.75, 1.0, 0.5), 2)
+	_txt_c("切水果", cx, panel.position.y + 76, UIStyle.SIZE_DISPLAY, Color(1.0, 0.86, 0.5))
 	var y := panel.position.y + 128
 	for i in songs.size():
 		var mark := "▶ " if i == song_idx else "　 "
 		_txt_c("%s%s · %s" % [mark, songs[i]["title"], songs[i]["style"]], cx, y,
-			UIStyle.SIZE_BODY, Color(1, 1, 1) if i == song_idx else Palettes.FRUIT["pale"])
+			UIStyle.SIZE_BODY, Color(1, 1, 1) if i == song_idx else Color(0.6, 0.68, 0.78))
 		y += 38
 	y += 14
 	var diff: Dictionary = diffs[diff_idx]
@@ -701,38 +642,40 @@ func _draw_ready() -> void:
 	for i in range(diffs.size()):
 		diff_line += ("【%s】" % diffs[i]["label"]) if i == diff_idx else (" %s " % diffs[i]["label"])
 	_txt_c("难度 %s · %d BPM" % [diff_line, int(diff["bpm"])], cx, y,
-		UIStyle.SIZE_BODY, Palettes.FRUIT["ice"])
+		UIStyle.SIZE_BODY, Color(0.88, 0.94, 1.0))
 	y += 34
-	_txt_c(String(diff["desc"]), cx, y, UIStyle.SIZE_SECONDARY, Palettes.FRUIT["pale"])
+	_txt_c(String(diff["desc"]), cx, y, UIStyle.SIZE_SECONDARY, Color(0.62, 0.72, 0.84))
 	y += 40
 	_txt_c("规则：10 颗心 · 2 分钟 · 挥动手臂切水果 · 别切到炸弹", cx, y,
-		UIStyle.SIZE_SECONDARY, Palettes.FRUIT["gold"])
+		UIStyle.SIZE_SECONDARY, Color(0.9, 0.75, 0.5))
 	y += 34
-	_txt_c("最佳成绩 ★ %d" % best_score, cx, y, UIStyle.SIZE_BODY, Palettes.FRUIT["gold"])
+	_txt_c("最佳成绩 ★ %d" % best_score, cx, y, UIStyle.SIZE_BODY, Color(1.0, 0.85, 0.5))
 	_txt_c("←→ 选歌 · ↑↓ 难度 · 回车开始 · Esc 返回", cx, panel.end.y - 34,
-		UIStyle.SIZE_SECONDARY, Palettes.FRUIT["pale"])
+		UIStyle.SIZE_SECONDARY, Color(0.65, 0.75, 0.85))
 
 func _draw_countin() -> void:
 	var n := 3 - int(state_t)
 	var txt := str(n) if n > 0 else "开始"
-	_txt_c(txt, size.x * 0.5, size.y * 0.5 + 40, 160, Palettes.FRUIT["gold"])
+	_txt_c(txt, size.x * 0.5, size.y * 0.5 + 40, 160, Color(1.0, 0.86, 0.5))
 
 func _draw_result() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), Color(Palettes.FRUIT["bg"], 0.5))
+	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0.02, 0.5))
 	var cx := size.x * 0.5
 	var panel := Rect2(cx - 280, 140, 560, 440)
-	_rect(panel, Color(Palettes.FRUIT["bg"], 0.94), 26, Color(Palettes.FRUIT["blue"], 0.5), 2)
-	_txt_c("结算", cx, panel.position.y + 76, UIStyle.SIZE_DISPLAY, Palettes.FRUIT["gold"])
+	_rect(panel, Color(0.02, 0.03, 0.08, 0.94), 26, Color(0.35, 0.75, 1.0, 0.5), 2)
+	_txt_c("结算", cx, panel.position.y + 76, UIStyle.SIZE_DISPLAY, Color(1.0, 0.86, 0.5))
 	_txt_c("分数 ★ %d" % score, cx, panel.position.y + 150, UIStyle.SIZE_TITLE, Color.WHITE)
 	_txt_c("切中 %d 个 · 最高连击 x%d" % [cut_count, max_combo], cx,
-		panel.position.y + 200, UIStyle.SIZE_BODY, Palettes.FRUIT["ice"])
+		panel.position.y + 200, UIStyle.SIZE_BODY, Color(0.85, 0.92, 1.0))
+	_txt_c("剩余生命 %d / %d" % [hearts, HEARTS_MAX], cx,
+		panel.position.y + 240, UIStyle.SIZE_BODY, Color(0.85, 0.92, 1.0))
 	_txt_c("最佳成绩 ★ %d" % best_score, cx, panel.position.y + 300,
-		UIStyle.SIZE_TITLE, Palettes.FRUIT["gold"])
+		UIStyle.SIZE_TITLE, Color(1.0, 0.85, 0.5))
 	_txt_c("回车再来一局 · Esc 回准备页", cx, panel.end.y - 36,
-		UIStyle.SIZE_SECONDARY, Palettes.FRUIT["pale"])
+		UIStyle.SIZE_SECONDARY, Color(0.65, 0.75, 0.85))
 
 func _draw_pause() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), Color(Palettes.FRUIT["bg"], 0.6))
-	_txt_c(UIStyle.PAUSE_TITLE, size.x * 0.5, size.y * 0.5 - 10, UIStyle.SIZE_DISPLAY, Color.WHITE)
+	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0.02, 0.6))
+	_txt_c("暂停", size.x * 0.5, size.y * 0.5 - 10, UIStyle.SIZE_DISPLAY, Color.WHITE)
 	_txt_c("Esc 继续 · B 回准备页", size.x * 0.5, size.y * 0.5 + 40,
-		UIStyle.SIZE_BODY, Palettes.FRUIT["ice"])
+		UIStyle.SIZE_BODY, Color(0.8, 0.88, 0.96))

@@ -279,6 +279,8 @@ func _font_missing_chars(font_path: String) -> String:
 		for fn in dir.get_files():
 			if not (fn.ends_with(".gd") or fn.ends_with(".tscn") or fn.ends_with(".cfg")):
 				continue
+			if fn == "ink_fruit_demo.gd":
+				continue  # 水墨 Demo 自带衬线子集字体，不用主字体
 			var text := FileAccess.get_file_as_string(dir_path + fn)
 			for line in text.split("\n"):
 				for lit in _string_literals(line):

@@ -4,16 +4,7 @@ extends SceneTree
 ## 运行: godot --headless --path . --script tools/supervisor_crash_test.gd
 
 func _init() -> void:
-	var py := "python3"
-	var cands: Array = ["python3", "python", "py"]
-	# 开发机兜底：项目同级 .tools/python311（感知端也是按这个顺序找的）
-	for rel in ["res://../.tools/python311/python.exe", "res://../.tools/python311/bin/python3"]:
-		cands.append(ProjectSettings.globalize_path(rel))
-	for cand in cands:
-		if OS.execute(cand, ["--version"], [], true, false) == 0:
-			py = cand
-			break
-	PerceptionSupervisor.command_override = [py, "-c",
+	PerceptionSupervisor.command_override = ["python3", "-c",
 		"import sys; sys.exit(1)"]
 	var sup := PerceptionSupervisor.new()
 	root.add_child(sup)
