@@ -41,6 +41,7 @@ var spawn_t := 0.0
 var t := 0.0
 var demo := false
 var demo_target := Vector2.ZERO
+var demo_sweep := 0
 var demo_phase := 0.0
 var shot_path := ""
 var shot_frame := 300
@@ -96,8 +97,8 @@ func _process(delta: float) -> void:
 	else:
 		blade_pos = get_global_mouse_position()
 	blade_speed = blade_pos.distance_to(blade_prev) / maxf(delta, 0.001)
-	trail.append({"pos": blade_pos, "t": t})
-	while trail.size() > 0 and t - trail[0].t > 0.16:
+	trail.append({"pos": blade_pos, "t": t, "speed": blade_speed})
+	while trail.size() > 0 and t - trail[0].t > 0.45:
 		trail.pop_front()
 	if state == "play":
 		timer_left -= delta
@@ -118,22 +119,31 @@ func _process(delta: float) -> void:
 			get_tree().quit()
 
 func _demo_blade(delta: float) -> void:
-	# 自动挥切：冲向最近水果，穿过后回摆
+	# 自动挥切：贯穿式大挥砍——从水果一侧冲到另一侧，方向轮换，展示不同刀路残影
 	demo_phase += delta
-	var best: Dictionary = {}
-	var bd := 1e9
-	for f in fruits:
-		if f.bomb:
-			continue
-		var d: float = blade_pos.distance_to(f.pos)
-		if d < bd:
-			bd = d; best = f
-	if best.is_empty():
-		demo_target = Vector2(640 + sin(t * 1.7) * 260.0, 430 + cos(t * 2.3) * 90.0)
-	else:
-		# 瞄准水果未来位置并穿过
-		demo_target = best.pos + best.vel * 0.12 + (best.pos - blade_pos).normalized() * 130.0
-	blade_pos = blade_pos.move_toward(demo_target, 1250.0 * delta)
+	if blade_pos.distance_to(demo_target) < 46.0 or demo_phase > 1.15:
+		demo_phase = 0.0
+		demo_sweep += 1
+		var best: Dictionary = {}
+		var bd := 1e9
+		for f in fruits:
+			if f.bomb:
+				continue
+			var d: float = blade_pos.distance_to(f.pos)
+			if d < bd:
+				bd = d; best = f
+		var center := Vector2(640, 400)
+		if not best.is_empty():
+			center = best.pos + best.vel * 0.16
+		# 挥砍方向轮换：横/斜下/斜上/竖/反横...
+		var angles := [0.15, 0.85, -0.75, 1.45, 3.0, 2.25, -2.35, -1.5]
+		var ang: float = angles[demo_sweep % angles.size()]
+		var dir := Vector2(cos(ang), sin(ang))
+		blade_pos = center - dir * 430.0
+		blade_prev = blade_pos
+		trail.clear()
+		demo_target = center + dir * 430.0
+	blade_pos = blade_pos.move_toward(demo_target, 1500.0 * delta)
 
 func _spawn_wave() -> void:
 	var n := rng.randi_range(1, 3)
@@ -193,11 +203,11 @@ func _slice(f: Dictionary) -> void:
 		halves.append({
 			"pos": f.pos + perp * side * 8.0,
 			"vel": f.vel * 0.55 + perp * side * rng.randf_range(120, 210) + Vector2(0, -60),
-			"kind": f.kind, "side": side, "rot": f.rot,
+			"kind": f.kind, "side": side, "rot": dir.angle() + side * 0.35,
 			"vr": side * rng.randf_range(2.5, 4.5), "alpha": 1.0,
 			"cut_angle": dir.angle(), "seed": rng.randf_range(0, 100),
 		})
-	slashes.append({"pos": f.pos, "angle": dir.angle(), "alpha": 0.92, "scale": rng.randf_range(0.75, 1.0)})
+	slashes.append({"pos": f.pos, "angle": dir.angle(), "alpha": 1.0, "scale": rng.randf_range(0.9, 1.15), "speed": blade_speed, "dir": dir})
 	_splash(f.pos, KINDS[f.kind][1], 44, 520.0)
 	_splash(f.pos, INK, 26, 420.0)
 	popups.append({"pos": f.pos + Vector2(0, -50), "text": "+%d" % pts, "alpha": 1.0, "color": INK})
@@ -230,8 +240,8 @@ func _update_fx(delta: float) -> void:
 	splashes = ks
 	var ksl: Array = []
 	for sl in slashes:
-		sl.alpha -= delta * 1.15
-		sl.scale += delta * 0.55
+		sl.alpha -= delta * 1.55
+		sl.scale += delta * 1.15
 		if sl.alpha > 0.0:
 			ksl.append(sl)
 	slashes = ksl
@@ -250,8 +260,6 @@ func _draw() -> void:
 		draw_texture_rect(tex.bg, Rect2(Vector2.ZERO, size), false)
 	else:
 		draw_rect(Rect2(Vector2.ZERO, size), PAPER)
-	for sl in slashes:
-		_draw_brush(sl.pos, sl.angle, 540.0 * sl.scale, sl.alpha * 0.8)
 	for h in halves:
 		_draw_half(h)
 	for f in fruits:
@@ -259,6 +267,8 @@ func _draw() -> void:
 			_draw_bomb(f)
 		else:
 			_draw_fruit(f.pos, f.kind, f.rot)
+	for sl in slashes:
+		_draw_slash_arc(sl)
 	for s in splashes:
 		var c: Color = s.color
 		c.a = s.alpha * 0.9
@@ -273,11 +283,11 @@ func _draw() -> void:
 		draw_string(font, p.pos, p.text, HORIZONTAL_ALIGNMENT_CENTER, 360, fs, c)
 	_draw_ui(size)
 
-func _draw_brush(center: Vector2, angle: float, width: float, alpha: float) -> void:
+func _draw_brush(center: Vector2, angle: float, width: float, alpha: float, squash := 1.0) -> void:
 	if not tex.has("brush"):
 		return
 	var h := width * 0.695
-	draw_set_transform(center, angle, Vector2.ONE)
+	draw_set_transform(center, angle, Vector2(1, squash))
 	draw_texture_rect(tex.brush, Rect2(-width / 2, -h / 2, width, h), false, Color(1, 1, 1, alpha))
 	draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
 
@@ -306,19 +316,98 @@ func _draw_bomb(f: Dictionary) -> void:
 		draw_line(spark, spark + Vector2(cos(a), sin(a)) * (9.0 + 6.0 * sin(t * 21.0 + i)), Color(0.98, 0.62, 0.16), 3.5)
 	draw_string(font, f.pos + Vector2(-19, 14), "炸", HORIZONTAL_ALIGNMENT_LEFT, 60, 40, Color(0.95, 0.92, 0.85))
 
+func _trail_points(upto: int) -> Array:
+	var pts: Array = []
+	for i in range(0, mini(upto, trail.size())):
+		var pos: Vector2 = trail[i].pos
+		if pts.is_empty() or pos.distance_to(pts[pts.size() - 1].pos) > 7.0:
+			pts.append(trail[i])
+	if trail.size() > 0 and (pts.is_empty() or pts[pts.size() - 1].pos != trail[mini(upto, trail.size()) - 1].pos):
+		pts.append(trail[mini(upto, trail.size()) - 1])
+	return pts
+
+func _ribbon(pts: Array, width_mul: float, color: Color, offset: float) -> void:
+	# 逐段粗线（避免折返时多边形自交），尾尖头宽、逐段渐淡
+	if pts.size() < 2:
+		return
+	for i in range(1, pts.size()):
+		var age: float = t - pts[i].t
+		var k: float = clampf(1.0 - age / 0.45, 0.0, 1.0)
+		var sn: float = clampf(pts[i].get("speed", 0.0) / 1600.0, 0.0, 1.0)
+		var a: Vector2 = pts[i - 1].pos
+		var b: Vector2 = pts[i].pos
+		var dir := (b - a).normalized()
+		if dir == Vector2.ZERO:
+			continue
+		var perp := Vector2(-dir.y, dir.x)
+		var w: float = maxf(1.5, (4.0 + 36.0 * sn) * pow(k, 0.6) * width_mul)
+		var c := color
+		c.a *= pow(k, 0.7)
+		var off := perp * offset * (1.0 - k)
+		draw_line(a + off, b + off, c, w, true)
+		draw_circle(b + off, w * 0.5, c)
+
 func _draw_trail() -> void:
-	# 笔刷拖尾：沿轨迹贴笔刷纹理段 + 墨芯
+	# 刀光残影：历史鬼影（延迟轨迹副本）+ 多层墨带 + 白亮芯，速度越快越粗越亮
 	if trail.size() < 2:
 		return
-	for i in range(1, trail.size()):
-		var age: float = t - trail[i].t
-		var k: float = clampf(1.0 - age / 0.16, 0.0, 1.0)
-		var seg: Vector2 = trail[i].pos - trail[i - 1].pos
-		if seg.length() < 6.0:
+	var sn: float = clampf(blade_speed / 1600.0, 0.0, 1.0)
+	if sn < 0.04:
+		draw_circle(blade_pos, 5.0, Color(INK, 0.55))
+		return
+	# 鬼影层：截取更早结束的轨迹，左右错开，逐层渐淡——刀过去的残影
+	var n := trail.size()
+	for g in range(3, 0, -1):
+		var upto := n - g * maxi(2, n / 9)
+		if upto < 3:
 			continue
-		var w: float = 70.0 + 190.0 * k * clampf(blade_speed / 1500.0, 0.3, 1.0)
-		_draw_brush((trail[i].pos + trail[i - 1].pos) / 2.0, seg.angle(), w, 0.10 + 0.38 * k)
-	draw_circle(blade_pos, 6.0, Color(INK, 0.9))
+		var pts := _trail_points(upto)
+		var ga: float = (0.16 - g * 0.035) * (0.35 + sn)
+		_ribbon(pts, 2.1, Color(INK, ga), (18.0 if g % 2 == 0 else -18.0) * g * 0.55)
+		_ribbon(pts, 1.15, Color(1, 1, 1, ga * 1.5), (18.0 if g % 2 == 0 else -18.0) * g * 0.55)
+	var pts := _trail_points(n)
+	_ribbon(pts, 2.3, Color(INK, 0.14 + 0.20 * sn), 0.0)          # 墨晕外层
+	_ribbon(pts, 1.35, Color(INK, 0.40 + 0.45 * sn), 0.0)         # 墨带
+	_ribbon(pts, 0.70, Color(0.98, 0.97, 0.94, 0.30 + 0.50 * sn), 0.0)  # 白亮刀芯
+	_ribbon(pts, 0.32, Color(1, 1, 1, 0.55 + 0.45 * sn), 0.0)     # 锋刃高光
+	# 笔刷纹理印沿轨迹叠加，带飞白
+	for i in range(1, trail.size(), 2):
+		var age: float = t - trail[i].t
+		var k: float = clampf(1.0 - age / 0.45, 0.0, 1.0)
+		var seg: Vector2 = trail[i].pos - trail[i - 1].pos
+		if seg.length() < 8.0:
+			continue
+		var w: float = (70.0 + 220.0 * sn) * pow(k, 0.8)
+		_draw_brush((trail[i].pos + trail[i - 1].pos) / 2.0 + seg.normalized() * w * 0.08, seg.angle() + 0.61, w, (0.05 + 0.30 * sn) * k, 0.5)
+	# 刀头光晕
+	draw_circle(blade_pos, 10.0 + 16.0 * sn, Color(1, 1, 1, 0.12 + 0.22 * sn))
+	draw_circle(blade_pos, 5.0 + 7.0 * sn, Color(1, 1, 1, 0.55 + 0.45 * sn))
+	draw_circle(blade_pos, 3.5, Color(INK, 0.9))
+
+func _draw_slash_arc(sl: Dictionary) -> void:
+	# 切中瞬间大弧光贯穿：巨型笔刷弧 + 白芯线 + 双侧残影弧 + 墨滴
+	var a: float = clampf(sl.alpha, 0.0, 1.0)
+	var sn: float = clampf(sl.get("speed", 900.0) / 1600.0, 0.25, 1.0)
+	var width: float = 780.0 * sl.scale * (0.75 + 0.45 * sn)
+	var dir: Vector2 = sl.get("dir", Vector2.RIGHT)
+	var perp := Vector2(-dir.y, dir.x)
+	# 笔刷贴图尖端朝右上（轴线约-35°），旋转补偿使刀尖正对挥刀方向，弧心顺势前移
+	var rot: float = sl.angle + 0.61
+	var center: Vector2 = sl.pos + dir * width * 0.10
+	for g in range(2, 0, -1):
+		_draw_brush(center - dir * 34.0 * g + perp * (22.0 * g if g % 2 == 0 else -22.0 * g), rot,
+			width * (1.0 - g * 0.07), a * (0.20 - g * 0.05), 0.42)
+	_draw_brush(center, rot, width, a * 0.95, 0.42)
+	_draw_brush(center + dir * width * 0.06, rot, width * 0.62, a * 0.85, 0.42)
+	# 白亮芯线贯穿
+	var half := width * 0.52
+	draw_line(sl.pos - dir * half, sl.pos + dir * half, Color(1, 1, 1, a * 0.85), 5.0 + 9.0 * sn * a, true)
+	draw_line(sl.pos - dir * half * 0.8, sl.pos + dir * half * 0.8, Color(1, 1, 1, a), 2.5, true)
+	# 沿弧墨滴
+	for i in 14:
+		var f := -0.9 + i * 0.14
+		var p: Vector2 = sl.pos + dir * half * f + perp * sin(f * 2.6) * 34.0 * sl.scale
+		draw_circle(p, (2.0 + 5.0 * (1.0 - absf(f))) * a, Color(INK, a * 0.8))
 
 func _draw_brush_bar(center: Vector2, width: float, alpha: float) -> void:
 	if not tex.has("brush"):
