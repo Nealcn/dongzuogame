@@ -26,6 +26,7 @@ func _settings_rows() -> Array:
 		"镜像下身　◀ %d%% ▶" % GameSettings.mirror_lower,
 		"摄像头自动启动　◀ %s ▶" % ("开" if GameSettings.perception_autostart else "关"),
 		"手势导航　◀ %s ▶" % ("开" if GameSettings.gesture_nav else "关"),
+		"骨骼反馈　◀ %s ▶" % ("开" if GameSettings.skeleton_feedback else "关"),
 		"延迟校准　回车进入（当前 %d ms）" % GameSettings.latency_offset_ms,
 		"键位查看　回车查看",
 		"新手引导　回车进入",
@@ -96,24 +97,26 @@ func _settings_adjust(dir: int) -> void:
 			PerceptionSupervisor.ensure(get_tree()).set_enabled(not GameSettings.perception_autostart)
 		9:
 			GameSettings.gesture_nav = not GameSettings.gesture_nav
+		10:
+			GameSettings.skeleton_feedback = not GameSettings.skeleton_feedback
 	_save_settings()
 	_refresh_settings()
 
 func _settings_activate() -> void:
 	match settings_idx:
-		10:
-			get_tree().change_scene_to_file("res://latency_calib.tscn")
 		11:
-			settings_body.text = "单人/P1：W跳 S蹲 Q左手 E右手\nF出拳 R单脚 T高抬腿 空格道具\n双人P2：↑跳 ↓蹲 1左手 2右手\n3出拳 4单脚 5高抬腿 回车道具\nEsc暂停 · F9半速 · F10画质\n摄像头版：做对应动作即可\n\n按任意方向键返回设置"
-			settings_idx = 11
+			get_tree().change_scene_to_file("res://latency_calib.tscn")
 		12:
+			settings_body.text = "单人/P1：W跳 S蹲 Q左手 E右手\nF出拳 R单脚 T高抬腿 空格道具\n双人P2：↑跳 ↓蹲 1左手 2右手\n3出拳 4单脚 5高抬腿 回车道具\nEsc暂停 · F9半速 · F10画质\n摄像头版：做对应动作即可\n\n按任意方向键返回设置"
+			settings_idx = 12
+		13:
 			_close_settings()
 			if paused_game:
 				_resume_game()
 			if two_p_layer != null:
 				call("_exit_two_player")
 			_enter_state("tutorial")
-		13:
+		14:
 			_close_settings()
 		_:
 			_settings_adjust(1)
@@ -123,7 +126,7 @@ func _build_overlay_panel(title: String, w: float, h: float) -> Array:
 	layer.layer = 30
 	add_child(layer)
 	var dim := ColorRect.new()
-	dim.color = Color(0.02, 0.06, 0.12, 0.55)
+	dim.color = Color(RunnerData.PALETTE["slate"], 0.55)
 	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
 	layer.add_child(dim)
 	var panel := PanelContainer.new()
@@ -131,36 +134,21 @@ func _build_overlay_panel(title: String, w: float, h: float) -> Array:
 	panel.anchor_top = 0.5; panel.anchor_bottom = 0.5
 	panel.offset_left = -w * 0.5; panel.offset_right = w * 0.5
 	panel.offset_top = -h * 0.5; panel.offset_bottom = h * 0.5
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(1.0, 1.0, 1.0, 0.98)
-	sb.set_corner_radius_all(28)
-	sb.set_content_margin_all(34)
-	sb.border_width_bottom = 6
-	sb.border_color = Color(0.35, 0.62, 0.95)
+	var sb := UIKit.stylebox(Color(1.0, 1.0, 1.0, 0.98), 28, RunnerData.PALETTE["sky"], 0, 34, false, 6)
 	panel.add_theme_stylebox_override("panel", sb)
 	layer.add_child(panel)
 	var vb := VBoxContainer.new()
 	vb.add_theme_constant_override("separation", 16)
 	panel.add_child(vb)
-	var t := Label.new()
-	t.text = title
-	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	t.add_theme_font_override("font", call("_ui_font"))
-	t.add_theme_font_size_override("font_size", UIStyle.SIZE_DISPLAY)
-	t.add_theme_color_override("font_color", Color(0.16, 0.36, 0.42))
+	var t := UIKit.make_label(title, UIStyle.SIZE_DISPLAY, RunnerData.PALETTE["slate"],
+		HORIZONTAL_ALIGNMENT_CENTER, call("_ui_font"))
 	vb.add_child(t)
-	var body := Label.new()
-	body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	body.add_theme_font_override("font", call("_ui_font_regular"))
-	body.add_theme_font_size_override("font_size", UIStyle.SIZE_BODY)
-	body.add_theme_color_override("font_color", Color(0.22, 0.2, 0.16))
+	var body := UIKit.make_label("", UIStyle.SIZE_BODY, RunnerData.PALETTE["slate"],
+		HORIZONTAL_ALIGNMENT_CENTER, call("_ui_font_regular"))
 	vb.add_child(body)
-	var hint := Label.new()
-	hint.text = "↑↓选择 · ←→调整 · 回车确认 · Esc返回"
-	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	hint.add_theme_font_override("font", call("_ui_font_regular"))
-	hint.add_theme_font_size_override("font_size", UIStyle.SIZE_SECONDARY)
-	hint.add_theme_color_override("font_color", Color(0.45, 0.55, 0.5))
+	var hint := UIKit.make_label("↑↓选择 · ←→调整 · 回车确认 · Esc返回",
+		UIStyle.SIZE_SECONDARY, RunnerData.PALETTE["grass"],
+		HORIZONTAL_ALIGNMENT_CENTER, call("_ui_font_regular"))
 	vb.add_child(hint)
 	layer.visible = false
 	return [layer, body]
@@ -172,7 +160,7 @@ func _build_settings_pause_ui() -> void:
 	settings_panel = s[0]
 	settings_body = s[1]
 	settings_body.add_theme_font_size_override("font_size", UIStyle.SIZE_BODY)
-	var p := _build_overlay_panel("已暂停", 560, 520)
+	var p := _build_overlay_panel(UIStyle.PAUSE_TITLE, 560, 520)
 	pause_panel = p[0]
 	pause_body = p[1]
 
@@ -244,40 +232,26 @@ func _build_flow_ui() -> void:
 	var vb := VBoxContainer.new()
 	vb.add_theme_constant_override("separation", 10)
 	ui_panel.add_child(vb)
-	ui_title = Label.new()
-	ui_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	ui_title.add_theme_font_override("font", call("_ui_font"))
-	ui_title.add_theme_font_size_override("font_size", UIStyle.SIZE_DISPLAY)
-	ui_title.add_theme_color_override("font_color", Color(0.13, 0.35, 0.62))
+	ui_title = UIKit.make_label("", UIStyle.SIZE_DISPLAY, RunnerData.PALETTE["slate"],
+		HORIZONTAL_ALIGNMENT_CENTER, call("_ui_font"))
 	vb.add_child(ui_title)
-	ui_body = Label.new()
-	ui_body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	ui_body.add_theme_font_override("font", call("_ui_font_regular"))
-	ui_body.add_theme_font_size_override("font_size", UIStyle.SIZE_BODY)
-	ui_body.add_theme_color_override("font_color", Color(0.16, 0.22, 0.32))
+	ui_body = UIKit.make_label("", UIStyle.SIZE_BODY, RunnerData.PALETTE["slate"],
+		HORIZONTAL_ALIGNMENT_CENTER, call("_ui_font_regular"))
 	vb.add_child(ui_body)
-	ui_hint = Label.new()
-	ui_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	ui_hint.add_theme_font_override("font", call("_ui_font_regular"))
-	ui_hint.add_theme_font_size_override("font_size", UIStyle.SIZE_SECONDARY)
-	ui_hint.add_theme_color_override("font_color", Color(0.42, 0.52, 0.62))
+	ui_hint = UIKit.make_label("", UIStyle.SIZE_SECONDARY, RunnerData.PALETTE["slate"],
+		HORIZONTAL_ALIGNMENT_CENTER, call("_ui_font_regular"))
 	vb.add_child(ui_hint)
-	ui_count = Label.new()
+	ui_count = UIKit.make_label("", 180, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER,
+		call("_ui_font"), 24, RunnerData.PALETTE["slate"])
 	ui_count.set_anchors_preset(Control.PRESET_FULL_RECT)
-	ui_count.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	ui_count.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	ui_count.add_theme_font_override("font", call("_ui_font"))
-	ui_count.add_theme_font_size_override("font_size", 180)
-	ui_count.add_theme_color_override("font_color", Color.WHITE)
-	ui_count.add_theme_color_override("font_outline_color", Color(0.05, 0.2, 0.4))
-	ui_count.add_theme_constant_override("outline_size", 24)
 	ui_layer.add_child(ui_count)
 	# 新手引导提示条：顶部居中，不挡人物与障碍
 	tutorial_panel = PanelContainer.new()
 	tutorial_panel.anchor_left = 0.5; tutorial_panel.anchor_right = 0.5
 	tutorial_panel.offset_left = -430; tutorial_panel.offset_right = 430
 	tutorial_panel.offset_top = 28; tutorial_panel.offset_bottom = 168
-	var tsb: StyleBoxFlat = call("_white_card", Color(0.35, 0.62, 0.95), 24)
+	var tsb: StyleBoxFlat = call("_white_card", RunnerData.PALETTE["sky"], 24)
 	tsb.set_content_margin_all(20)
 	tutorial_panel.add_theme_stylebox_override("panel", tsb)
 	tutorial_panel.visible = false
@@ -286,7 +260,7 @@ func _build_flow_ui() -> void:
 	tutorial_body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	tutorial_body.add_theme_font_override("font", call("_ui_font"))
 	tutorial_body.add_theme_font_size_override("font_size", UIStyle.SIZE_TITLE)
-	tutorial_body.add_theme_color_override("font_color", Color(0.2, 0.24, 0.2))
+	tutorial_body.add_theme_color_override("font_color", RunnerData.PALETTE["slate"])
 	tutorial_panel.add_child(tutorial_body)
 
 func _refresh_lobby_text() -> void:

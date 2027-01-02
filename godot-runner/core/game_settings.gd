@@ -16,6 +16,7 @@ static var mirror_lower := 30   # 镜像混合：下身镜像比例 %（下身�
 static var perception_autostart := true  # 游戏自动拉起感知进程（守护）
 static var perception_camera := 0       # 摄像头序号
 static var gesture_nav := true          # 手势导航（首页/选人/选歌举手操作）
+static var skeleton_feedback := false   # 骨骼反馈：正式视图画实时骨骼线（默认关；验证页/演示页调试不受影响）
 static var settings_reopen := false
 static var game_choice := "runner"
 static var _loaded := false
@@ -53,6 +54,7 @@ static func load_all() -> void:
 	perception_autostart = _safe_bool(d.get("perception_autostart"), true)
 	perception_camera = _safe_int(d.get("perception_camera"), 0, 0, 9)
 	gesture_nav = _safe_bool(d.get("gesture_nav"), true)
+	skeleton_feedback = _safe_bool(d.get("skeleton_feedback"), skeleton_feedback)
 
 static func save_all() -> void:
 	SaveStore.save_data("user://settings.json", {
@@ -63,4 +65,5 @@ static func save_all() -> void:
 		"latency_offset_ms": latency_offset_ms,
 		"mirror_upper": mirror_upper, "mirror_lower": mirror_lower,
 		"perception_autostart": perception_autostart,
-		"perception_camera": perception_camera, "gesture_nav": gesture_nav})
+		"perception_camera": perception_camera, "gesture_nav": gesture_nav,
+		"skeleton_feedback": skeleton_feedback})
