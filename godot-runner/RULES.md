@@ -512,3 +512,12 @@
 - 验证：rhythm/home/fruit/runner headless 无脚本错；rules 99 / arch 56 / palette 34 / perception 通过；截图见
   .tools/simplify_after（rhythm_fp_play、rhythm_fp_600 里程碑、rhythm_leader_play、fruit_play/fruit_result、
   home_settings 三尺寸、runner_settings）。
+
+## §43 切水果「霓虹版」入口（2027-01-02）
+
+- 主玩法 `fruit_slice` 保留（2 分钟 / 无生命 / 炸弹与漏切只断连击）；准备页新增线上 WarmingFUN 双刀版式入口：
+  按 `N` 或点击按钮「N 霓虹版（线上 WarmingFUN 双刀版式）」→ `res://neon_fruit_demo.tscn`（独立场景）。
+- `neon_fruit_demo`：Esc 返回切水果准备页（原回 home）；HUD 左下文案加「Esc 返回切水果」；`--neon-fruit` CLI 与 home 隐藏入口保留。
+- 准备页规则文案同步为「2 分钟 · 挥动手臂切水果 · 别切到炸弹（只断连击）」（去掉遗留的「10 颗心」）。
+- `tools/ui_acceptance.py` 新增 `neon_fruit_play`；`style-ref/ui_acceptance/base/fruit_ready.png`、`neon_fruit_play.png` 已更新。
+- 备注（本地环境）：`ink_fruit_demo` 贴图未在本机导入（.godot/imported 不含新贴图）会报空引用；`neon_fruit_demo` 在无导入状态下可正常显示。

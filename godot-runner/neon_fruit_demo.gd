@@ -1,6 +1,7 @@
 extends Control
 ## 霓虹切水果 Demo：复刻 WarmingFUN 双光剑版式（独立场景，不影响现版本）。
-## 启动 --neon-fruit；鼠标挥切（左半蓝剑/右半粉剑），Q/E 切左/右，S 蹲，W 跳，Esc 返回。
+## 入口：切水果准备页按 N / 点「霓虹版」按钮，或启动参数 --neon-fruit。
+## 鼠标挥切（左半蓝剑/右半粉剑），Q/E 切左/右，S 蹲，W 跳，Esc 返回切水果准备页。
 ## --demo 自动演示；--shot=path --shot-frame=N 截图。
 
 const BLUE := Color(0.25, 0.85, 1.0)
@@ -115,7 +116,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_S, KEY_DOWN: duck_t = 0.55
 			KEY_W, KEY_UP, KEY_SPACE: jump_t = 0.55
 			KEY_ESCAPE:
-				if not demo and ResourceLoader.exists("res://home.tscn"):
+				if ResourceLoader.exists("res://fruit_slice.tscn"):
+					get_tree().change_scene_to_file("res://fruit_slice.tscn")
+				elif ResourceLoader.exists("res://home.tscn"):
 					get_tree().change_scene_to_file("res://home.tscn")
 				else:
 					get_tree().quit()
@@ -426,4 +429,4 @@ func _draw_hud() -> void:
 			draw_line(c + Vector2(-8, 8), c + Vector2(22, 30), Color(0.1, 0.1, 0.1), 10.0)
 			draw_line(c + Vector2(0, -8), c + Vector2(34, -30), Color(0.1, 0.1, 0.1), 9.0)
 	draw_string(font, c + Vector2(-120, 104), prompt, HORIZONTAL_ALIGNMENT_CENTER, 240, 28, Color.WHITE)
-	draw_string(font, Vector2(30, 700), "WarmingFUN 风格复刻 Demo", HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(1, 1, 1, 0.45))
+	draw_string(font, Vector2(30, 700), "WarmingFUN 风格复刻 · Esc 返回切水果", HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(1, 1, 1, 0.45))

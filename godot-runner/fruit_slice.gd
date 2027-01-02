@@ -440,6 +440,11 @@ func _send_key(kc: int) -> void:
 
 # ---------- 输入 ----------
 
+func _neon_entry_rect() -> Rect2:
+	# 准备页「霓虹版」入口按钮命中区（与 _draw_ready 中绘制一致）
+	return Rect2(size.x * 0.5 - 250, 486, 500, 44)
+
+
 func _mouse_to_key(event: InputEventMouseButton) -> bool:
 	# 鼠标只用于菜单：左键 = 回车、右键 = Esc；游戏进行中（未暂停）忽略
 	var mk := 0
@@ -456,6 +461,11 @@ func _mouse_to_key(event: InputEventMouseButton) -> bool:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed:
+		# 准备页点击「霓虹版」入口 → 独立场景（线上 WarmingFUN 双刀版式；主玩法不变）
+		if event.button_index == MOUSE_BUTTON_LEFT and state == "ready" \
+				and _neon_entry_rect().has_point(event.position):
+			get_tree().change_scene_to_file("res://neon_fruit_demo.tscn")
+			return
 		if not _mouse_to_key(event):
 			return
 	if not (event is InputEventKey and event.pressed and not event.echo):
@@ -485,6 +495,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				_begin_round()
 				state = "countin"
 				state_t = 0.0
+			elif kc == KEY_N:
+				# 切水果 → 霓虹版入口（线上 WarmingFUN 双刀版式，独立场景）
+				get_tree().change_scene_to_file("res://neon_fruit_demo.tscn")
 			elif kc == KEY_ESCAPE:
 				get_tree().change_scene_to_file("res://home.tscn")
 		"play":
@@ -705,11 +718,16 @@ func _draw_ready() -> void:
 	y += 34
 	_txt_c(String(diff["desc"]), cx, y, UIStyle.SIZE_SECONDARY, Palettes.FRUIT["pale"])
 	y += 40
-	_txt_c("规则：10 颗心 · 2 分钟 · 挥动手臂切水果 · 别切到炸弹", cx, y,
+	_txt_c("规则：2 分钟 · 挥动手臂切水果 · 别切到炸弹（只断连击）", cx, y,
 		UIStyle.SIZE_SECONDARY, Palettes.FRUIT["gold"])
 	y += 34
 	_txt_c("最佳成绩 ★ %d" % best_score, cx, y, UIStyle.SIZE_BODY, Palettes.FRUIT["gold"])
-	_txt_c("←→ 选歌 · ↑↓ 难度 · 回车开始 · Esc 返回", cx, panel.end.y - 34,
+	# 霓虹版入口（独立场景：线上 WarmingFUN 双刀版式；主玩法不变）
+	var er := _neon_entry_rect()
+	_rect(er, Color(Palettes.FRUIT["cyan"], 0.16), 22, Color(Palettes.FRUIT["cyan"], 0.6), 2)
+	_txt_c("N 霓虹版（线上 WarmingFUN 双刀版式）", cx, er.position.y + 29,
+		UIStyle.SIZE_SECONDARY, Palettes.FRUIT["ice"])
+	_txt_c("←→ 选歌 · ↑↓ 难度 · 回车开始 · N 霓虹版 · Esc 返回", cx, panel.end.y - 34,
 		UIStyle.SIZE_SECONDARY, Palettes.FRUIT["pale"])
 
 func _draw_countin() -> void:
