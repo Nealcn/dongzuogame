@@ -39,11 +39,14 @@ var saber_r := Vector2(1100, 620)
 var saber_l_prev := saber_l
 var saber_r_prev := saber_r
 var demo_phase := 0.0
+const FNAMES := ["melon", "orange", "apple", "banana", "strawberry"]
+var tex: Dictionary = {}
 const FTYPES := [
 	[Color(0.2, 0.75, 0.25), Color(0.95, 0.2, 0.3)],   # 西瓜
 	[Color(0.95, 0.5, 0.1), Color(1.0, 0.65, 0.2)],    # 橙
 	[Color(0.9, 0.15, 0.2), Color(1.0, 0.4, 0.4)],     # 苹果
-	[Color(0.6, 0.2, 0.9), Color(0.8, 0.5, 1.0)],      # 葡萄
+	[Color(0.6, 0.2, 0.9), Color(0.8, 0.5, 1.0)],      # 香蕉
+	[Color(0.95, 0.15, 0.25), Color(1.0, 0.45, 0.5)],  # 草莓
 ]
 
 func _ready() -> void:
@@ -54,6 +57,9 @@ func _ready() -> void:
 			shot_path = a.trim_prefix("--shot=")
 		elif a.begins_with("--shot-frame="):
 			shot_frame = int(a.trim_prefix("--shot-frame="))
+	for n in FNAMES + ["gold"]:
+		tex[n] = load("res://assets/neon_fruit/%s.png" % n)
+		tex[n + "_half"] = load("res://assets/neon_fruit/%s_half.png" % n)
 	font = load("res://assets/fonts/NotoSansSC-Bold-subset.ttf")
 	if font == null:
 		font = ThemeDB.fallback_font
@@ -80,7 +86,7 @@ func _spawn() -> void:
 	else:
 		var lane := -1.0 if rng.randf() < 0.5 else 1.0
 		var gold := rng.randf() < 0.12
-		items.append({"kind": "fruit", "lane": lane, "z": 0.0, "ftype": rng.randi_range(0, 3), "gold": gold, "done": false, "spin": rng.randf_range(-2, 2)})
+		items.append({"kind": "fruit", "lane": lane, "z": 0.0, "ftype": rng.randi_range(0, 4), "gold": gold, "done": false, "spin": rng.randf_range(-2, 2)})
 		prompt = "BOTH SABERS!" if rng.randf() < 0.3 else "SLICE FAST!"
 		prompt_icon = "slice"
 		if gold:
@@ -95,7 +101,7 @@ func _slice(item: Dictionary) -> void:
 	score += pts
 	kcal = fruits_cut / 6
 	var p := _proj(item.lane, item.z, -90)
-	popups.append({"pos": p + Vector2(60, -60), "text": "PERFECT!" if perfect else "GREAT!", "t": 0.0, "color": BLUE if item.lane < 0 else PINK})
+	popups.append({"pos": Vector2(300 if item.lane < 0 else 980, 285), "text": "PERFECT!" if perfect else "GREAT!", "t": 0.0, "color": Color(1, 0.9, 0.15) if perfect else Color(0.45, 0.95, 1)})
 	for side in [-1.0, 1.0]:
 		halves.append({"pos": p, "vel": Vector2(side * 260, -160), "ftype": item.ftype, "gold": item.gold, "side": side, "rot": 0.0, "t": 0.0, "r": 34.0 + 36.0 * item.z})
 	for i in 22:
@@ -186,8 +192,8 @@ func _process(delta: float) -> void:
 func _demo(delta: float) -> void:
 	demo_phase += delta
 	# 双剑待机摆动 + 找最近水果挥切
-	saber_l = Vector2(300 + 70 * sin(t * 2.1), 430 + 50 * cos(t * 1.7))
-	saber_r = Vector2(980 + 70 * cos(t * 1.9), 430 + 50 * sin(t * 2.3))
+	saber_l = Vector2(260 + 150 * sin(t * 2.1), 360 + 130 * cos(t * 1.7))
+	saber_r = Vector2(1020 + 150 * cos(t * 1.9), 360 + 130 * sin(t * 2.3))
 	for it in items:
 		if it.done: continue
 		if it.kind == "fruit" and it.z > 0.80:
@@ -215,94 +221,107 @@ func _draw() -> void:
 		_draw_half(h)
 	for p in particles:
 		draw_circle(p.pos, 5.0 * (1.0 - p.t / 0.7) + 1.0, Color(p.color, 1.0 - p.t / 0.7))
-	_draw_saber(trail_l, saber_l, BLUE, Vector2(60, 720))
-	_draw_saber(trail_r, saber_r, PINK, Vector2(1220, 720))
+	_draw_saber(trail_l, saber_l, Color(0.25, 0.85, 1), Vector2(150, 760))
+	_draw_saber(trail_r, saber_r, Color(1, 0.3, 0.9), Vector2(1130, 760))
 	_draw_hud()
 	for p in popups:
-		draw_string(font, p.pos, p.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 44, Color(p.color, 1.0 - p.t / 0.9))
+		var sc := 1.0 + 0.35 * maxf(0.0, 1.0 - p.t * 5.0)
+		draw_set_transform(p.pos, -0.04, Vector2(sc * 1.08, sc))
+		_gtext(Vector2(-150, 0), p.text, 46, Color(p.color, clampf(1.15 - p.t / 0.9, 0, 1)), HORIZONTAL_ALIGNMENT_CENTER, 300)
+		draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
 	if banner_t > 0:
 		var a: float = clampf(banner_t, 0, 1)
 		draw_string(font, Vector2(90, 250), banner, HORIZONTAL_ALIGNMENT_CENTER, 1100, 52, Color(1, 0.55, 0.9, a))
 		draw_string(font, Vector2(90, 300), "第三关：霓虹赛场 快速切", HORIZONTAL_ALIGNMENT_CENTER, 1100, 34, Color(1, 0.8, 0.95, a))
 
+
+func _glow_line(a: Vector2, b: Vector2, col: Color, w: float) -> void:
+	draw_line(a, b, Color(col, 0.14), w * 4.2)
+	draw_line(a, b, Color(col, 0.30), w * 2.2)
+	draw_line(a, b, col, w)
+
 func _draw_bg() -> void:
-	# 天空渐变 + 落日
-	for i in 24:
-		var f := float(i) / 24.0
-		draw_rect(Rect2(0, f * 305, 1280, 305.0 / 24 + 1), Color(0.05 + 0.25 * f, 0.02, 0.18 + 0.1 * f).lerp(Color(0.9, 0.3, 0.45), f * f * 0.55))
-	# 条纹太阳
-	for i in 9:
-		var y := 150.0 + i * 17.0
-		var w := sqrt(maxf(0.0, 150.0 * 150.0 - pow(y - 285.0, 2))) if absf(y - 285) < 150 else 0.0
-		if w > 4:
-			draw_rect(Rect2(640 - w, y, w * 2, 11), Color(1.0, 0.55 + i * 0.04, 0.25, 0.9))
-	# 城市/山剪影 + 窗光
-	for i in 26:
-		var x := i * 52.0
-		var h := 60.0 + 70.0 * absf(sin(i * 2.7))
-		draw_rect(Rect2(x, 305 - h, 44, h), Color(0.04, 0.03, 0.12))
-		for j in 6:
-			if sin(i * 13.0 + j * 7.0) > 0.1:
-				draw_rect(Rect2(x + 6 + (j % 3) * 13, 305 - h + 10 + (j / 3) * 22, 6, 8), Color(0.4, 0.9, 1, 0.8) if j % 2 == 0 else Color(1, 0.85, 0.3, 0.8))
-	# 地面
-	draw_rect(Rect2(0, 305, 1280, 415), Color(0.07, 0.03, 0.16))
-	# 纵向放射线
-	for i in range(-8, 9):
-		var col := BLUE if i < 0 else (PINK if i > 0 else Color(0.8, 0.8, 1))
-		draw_line(Vector2(640 + i * 14, 305), Vector2(640 + i * 175, 720), Color(col, 0.75), 3.0)
-	# 横向滚动线
-	for i in 14:
-		var z := fmod(float(i) / 14.0 + t * 0.34 * speed_mul, 1.0)
-		var y := 305.0 + 415.0 * pow(z, 1.7)
-		draw_line(Vector2(0, y), Vector2(1280, y), Color(0.3, 0.8, 1, 0.25 + 0.6 * z), 2.0 + 3.0 * z)
-	# 两侧立柱
+	# 天花板深紫 + 中央粉辉光
+	for i in 20:
+		var f := float(i) / 20.0
+		draw_rect(Rect2(0, f * 170, 1280, 170.0 / 20 + 1), Color(0.10, 0.02, 0.20).lerp(Color(0.35, 0.05, 0.38), f))
+	for i in 8:
+		draw_circle(Vector2(640, 120), 420.0 - i * 45.0, Color(1, 0.2, 0.8, 0.028))
+	# 竞技场弧形墙面
+	var wall := PackedVector2Array([Vector2(0, 150), Vector2(1280, 150), Vector2(1280, 330), Vector2(900, 302), Vector2(380, 302), Vector2(0, 330)])
+	draw_colored_polygon(wall, Color(0.13, 0.14, 0.24))
+	for i in range(-10, 11):
+		var tx := 640.0 + i * 128.0
+		var bx := 640.0 + i * 42.0
+		draw_line(Vector2(tx, 150), Vector2(bx, 305), Color(0.35, 0.38, 0.55, 0.55), 2.0)
+	for yy in [178.0, 208.0, 240.0, 272.0]:
+		var sag: float = (yy - 150.0) * 0.10
+		var pts := PackedVector2Array()
+		for k in 33:
+			var fx := float(k) / 32.0
+			pts.append(Vector2(fx * 1280, yy + sag * pow(absf(fx - 0.5) * 2.0, 2.0)))
+		for i in range(1, pts.size()):
+			_glow_line(pts[i - 1], pts[i], Color(1, 0.25, 0.9), 2.2)
+	# 白色立柱（透视排布）
 	for side in [-1.0, 1.0]:
-		for i in 5:
-			var z := fmod(float(i) / 5.0 + t * 0.34 * speed_mul, 1.0)
-			var base := _proj(side * 1.55, z)
-			var h := 40.0 + 300.0 * pow(z, 1.7)
-			var w := 8.0 + 34.0 * z
-			draw_rect(Rect2(base.x - w / 2, base.y - h, w, h), Color(0.55, 0.6, 0.75, 0.35 + 0.5 * z))
-			draw_line(Vector2(base.x - w / 2, base.y - h), Vector2(base.x - w / 2, base.y), BLUE if side < 0 else PINK, 3.0)
-	# 棕榈剪影
-	for px in [90.0, 1190.0]:
-		var dir := 1.0 if px < 640 else -1.0
-		draw_line(Vector2(px, 330), Vector2(px + dir * 18, 190), Color(0.03, 0.02, 0.08), 13.0)
-		for k in 6:
-			var ang := -0.4 - k * 0.42
-			var tip := Vector2(px + dir * 18, 190) + Vector2(cos(ang) * dir, sin(ang)) * 95.0 + Vector2(0, 34)
-			draw_line(Vector2(px + dir * 18, 190), tip, Color(0.03, 0.02, 0.08), 7.0)
-			draw_line(Vector2(px + dir * 18, 190), tip, Color(BLUE if px < 640 else PINK, 0.5), 2.0)
+		for cfg in [[610.0, 58.0, 250.0], [440.0, 36.0, 205.0], [300.0, 24.0, 168.0], [195.0, 16.0, 140.0], [120.0, 11.0, 118.0]]:
+			var cx: float = 640.0 + side * float(cfg[0])
+			var w: float = float(cfg[1])
+			var top := 305.0 - float(cfg[2]) * 0.62
+			var bot := 305.0 + float(cfg[2]) * 0.55
+			draw_rect(Rect2(cx - w / 2, top, w, bot - top), Color(0.72, 0.76, 0.88))
+			draw_rect(Rect2(cx - w / 2, top, w * 0.38, bot - top), Color(0.88, 0.92, 1.0))
+			_glow_line(Vector2(cx + side * w / 2, top), Vector2(cx + side * w / 2, bot), PINK, 2.0)
+	# 地面
+	draw_rect(Rect2(0, 302, 1280, 418), Color(0.05, 0.04, 0.14))
+	for i in range(-9, 10):
+		var col := Color(0.3, 0.85, 1, 0.35) if i < 0 else Color(1, 0.3, 0.9, 0.35)
+		draw_line(Vector2(640 + i * 26, 302), Vector2(640 + i * 190, 720), col, 2.0)
+	for i in 13:
+		var z := fmod(float(i) / 13.0 + t * 0.34 * speed_mul, 1.0)
+		var y := 302.0 + 418.0 * pow(z, 1.8)
+		draw_line(Vector2(0, y), Vector2(1280, y), Color(1, 0.35, 0.9, 0.18 + 0.55 * z), 1.5 + 3.0 * z)
+	# 中央轨道：左青右粉渐变带
+	var track_l := PackedVector2Array([Vector2(595, 302), Vector2(640, 302), Vector2(640, 720), Vector2(265, 720)])
+	var track_r := PackedVector2Array([Vector2(640, 302), Vector2(685, 302), Vector2(1015, 720), Vector2(640, 720)])
+	draw_colored_polygon(track_l, Color(0.06, 0.16, 0.30, 0.92))
+	draw_colored_polygon(track_r, Color(0.28, 0.06, 0.30, 0.92))
+	for f in [0.33, 0.66]:
+		draw_line(Vector2(lerpf(595, 640, f), 302), Vector2(lerpf(265, 640, f), 720), Color(0.65, 0.4, 1, 0.8), 2.5)
+		draw_line(Vector2(lerpf(640, 685, f), 302), Vector2(lerpf(640, 1015, f), 720), Color(0.85, 0.4, 1, 0.8), 2.5)
+	_glow_line(Vector2(595, 302), Vector2(265, 720), Color(0.2, 0.9, 1), 4.5)
+	_glow_line(Vector2(685, 302), Vector2(1015, 720), Color(1, 0.25, 0.9), 4.5)
+	# 轨道前沿横杆
+	_glow_line(Vector2(360, 692), Vector2(640, 692), Color(1, 0.3, 0.95), 7.0)
+	_glow_line(Vector2(640, 692), Vector2(920, 692), Color(0.25, 0.9, 1), 7.0)
+
 
 func _draw_fruit(it: Dictionary) -> void:
 	var p := _proj(it.lane, it.z, -90)
-	var r := 14.0 + 62.0 * pow(it.z, 1.4)
-	var col: Color = Color(1, 0.85, 0.15) if it.gold else FTYPES[it.ftype][0]
-	var ring := BLUE if it.lane < 0 else PINK
-	draw_arc(p, r + 14, 0, TAU, 48, Color(ring, 0.95), 5.0)
-	draw_arc(p, r + 22, t * 2, t * 2 + 4.2, 32, Color(ring, 0.5), 3.0)
-	draw_circle(p, r, col)
-	draw_circle(p + Vector2(-r * 0.35, -r * 0.4), r * 0.32, Color(1, 1, 1, 0.55))
-	if it.ftype == 0 and not it.gold:
-		for k in range(-2, 3):
-			draw_arc(p, r * (0.45 + 0.18 * absf(k)), PI * 0.15, PI * 0.85, 24, Color(0.08, 0.4, 0.15), 4.0)
-	draw_line(p + Vector2(0, -r), p + Vector2(6, -r - 14), Color(0.35, 0.2, 0.08), 5.0)
-	draw_circle(p + Vector2(16, -r - 10), r * 0.22, Color(0.25, 0.8, 0.3))
+	var r := 13.0 + 78.0 * pow(it.z, 1.35)
+	var ring := Color(0.3, 0.9, 1) if it.lane < 0 else Color(1, 0.35, 0.9)
+	draw_arc(p, r + 20, 0, TAU, 56, Color(ring, 0.25), 9.0)
+	draw_arc(p, r + 20, 0, TAU, 56, Color(ring, 0.95), 3.5)
+	var name: String = "gold" if it.gold else FNAMES[it.ftype]
+	var texture: Texture2D = tex[name]
+	var sz := r * 2.25
+	draw_set_transform(p, sin(t * 2.0 + it.spin * 3.0) * 0.16, Vector2.ONE)
+	draw_texture_rect(texture, Rect2(-sz / 2, -sz / 2, sz, sz), false)
+	draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
+	if it.gold:
+		for k in 6:
+			var a := t * 3.0 + k * TAU / 6.0
+			draw_circle(p + Vector2(cos(a), sin(a)) * (r + 30), 4.0, Color(1, 0.9, 0.3, 0.9))
+
 
 func _draw_half(h: Dictionary) -> void:
-	var col: Color = Color(1, 0.85, 0.15) if h.gold else FTYPES[h.ftype][0]
-	var inner: Color = Color(1, 0.95, 0.5) if h.gold else FTYPES[h.ftype][1]
-	var a: float = 1.0 - h.t / 0.9
-	var pts := PackedVector2Array()
-	for k in 17:
-		var ang := -PI / 2 + PI * float(k) / 16.0
-		pts.append(h.pos + Vector2(cos(ang) * h.side, sin(ang)).rotated(h.rot) * h.r)
-	draw_colored_polygon(pts, Color(col, a))
-	var pts2 := PackedVector2Array()
-	for k in 17:
-		var ang := -PI / 2 + PI * float(k) / 16.0
-		pts2.append(h.pos + Vector2(cos(ang) * h.side, sin(ang)).rotated(h.rot) * h.r * 0.78)
-	draw_colored_polygon(pts2, Color(inner, a))
+	var name: String = ("gold" if h.gold else FNAMES[h.ftype]) + "_half"
+	var texture: Texture2D = tex[name]
+	var sz: float = h.r * 2.3
+	var a: float = clampf(1.25 - h.t / 0.9, 0, 1)
+	draw_set_transform(h.pos, h.rot, Vector2(h.side, 1))
+	draw_texture_rect(texture, Rect2(-sz / 2, -sz / 2, sz, sz), false, Color(1, 1, 1, a))
+	draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
 
 func _draw_wall(it: Dictionary) -> void:
 	var z: float = it.z
@@ -322,7 +341,7 @@ func _draw_hurdle(it: Dictionary) -> void:
 	var z: float = it.z
 	var bl := _proj(-0.85, z); var br := _proj(0.85, z)
 	var h := 26.0 + 95.0 * pow(z, 1.7)
-	draw_rect(Rect2(bl.x, bl.y - h, br.x - bl.x, h * 0.55), Color(0.15, 0.75, 1, 0.9))
+	draw_colored_polygon(PackedVector2Array([Vector2(bl.x, bl.y), Vector2(bl.x + 18 * z, bl.y - h), Vector2(br.x - 18 * z, bl.y - h), Vector2(br.x, bl.y)]), Color(0.15, 0.75, 1, 0.88))
 	draw_rect(Rect2(bl.x, bl.y - h, br.x - bl.x, h * 0.55), Color(0.8, 0.97, 1), false, 3.0)
 	for k in 3:
 		var cx := bl.x + (br.x - bl.x) * (0.25 + 0.25 * k)
@@ -331,21 +350,35 @@ func _draw_hurdle(it: Dictionary) -> void:
 		draw_line(Vector2(cx - s, cy + s * 0.5), Vector2(cx, cy - s * 0.5), Color.WHITE, 6.0)
 		draw_line(Vector2(cx, cy - s * 0.5), Vector2(cx + s, cy + s * 0.5), Color.WHITE, 6.0)
 
+
 func _draw_saber(trail: Array, tip: Vector2, col: Color, base: Vector2) -> void:
-	# 拖尾
 	for i in range(1, trail.size()):
 		var f := float(i) / maxf(1.0, trail.size())
-		draw_line(trail[i - 1].pos, trail[i].pos, Color(col, f * 0.55), 26.0 * f)
-	# 光剑本体：底座到剑尖，白芯+彩晕
-	draw_line(base, tip, Color(col, 0.35), 30.0)
-	draw_line(base, tip, col, 15.0)
-	draw_line(base, tip, Color.WHITE, 6.0)
-	draw_circle(tip, 13, Color(col, 0.6))
-	draw_circle(tip, 7, Color.WHITE)
+		draw_line(trail[i - 1].pos, trail[i].pos, Color(col, f * 0.20), 54.0 * f)
+		draw_line(trail[i - 1].pos, trail[i].pos, Color(1, 1, 1, f * 0.35), 14.0 * f)
+	draw_line(base, tip, Color(col, 0.13), 72.0)
+	draw_line(base, tip, Color(col, 0.22), 46.0)
+	draw_line(base, tip, Color(col, 0.45), 28.0)
+	draw_line(base, tip, col, 16.0)
+	draw_line(base, tip, Color.WHITE, 8.0)
+	draw_circle(tip, 26, Color(col, 0.35))
+	draw_circle(tip, 12, Color(col, 0.8))
+	draw_circle(tip, 6, Color.WHITE)
 
 func _box(rect: Rect2, col: Color) -> void:
-	draw_rect(rect, Color(0.05, 0.04, 0.14, 0.82))
-	draw_rect(rect, col, false, 3.0)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.04, 0.03, 0.13, 0.78)
+	sb.border_color = col
+	sb.set_border_width_all(2)
+	sb.set_corner_radius_all(10)
+	sb.shadow_color = Color(col, 0.45)
+	sb.shadow_size = 8
+	draw_style_box(sb, rect)
+
+func _gtext(pos: Vector2, txt: String, size: int, col: Color, align := HORIZONTAL_ALIGNMENT_LEFT, width := -1.0) -> void:
+	for off in [Vector2(-2, 0), Vector2(2, 0), Vector2(0, -2), Vector2(0, 2)]:
+		draw_string(font, pos + off, txt, align, width, size, Color(0, 0, 0.05, 0.85))
+	draw_string(font, pos, txt, align, width, size, col)
 
 func _draw_hud() -> void:
 	_box(Rect2(24, 18, 330, 92), Color(0.3, 0.95, 0.8))
