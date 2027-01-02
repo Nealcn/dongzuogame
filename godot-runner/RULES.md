@@ -523,3 +523,17 @@
 - Demo 贴图/字体兜底：`neon_fruit_demo.gd` / `ink_fruit_demo.gd` 新增 `_load_tex()`——`load()` 拿不到（项目未导入、
   `.godot/imported` 无 ctex）时直接从源 PNG/JPG 用 `Image.load` + `ImageTexture.create_from_image` 兜底；ink 的
   `serif.ttf` 用 `FontFile.load_dynamic_font` 兜底；绘制前判空。两个 Demo 不再依赖编辑器导入即可显示水果。
+
+## §44 霓虹切水果 Demo 修复 + 体感双刀（2027-01-02）
+
+- 横幅：移到顶部 HUD 下方（`y=196/236`），不再压水果/飘字；`banner_sub` 只在关卡横幅（LEVEL 3）显示，
+  金色水果的「BONUS!」不再附带「第三关…」副标题。
+- 障碍：`_draw_wall` 尺寸上限（z≤0.80、lane ±1.0、高 ×0.55、不透明度 0.62）；`_draw_hurdle` z≤0.86；
+  绘制顺序改为「先障碍后水果」，水果永远不被墙/跨栏遮住。
+- 提示：`_update_prompt()` 每帧按「z 最大、未完成」的物品刷新图标/文案（墙 DUCK / 跨栏 JUMP / 水果 SLICE FAST），
+  不再由 `_spawn` 决定而滞后。
+- 体感双刀：非 demo 游玩时 `neon_fruit_demo` 建 `PerceptionClient`，取 `last_debug[0].points` 的左右手腕
+  （pts[5]/pts[6]，与主切水果同源镜像坐标）驱动左（蓝）/右（粉）光剑；无骨骼/未接摄像头退回鼠标（左右半屏各一把）；
+  Q/E/S/W 键保留。左下文案「双手各控一把刀」。
+- 验证：headless 无脚本错；arch 56 / palette 34 通过；驱动模拟双手（.tools/drive_hands.py）截图两把剑分别跟随两手；
+  `style-ref/ui_acceptance/base/neon_fruit_play.png` 已刷新。

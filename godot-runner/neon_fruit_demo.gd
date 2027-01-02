@@ -1,7 +1,8 @@
 extends Control
 ## 霓虹切水果 Demo：复刻 WarmingFUN 双光剑版式（独立场景，不影响现版本）。
 ## 入口：切水果准备页按 N / 点「霓虹版」按钮，或启动参数 --neon-fruit。
-## 鼠标挥切（左半蓝剑/右半粉剑），Q/E 切左/右，S 蹲，W 跳，Esc 返回切水果准备页。
+## 体感双刀：左手腕控左（蓝）剑、右手腕控右（粉）剑；未接摄像头时鼠标（左半蓝右半粉）；
+## Q/E 切左/右，S 蹲，W 跳，Esc 返回切水果准备页。
 ## --demo 自动演示；--shot=path --shot-frame=N 截图。
 
 const BLUE := Color(0.25, 0.85, 1.0)
@@ -31,7 +32,9 @@ var spawn_t := 0.5
 var prompt := "SLICE FAST!"
 var prompt_icon := "slice"
 var banner := ""
+var banner_sub := ""
 var banner_t := 0.0
+var perception: PerceptionClient
 var duck_t := 0.0
 var jump_t := 0.0
 var cam_y := 0.0
@@ -80,7 +83,11 @@ func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	rng.seed = 20270102
 	banner = "LEVEL 3: 1.5X SPEED"
+	banner_sub = "第三关：霓虹赛场 快速切"
 	banner_t = 2.2
+	if not OS.has_feature("web"):
+		perception = PerceptionClient.new()
+		add_child(perception)
 
 func _proj(lane_x: float, z: float, y_off: float = 0.0) -> Vector2:
 	# z 0=远 1=近；透视投影
@@ -93,18 +100,14 @@ func _spawn() -> void:
 	var r := rng.randf()
 	if r < 0.18:
 		items.append({"kind": "wall", "lane": 0.0, "z": 0.0, "done": false})
-		prompt = "DUCK!"; prompt_icon = "duck"
 	elif r < 0.34:
 		items.append({"kind": "hurdle", "lane": 0.0, "z": 0.0, "done": false})
-		prompt = "JUMP!"; prompt_icon = "jump"
 	else:
 		var lane := -1.0 if rng.randf() < 0.5 else 1.0
 		var gold := rng.randf() < 0.12
 		items.append({"kind": "fruit", "lane": lane, "z": 0.0, "ftype": rng.randi_range(0, 4), "gold": gold, "done": false, "spin": rng.randf_range(-2, 2)})
-		prompt = "BOTH SABERS!" if rng.randf() < 0.3 else "SLICE FAST!"
-		prompt_icon = "slice"
 		if gold:
-			banner = "BONUS! 金色水果双倍分！"; banner_t = 1.6
+			banner = "BONUS! 金色水果双倍分！"; banner_sub = ""; banner_t = 1.6
 
 func _slice(item: Dictionary) -> void:
 	item.done = true
@@ -155,12 +158,23 @@ func _process(delta: float) -> void:
 	if demo:
 		_demo(delta)
 	else:
-		var m := get_global_mouse_position()
-		if m.x < 640:
-			saber_l = m
+		# 体感双刀：左手腕→左（蓝）剑、右手腕→右（粉）剑（与主切水果同源镜像坐标，
+		# 双手各对应一把）；未接摄像头/无骨骼数据时退回鼠标（左右半屏各控一把）。
+		var dbg: Dictionary = {} if perception == null else perception.last_debug.get(0, {})
+		var pts: PackedVector2Array = dbg.get("points", PackedVector2Array())
+		var hands: bool = perception != null and pts.size() >= 7 \
+			and perception.now_game() - float(dbg.get("at", -99.0)) <= 0.35
+		if hands:
+			var vs: Vector2 = size
+			saber_l = Vector2((1.0 - pts[5].x) * vs.x, pts[5].y * vs.y)
+			saber_r = Vector2((1.0 - pts[6].x) * vs.x, pts[6].y * vs.y)
 		else:
-			saber_r = m
-		# 鼠标挥切：剑尖近水果且速度够
+			var m := get_global_mouse_position()
+			if m.x < 640:
+				saber_l = m
+			else:
+				saber_r = m
+		# 挥切：剑尖近水果且速度够
 		for it in items:
 			if it.kind == "fruit" and not it.done and it.z > 0.62:
 				var p := _proj(it.lane, it.z, -90)
@@ -197,6 +211,7 @@ func _process(delta: float) -> void:
 	for p in popups:
 		p.t += delta; p.pos.y -= 40 * delta
 	popups = popups.filter(func(p): return p.t < 0.9)
+	_update_prompt()
 	queue_redraw()
 	if shot_path != "":
 		shot_frames += 1
@@ -204,6 +219,27 @@ func _process(delta: float) -> void:
 			var img := get_viewport().get_texture().get_image()
 			img.save_png(shot_path)
 			get_tree().quit()
+
+func _update_prompt() -> void:
+	# 提示随「最近的未完成物品」实时变化（墙→DUCK / 跨栏→JUMP / 水果→SLICE FAST），
+	# 不再由 _spawn 时决定而一直滞后
+	var best: Dictionary = {}
+	for it in items:
+		if it.done:
+			continue
+		if best.is_empty() or it.z > best.z:
+			best = it
+	if best.is_empty():
+		prompt = "SLICE FAST!"; prompt_icon = "slice"
+		return
+	match best.kind:
+		"wall":
+			prompt = "DUCK!"; prompt_icon = "duck"
+		"hurdle":
+			prompt = "JUMP!"; prompt_icon = "jump"
+		_:
+			prompt = "SLICE FAST!"; prompt_icon = "slice"
+
 
 func _demo(delta: float) -> void:
 	demo_phase += delta
@@ -224,15 +260,19 @@ func _demo(delta: float) -> void:
 
 func _draw() -> void:
 	_draw_bg()
-	# 远到近画物品
+	# 先画障碍（远到近），再画水果：水果永远可见，不被墙/跨栏挡住
 	var sorted := items.duplicate()
 	sorted.sort_custom(func(a, b): return a.z < b.z)
 	for it in sorted:
-		if it.done and it.kind == "fruit": continue
-		match it.kind:
-			"fruit": _draw_fruit(it)
-			"wall": _draw_wall(it)
-			"hurdle": _draw_hurdle(it)
+		if it.done:
+			continue
+		if it.kind == "wall":
+			_draw_wall(it)
+		elif it.kind == "hurdle":
+			_draw_hurdle(it)
+	for it in sorted:
+		if not it.done and it.kind == "fruit":
+			_draw_fruit(it)
 	for h in halves:
 		_draw_half(h)
 	for p in particles:
@@ -246,9 +286,11 @@ func _draw() -> void:
 		_gtext(Vector2(-150, 0), p.text, 46, Color(p.color, clampf(1.15 - p.t / 0.9, 0, 1)), HORIZONTAL_ALIGNMENT_CENTER, 300)
 		draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
 	if banner_t > 0:
+		# 横幅放到顶部 HUD 下方，不再压水果/飘字；副标题只在关卡横幅显示
 		var a: float = clampf(banner_t, 0, 1)
-		draw_string(font, Vector2(90, 250), banner, HORIZONTAL_ALIGNMENT_CENTER, 1100, 52, Color(1, 0.55, 0.9, a))
-		draw_string(font, Vector2(90, 300), "第三关：霓虹赛场 快速切", HORIZONTAL_ALIGNMENT_CENTER, 1100, 34, Color(1, 0.8, 0.95, a))
+		draw_string(font, Vector2(90, 196), banner, HORIZONTAL_ALIGNMENT_CENTER, 1100, 40, Color(1, 0.55, 0.9, a))
+		if banner_sub != "":
+			draw_string(font, Vector2(90, 236), banner_sub, HORIZONTAL_ALIGNMENT_CENTER, 1100, 26, Color(1, 0.8, 0.95, a))
 
 
 func _glow_line(a: Vector2, b: Vector2, col: Color, w: float) -> void:
@@ -342,11 +384,12 @@ func _draw_half(h: Dictionary) -> void:
 	draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
 
 func _draw_wall(it: Dictionary) -> void:
-	var z: float = it.z
-	var bl := _proj(-1.5, z); var br := _proj(1.5, z)
+	# 尺寸上限 + 降不透明度：不再放大到铺满整屏挡视野
+	var z: float = minf(it.z, 0.80)
+	var bl := _proj(-1.0, z); var br := _proj(1.0, z)
 	var h := 60.0 + 330.0 * pow(z, 1.7)
-	var rect := Rect2(bl.x, bl.y - h, br.x - bl.x, h * 0.62)
-	draw_rect(rect, Color(1, 0.12, 0.25, 0.88))
+	var rect := Rect2(bl.x, bl.y - h, br.x - bl.x, h * 0.55)
+	draw_rect(rect, Color(1, 0.12, 0.25, 0.62))
 	draw_rect(rect, Color(1, 0.5, 0.6), false, 4.0)
 	for k in 3:
 		var cx := rect.position.x + rect.size.x * (0.25 + 0.25 * k)
@@ -356,7 +399,7 @@ func _draw_wall(it: Dictionary) -> void:
 		draw_line(Vector2(cx, cy + s * 0.4), Vector2(cx + s, cy - s * 0.6), Color.WHITE, 7.0)
 
 func _draw_hurdle(it: Dictionary) -> void:
-	var z: float = it.z
+	var z: float = minf(it.z, 0.86)
 	var bl := _proj(-0.85, z); var br := _proj(0.85, z)
 	var h := 26.0 + 95.0 * pow(z, 1.7)
 	draw_colored_polygon(PackedVector2Array([Vector2(bl.x, bl.y), Vector2(bl.x + 18 * z, bl.y - h), Vector2(br.x - 18 * z, bl.y - h), Vector2(br.x, bl.y)]), Color(0.15, 0.75, 1, 0.88))
@@ -444,4 +487,4 @@ func _draw_hud() -> void:
 			draw_line(c + Vector2(-8, 8), c + Vector2(22, 30), Color(0.1, 0.1, 0.1), 10.0)
 			draw_line(c + Vector2(0, -8), c + Vector2(34, -30), Color(0.1, 0.1, 0.1), 9.0)
 	draw_string(font, c + Vector2(-120, 104), prompt, HORIZONTAL_ALIGNMENT_CENTER, 240, 28, Color.WHITE)
-	draw_string(font, Vector2(30, 700), "WarmingFUN 风格复刻 · Esc 返回切水果", HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(1, 1, 1, 0.45))
+	draw_string(font, Vector2(30, 700), "WarmingFUN 风格复刻 · 双手各控一把刀 · Esc 返回切水果", HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(1, 1, 1, 0.45))
