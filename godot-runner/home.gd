@@ -87,6 +87,10 @@ func _ready() -> void:
 			# 隐藏入口：水墨切水果 Demo（独立场景，不影响现版本）
 			get_tree().change_scene_to_file.call_deferred("res://ink_fruit_demo.tscn")
 			return
+		elif a == "--neon-fruit":
+			# 隐藏入口：霓虹切水果 Demo（独立场景，不影响现版本）
+			get_tree().change_scene_to_file.call_deferred("res://neon_fruit_demo.tscn")
+			return
 	font = load(UIStyle.FONT_BOLD_PATH)
 	font_regular = load(UIStyle.FONT_REGULAR_PATH)
 	set_anchors_preset(Control.PRESET_FULL_RECT)
