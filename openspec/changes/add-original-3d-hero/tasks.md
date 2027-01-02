@@ -4,7 +4,7 @@
 
 ## 1. 工具链与角色设计
 
-- [ ] 1.1 安装 Blender 或配置 `dsh-blender` 的 `blenderExecutable`，确认 `blender_status` 返回 available。验证：`blender_status` 输出 available=true
+- [x] 1.1 安装 Blender 或配置 `dsh-blender` 的 `blenderExecutable`，确认 `blender_status` 返回 available。验证：`blender_status` 输出 available=true
 - [ ] 1.2 确定 `DG_HERO_001` 角色设定（3.2 头身、蓝白运动服、深蓝短裤、蓝白运动鞋、深棕蓬松短发、少量橙色点缀）。验证：设定写入设计文档并完成评审
 - [ ] 1.3 制作正面/侧面/背面三视图（含配色、服装结构、发型、面部表情）。验证：三视图产出并评审通过
 
